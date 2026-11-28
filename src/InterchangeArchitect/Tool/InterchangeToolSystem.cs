@@ -493,7 +493,8 @@ namespace InterchangeArchitect.Tool
                 foreach (var alternative in plan.Alternatives) if (alternative != null && alternative.Buildable) designs.Add(alternative);
             }
             State.Summary = plan.SummaryLine;
-            State.Messages = plan.Messages.ToArray();
+            // The planner's own lines on movements it chose not to serve go with its messages.
+            State.Messages = plan.Messages.Concat(plan.LeftOut).Distinct().ToArray();
             if (State.Stage != ToolStage.Building) State.Stage = plan.Buildable ? ToolStage.Planned : ToolStage.Drawing;
             if (!IsActive && State.Stage != ToolStage.Building) State.Stage = ToolStage.Closed;
             ShowDesign();
