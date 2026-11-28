@@ -26,7 +26,7 @@ namespace InterchangeArchitect.Core.Design
     internal static class Network
     {
         /// <summary>How many of the interchange's best designs a network is built round (the best and two alternatives).</summary>
-        private const int CoreDesigns = 3;
+        private const int CoreDesigns = 2;
 
         /// <summary>Links dropped before a network gives up on a design.</summary>
         private const int MostDrops = 8;
@@ -261,14 +261,17 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var leg in legs) { include[leg.In.End] = true; include[leg.Out.End] = true; }
                 var coreSite = new Site(site.Request) { Include = include };
                 coreSite.ReadLegs();
-                if (coreSite.Kind == SiteKind.System3 || coreSite.Kind == SiteKind.System4 || coreSite.Kind == SiteKind.Service4) valid.Add((spread, legs, coreSite));
+                if ((coreSite.Kind == SiteKind.System3 || coreSite.Kind == SiteKind.System4 || coreSite.Kind == SiteKind.Service4) && Grammar.Enumerate(coreSite).Count > 0)
+                    valid.Add((spread, legs, coreSite));
             }
             valid.Sort((x, y) => x.Legs.Count != y.Legs.Count ? y.Legs.Count.CompareTo(x.Legs.Count) : x.Spread.CompareTo(y.Spread));
             for (int i = 0; i < valid.Count && i < 2; i++)
             {
                 var coreSite = valid[i].Site;
-                var results = Search.Evaluate(coreSite, cancel);
-                Log?.Add($"core option {i}: {valid[i].Legs.Count} legs, {coreSite.Kind}, {results.Count} designs, {results.FindAll(r => r.Failure == null).Count} solve");
+                // Inside a network, a four-way interchange's search takes the designs whose opposite left turns match (stack,
+                // turbine, cloverleaf, and their halves): a tenth of the designs, the shapes real ones have.
+                var results = Search.Evaluate(coreSite, cancel, coreSite.Kind == SiteKind.System4 ? Symmetric : (Predicate<Design>)null);
+                Log?.Add($"core option {i}: {valid[i].Legs.Count} legs, {coreSite.Kind}, {results.Count} designs, {results.FindAll(r => r.Failure == null).Count} solve; legs " + string.Join(" ", coreSite.Legs.ConvertAll(l => $"{math.degrees(Plan.Angle(l.Heading)):0}/{math.degrees(Plan.Angle(l.In.Heading)):0}/{math.degrees(Plan.Angle(l.Out.Heading)):0}")));
                 var core = new Core { Site = coreSite };
                 foreach (var result in results) if (result.Failure == null) core.Solved.Add(result);
                 if (core.Solved.Count == 0)
@@ -281,6 +284,15 @@ namespace InterchangeArchitect.Core.Design
                 return core;
             }
             return null;
+        }
+
+        private static bool Symmetric(Design design)
+        {
+            var forms = new RampForm[4];
+            for (int i = 0; i < 4; i++) forms[i] = RampForm.Direct;
+            foreach (var movement in design.Movements)
+                if (!movement.Through && movement.Turn > 0f && movement.From >= 0 && movement.From < 4) forms[movement.From] = movement.Form;
+            return forms[0] == forms[2] && forms[1] == forms[3];
         }
 
         private static IEnumerable<List<Leg>> Subsets(List<Leg> legs, int size)
