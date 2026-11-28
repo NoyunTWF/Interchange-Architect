@@ -539,7 +539,11 @@ namespace InterchangeArchitect.Build
             var claimed = new HashSet<Entity>();
             foreach (var open in _openEnds)
             {
-                if (EntityManager.Exists(open.Edge) && !EntityManager.HasComponent<Deleted>(open.Edge)) continue;
+                // The old edge may go, or stay cut short with the merged part a new edge (on the east legs of a T in the fourth
+                // build run, 27 November 2026, while the west legs' went): either way it no longer runs where it did.
+                bool kept = EntityManager.Exists(open.Edge) && !EntityManager.HasComponent<Deleted>(open.Edge);
+                bool cut = kept && !SameCurve(EntityManager.GetComponentData<Curve>(open.Edge).m_Bezier, open.Curve);
+                if (kept && !cut) continue;
                 var parts = cityNew.Where(edge => !claimed.Contains(edge.Edge) && edge.Samples.Any(sample => Along(open.Curve, sample))).ToList();
                 if (!parts.Any(edge => edge.Mixed)) continue;
                 var far = open.Far;
@@ -550,6 +554,7 @@ namespace InterchangeArchitect.Build
                     StartElevation = open.StartElevation, EndElevation = open.EndElevation,
                 };
                 foreach (var part in parts) { merged.Edges.Add(part.Edge); claimed.Add(part.Edge); }
+                if (cut) merged.Edges.Add(open.Edge);
                 report.Merged.Add(merged);
             }
             foreach (var edge in cityNew)
@@ -580,6 +585,9 @@ namespace InterchangeArchitect.Build
                 report.CityRoadsGone.Add($"a city road at ({pair.Value.Middle.x:0}, {pair.Value.Middle.z:0})");
             }
         }
+
+        private static bool SameCurve(Bezier4x3 a, Bezier4x3 b) =>
+            (math.distance(a.a, b.a) < 0.5f && math.distance(a.d, b.d) < 0.5f) || (math.distance(a.a, b.d) < 0.5f && math.distance(a.d, b.a) < 0.5f);
 
         /// <summary>A point on (within 2 m across, 3 m up) an old edge's line.</summary>
         private static bool Along(Bezier4x3 curve, float3 point)
