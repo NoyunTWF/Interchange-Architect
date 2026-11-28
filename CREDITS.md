@@ -14,6 +14,7 @@ Interchange Architect is made by **[TevBenji](https://github.com/TevBenji)** and
 | [Stepped Streets](https://github.com/TevBenji/Stepped-Streets) | TevBenji | GPL-3.0 | The area tool (drawing, reshaping, undo, the right-click gesture), planning on a worker thread, the preview, the build and removal steps, the settings and the publishing script |
 | [Footbridge Builder](https://github.com/TevBenji/Footbridge-Builder) | TevBenji | GPL-3.0 | Raised pieces (each end's own elevation, forced elevation, the game's own pricing), the panel that moves and folds, the hotkey listener |
 | [Big City Performance](https://github.com/TevBenji/Big-City-Performance) | TevBenji | GPL-3.0 | The crash check, the Options page's Help buttons and the start-up registration that names what failed |
+| [Road Builder](https://github.com/JadHajjar/RoadBuilder-CSII) | JadHajjar | MIT | Road Builder by JadHajjar (MIT): its code showed how Road Builder roads are made; Interchange Architect reads them and asks Road Builder for matching ramps. No code is copied (`src/InterchangeArchitect/Build/RoadBuilderRamps.cs` calls its public methods only when it is installed) |
 | [section2change](https://github.com/zilianli/section2change) | Ifliz (zilianli) | MIT | The idea of named height limits for crossings and of keeping bridge pillars off the roads below (`src/InterchangeArchitect.Core/Design/Standards.cs` keeps its notice; the values themselves were measured again in game) |
 
 ## Adapted files
@@ -26,6 +27,8 @@ Stepped Streets and Footbridge Builder.
 | `src/InterchangeArchitect/Build/NetBuildSystem.cs` | The net course path of `Game/Build/BuildService.Emit.cs`, including `Elevate` | Any road prefab by name, each end's own elevation and the forced-elevation flags, ends joined to existing nodes, nothing applied when the game refuses a piece, built edges found by their ends |
 | `src/InterchangeArchitect/Build/RemoveBuildSystem.cs` | The delete definitions of `Game/Suite/SuiteFixture.cs` and the clearing in `BuildService.Owner.cs` | A standalone removal of edges and loose nodes, in batches, counting what is gone |
 | `src/InterchangeArchitect/Build/BuildToolSystem.cs` | `Game/Build/BuildToolSystem.cs` and the tool hand-off in `BuildService.cs` | Own activation, one Clear at the start, previous-tool restoration |
+| `src/InterchangeArchitect/Build/TerrainBuildSystem.cs` | The terraform brush path of `Game/Build/BuildService.Terrain.cs` | A standalone system shaping the ground to a finished target raster pass by pass, with the brush calibration and its rollback; no dabs, water or zoning |
+| `src/InterchangeArchitect/Build/TerraformRaster.cs` | `Core/Terrain/TerraformRaster.cs` and the rollback strength of `TerraformApplyMath.cs` | Only the shift-pass parts, made from the planner's ground or from heights read back for an undo |
 | `src/InterchangeArchitect/Build/TerrainCullGuard.cs` | `Game/Build/TerrainCullGuard.cs` | Copied; namespace and log lines changed |
 | `src/InterchangeArchitect/Panel/PanelSystem.cs` | The JSON binding and trigger pattern of `Game/UI/PlacemakerUISystem.cs` | One state value with the area and its open road ends; the panel's place and fold |
 | `src/InterchangeArchitect/InterchangeArchitect.csproj` | `Placemaker.csproj` | Standalone game references and the UI bundle step |
