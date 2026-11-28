@@ -11,13 +11,18 @@ namespace InterchangeArchitect.Core.Design
     /// </summary>
     internal static class Rules
     {
-        public static List<string> Check(PlanRequest request, InterchangePlan plan)
+        public static List<string> Check(PlanRequest request, InterchangePlan plan) => Check(request, plan, null);
+
+        /// <summary>The rule check, also naming the strands of the pieces each broken rule is about (for a network to drop the link).</summary>
+        public static List<string> Check(PlanRequest request, InterchangePlan plan, HashSet<int> culprits)
         {
             var broken = new List<string>();
             var standards = new Standards(request.Size);
             var pieces = plan.Pieces;
             var joints = plan.Joints;
             int Mark(string text) { if (broken.Count < 40) broken.Add(text); return 0; }
+            void Blame(int piece) { if (culprits != null && piece >= 0) culprits.Add(pieces[piece].Strand); }
+            void BlameJoint(int joint) { if (culprits != null) for (int i = 0; i < pieces.Count; i++) if (pieces[i].StartJoint == joint || pieces[i].EndJoint == joint) culprits.Add(pieces[i].Strand); }
             string At(float3 p) => string.Format(CultureInfo.InvariantCulture, "({0:0}, {1:0})", p.x, p.z);
             bool service = false;
             foreach (var piece in pieces) if (piece.Role == Role.Crossroad) service = true;
@@ -31,25 +36,31 @@ namespace InterchangeArchitect.Core.Design
                 for (int k = 0; k < count; k++) samples[i][k] = Bezier(piece, k / (float)(count - 1));
 
                 // Joints: pieces meeting there carry its exact position, or the game won't merge them.
-                if (!piece.Start.Equals(joints[piece.StartJoint].Position) || !piece.End.Equals(joints[piece.EndJoint].Position)) Mark("piece " + i + " doesn't end exactly on its joints");
+                if (!piece.Start.Equals(joints[piece.StartJoint].Position) || !piece.End.Equals(joints[piece.EndJoint].Position)) { Blame(i); Mark("piece " + i + " doesn't end exactly on its joints"); };
                 // Piece limits (GAME-FACTS 1, 3).
-                float minimum = piece.Role == Role.Crossroad ? 4f : Standards.MinimumPiece(piece.Width) - 0.5f;
-                if (piece.Length < minimum) Mark(string.Format(CultureInfo.InvariantCulture, "a {0:0} m piece at {1} is shorter than its node offsets ({2:0} m)", piece.Length, At(piece.Start), minimum));
-                float longest = piece.Elevated ? Standards.MaximumElevatedPiece : Standards.MaximumGroundPiece;
-                if (piece.Length > longest + 0.5f) Mark(string.Format(CultureInfo.InvariantCulture, "a {0:0} m piece at {1} is longer than the game builds in one ({2:0} m)", piece.Length, At(piece.Start), longest));
+                bool street = piece.Role == Role.Crossroad || piece.Role == Role.Street || piece.Role == Role.Path;
+                float minimum = street ? 4f : Standards.MinimumPiece(piece.Width) - 0.5f;
+                if (piece.Length < minimum) { Blame(i); Mark(string.Format(CultureInfo.InvariantCulture, "a {0:0} m piece at {1} is shorter than its node offsets ({2:0} m)", piece.Length, At(piece.Start), minimum)); };
+                float longest = piece.Elevated ? Modes.LongestRaisedPiece(piece.Class) : Standards.MaximumGroundPiece;
+                if (piece.Length > longest + 0.5f) { Blame(i); Mark(string.Format(CultureInfo.InvariantCulture, "a {0:0} m piece at {1} is longer than the game builds in one ({2:0} m)", piece.Length, At(piece.Start), longest)); };
                 // Grades.
                 float run = math.max(1f, piece.Length);
                 float grade = math.abs(piece.End.y - piece.Start.y) / run;
                 // The manuals' grade is what the planner aims for (and scores); the hard limit is the game's, with a margin.
-                float allowed = Standards.SteepestGrade + 0.003f;
-                if (grade > allowed) Mark(string.Format(CultureInfo.InvariantCulture, "a piece at {0} climbs {1:0.0}% (its limit is {2:0.0}%)", At(piece.Start), grade * 100f, allowed * 100f));
+                float allowed = Modes.SteepestGrade(piece.Class) + 0.003f;
+                if (grade > allowed) { Blame(i); Mark(string.Format(CultureInfo.InvariantCulture, "a piece at {0} climbs {1:0.0}% (its limit is {2:0.0}%)", At(piece.Start), grade * 100f, allowed * 100f)); };
                 // Radii: the role's least (the Compact value), and the game's floor of half width + node offset + 1 m.
                 float tightest = Tightest(samples[i]);
                 // A cubic only approximates its arc and the sampled radius is noisy, so the roles' least radii carry a margin; a
                 // two-way road's halves part on a reverse curve that a cubic follows least closely of all.
-                float least = piece.Role == Role.Mainline || piece.Role == Role.Trunk ? 140f : piece.Role == Role.Split ? 40f : Standards.MinimumRadius(piece.Role) * 0.75f;
+                float least = piece.Role == Role.Mainline || piece.Role == Role.Trunk ? 140f : piece.Role == Role.Split ? 40f
+                    : piece.Role == Role.Street || piece.Role == Role.Path || piece.Role == Role.Track ? Modes.LeastRadius(piece.Class) * 0.75f
+                    : Standards.MinimumRadius(piece.Role) * 0.75f;
+                // Ramps never carry bus lanes: buses leave the highway like everyone else.
+                if (Ramp(piece.Role) && (piece.Prefab ?? "").IndexOf("bus", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    { Blame(i); Mark("a ramp at " + At(piece.Start) + " carries bus lanes"); };
                 least = math.max(least, piece.Width + 3f);
-                if (tightest < least) Mark(string.Format(CultureInfo.InvariantCulture, "a {0} curve at {1} is {2:0} m radius (least {3:0} m)", piece.Role, At(piece.Start), tightest, least));
+                if (tightest < least) { Blame(i); Mark(string.Format(CultureInfo.InvariantCulture, "a {0} curve at {1} is {2:0} m radius (least {3:0} m)", piece.Role, At(piece.Start), tightest, least)); };
             }
 
             // Boundary: everything inside the drawn area.
@@ -57,7 +68,7 @@ namespace InterchangeArchitect.Core.Design
             if (boundary.Length >= 3)
                 for (int i = 0; i < pieces.Count; i++)
                     foreach (var point in samples[i])
-                        if (!Plan.Contains(boundary, point.xz) && EdgeDistance(boundary, point.xz) > 1f) { Mark("a piece at " + At(point) + " leaves the area"); break; }
+                        if (!Plan.Contains(boundary, point.xz) && EdgeDistance(boundary, point.xz) > 1f) { Blame(i); Mark("a piece at " + At(point) + " leaves the area"); break; }
 
             // Clearance and overlap: pieces that don't share a joint may only come close in plan 8 m apart in height (GAME-FACTS 2).
             var boxes = new (float2 Min, float2 Max)[pieces.Count];
@@ -77,8 +88,12 @@ namespace InterchangeArchitect.Core.Design
                     if (i == j || a.Strand == b.Strand) continue;
                     if (a.StartJoint == b.StartJoint || a.StartJoint == b.EndJoint || a.EndJoint == b.StartJoint || a.EndJoint == b.EndJoint) continue;
                     if (boxes[i].Max.x < boxes[j].Min.x || boxes[j].Max.x < boxes[i].Min.x || boxes[i].Max.y < boxes[j].Min.y || boxes[j].Max.y < boxes[i].Min.y) continue;
-                    if (Overlap(samples[i], Width(a) * 0.5f, samples[j], Width(b) * 0.5f, out float3 where, out float gap))
+                    if (Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, out float3 where, out float gap))
+                    {
+                        Blame(i);
+                        Blame(j);
                         Mark(string.Format(CultureInfo.InvariantCulture, "two roads meet at {0} only {1:0.0} m apart in height ({2} and {3})", At(where), gap, a.Role, b.Role));
+                    }
                 }
 
             // Pillars: an elevated node never stands on a road below (GAME-FACTS 5).
@@ -101,7 +116,31 @@ namespace InterchangeArchitect.Core.Design
                     }
                     return false;
                 }
-                if (OnRoad()) Mark("a pillar at " + At(joint.Position) + " would stand on a road below");
+                if (OnRoad()) { BlameJoint(jointIndex); Mark("a pillar at " + At(joint.Position) + " would stand on a road below"); }
+            }
+
+            // Modes at joints: a highway never meets a path or a track, and a track joins only its own kind.
+            var classesAt = new List<LegClass>[joints.Count];
+            for (int i = 0; i < pieces.Count; i++)
+                foreach (int joint in new[] { pieces[i].StartJoint, pieces[i].EndJoint })
+                {
+                    if (classesAt[joint] == null) classesAt[joint] = new List<LegClass>();
+                    if (!classesAt[joint].Contains(pieces[i].Class)) classesAt[joint].Add(pieces[i].Class);
+                }
+            for (int j = 0; j < joints.Count; j++)
+            {
+                var classes = classesAt[j];
+                if (classes == null || classes.Count < 2) continue;
+                bool highway = false, walk = false, track = false;
+                foreach (var kind in classes)
+                {
+                    highway |= kind == LegClass.Highway;
+                    walk |= Modes.FamilyOf(kind) == Family.Walk;
+                    track |= Modes.FamilyOf(kind) == Family.Rail;
+                }
+                if ((highway && (walk || track)) || track) BlameJoint(j);
+                if (highway && (walk || track)) Mark("a highway meets a " + (walk ? "path" : "track") + " at " + At(joints[j].Position));
+                else if (track) Mark("a track joins " + (classes.Count > 2 || Modes.FamilyOf(classes[0]) != Modes.FamilyOf(classes[1]) ? "a road or path" : "another kind of track") + " at " + At(joints[j].Position));
             }
 
             // Joints: lane balance and the slow side.
@@ -178,16 +217,21 @@ namespace InterchangeArchitect.Core.Design
             }
 
             // Every movement can be driven: follow the pieces from the end it arrives at to the end it leaves by.
+            var next = new List<int>[joints.Count];
+            for (int j = 0; j < joints.Count; j++) next[j] = new List<int>();
+            foreach (var piece in pieces)
+            {
+                next[piece.StartJoint].Add(piece.EndJoint);
+                if (piece.TwoWay) next[piece.EndJoint].Add(piece.StartJoint);
+            }
+            var jointOf = new Dictionary<int, int>();
+            for (int j = 0; j < joints.Count; j++) if (joints[j].End >= 0) jointOf[joints[j].End] = j;
+            var reached = new Dictionary<int, bool[]>();
             foreach (var movement in plan.Movements)
             {
-                int from = -1, to = -1;
-                for (int j = 0; j < joints.Count; j++)
-                {
-                    if (joints[j].End == movement.From) from = j;
-                    if (joints[j].End == movement.To) to = j;
-                }
-                if (from < 0 || to < 0 || !Reachable(pieces, joints.Count, from, to))
-                    Mark("no way through from road end " + movement.From + " to road end " + movement.To);
+                if (!jointOf.TryGetValue(movement.From, out int from) || !jointOf.TryGetValue(movement.To, out int to)) { Mark("no way through from road end " + movement.From + " to road end " + movement.To); continue; }
+                if (!reached.TryGetValue(from, out var seen)) reached[from] = seen = Reach(next, from);
+                if (!seen[to] || to == from) Mark("no way through from road end " + movement.From + " to road end " + movement.To);
             }
             return broken;
         }
@@ -198,7 +242,7 @@ namespace InterchangeArchitect.Core.Design
         /// Whether a piece's deck (its centre and both edges, sample by sample) lies over the other's footprint less than the
         /// crossing gap apart in height.
         /// </summary>
-        private static bool Overlap(float3[] a, float halfA, float3[] b, float halfB, out float3 where, out float gap)
+        private static bool Overlap(float3[] a, float halfA, LegClass classA, float3[] b, float halfB, LegClass classB, out float3 where, out float gap)
         {
             where = default;
             gap = 0f;
@@ -218,8 +262,10 @@ namespace InterchangeArchitect.Core.Design
                         if (fraction < 0f || fraction > 1f) continue;
                         float distance = math.abs(Plan.Cross(segment, point - b[q].xz)) / math.sqrt(lengthSquared);
                         if (distance >= halfB - 0.25f) continue;
-                        gap = math.abs(a[p].y - math.lerp(b[q].y, b[q + 1].y, fraction));
-                        if (gap >= Standards.CrossingGap - 0.05f) continue;
+                        float under = math.lerp(b[q].y, b[q + 1].y, fraction);
+                        gap = math.abs(a[p].y - under);
+                        float need = a[p].y >= under ? Modes.Gap(classA, classB) : Modes.Gap(classB, classA);
+                        if (gap >= need - 0.05f) continue;
                         where = new float3(point.x, a[p].y, point.y);
                         return true;
                     }
@@ -273,23 +319,20 @@ namespace InterchangeArchitect.Core.Design
             return nearest;
         }
 
-        private static bool Reachable(List<PlannedPiece> pieces, int joints, int from, int to)
+        /// <summary>Every joint traffic can get to from one joint.</summary>
+        private static bool[] Reach(List<int>[] next, int from)
         {
-            var seen = new bool[joints];
+            var seen = new bool[next.Length];
             var queue = new Queue<int>();
             queue.Enqueue(from);
             seen[from] = true;
             while (queue.Count > 0)
-            {
-                int joint = queue.Dequeue();
-                if (joint == to && joint != from) return true;
-                foreach (var piece in pieces)
-                {
-                    if (piece.StartJoint == joint && !seen[piece.EndJoint]) { seen[piece.EndJoint] = true; queue.Enqueue(piece.EndJoint); }
-                    if (piece.TwoWay && piece.EndJoint == joint && !seen[piece.StartJoint]) { seen[piece.StartJoint] = true; queue.Enqueue(piece.StartJoint); }
-                }
-            }
-            return false;
+                foreach (int other in next[queue.Dequeue()])
+                    if (!seen[other]) { seen[other] = true; queue.Enqueue(other); }
+            return seen;
         }
+
+        private static bool Ramp(Role role) =>
+            role == Role.Direct || role == Role.SemiDirect || role == Role.Loop || role == Role.Diagonal || role == Role.Trunk || role == Role.Split;
     }
 }

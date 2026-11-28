@@ -182,7 +182,9 @@ namespace InterchangeArchitect.Core.Design
                 case Role.Loop: return LoopRadius;
                 case Role.Direct: case Role.SemiDirect: case Role.Collector: return ConnectorRadius;
                 case Role.Diagonal: return ServiceRampRadius;
-                case Role.Crossroad: return CrossroadRadius;
+                case Role.Crossroad: case Role.Street: return CrossroadRadius;
+                case Role.Path: return Modes.DesignRadius(LegClass.Path, this);
+                case Role.Track: return Modes.DesignRadius(LegClass.Train, this);
                 default: return MainlineRadius;
             }
         }

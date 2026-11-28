@@ -36,6 +36,7 @@ namespace InterchangeArchitect.Core.Design
         {
             var site = new Site(request);
             site.ReadLegs();
+            if (Network.Needed(request, site)) { Network.Run(request, plan, cancel); return; }
             plan.Messages.AddRange(site.Messages);
             plan.Movements.Clear();
             plan.Movements.AddRange(Served(site));
@@ -165,7 +166,7 @@ namespace InterchangeArchitect.Core.Design
             return result;
         }
 
-        private static int Compare(Result a, Result b)
+        internal static int Compare(Result a, Result b)
         {
             int byScore = a.Score.CompareTo(b.Score);
             if (byScore != 0) return byScore;

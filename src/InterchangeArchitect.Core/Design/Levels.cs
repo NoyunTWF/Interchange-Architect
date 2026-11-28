@@ -188,12 +188,21 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private static bool Settled(Strand a, Strand b, out bool aOver)
         {
+            // A main line keeps its level for a street or a path too: they go over it (a path over it is a footbridge).
+            bool aMain = a.Role == Role.Mainline || a.Role == Role.Collector, bMain = b.Role == Role.Mainline || b.Role == Role.Collector;
+            if (aMain && (b.Role == Role.Street || b.Role == Role.Path)) { aOver = false; return true; }
+            if (bMain && (a.Role == Role.Street || a.Role == Role.Path)) { aOver = true; return true; }
+            // Tracks, streets and paths anywhere else: whichever the cost prefers (a track climbs far at its grade, so it
+            // mostly stays down).
+            if (IsNetwork(a.Role) || IsNetwork(b.Role)) { aOver = false; return false; }
             // A collector road runs beside its main line, at its level.
             bool aThrough = a.Role == Role.Mainline || a.Role == Role.Crossroad || a.Role == Role.Collector;
             bool bThrough = b.Role == Role.Mainline || b.Role == Role.Crossroad || b.Role == Role.Collector;
             aOver = !aThrough;
             return aThrough != bThrough && (a.Role == Role.Mainline || b.Role == Role.Mainline || a.Role == Role.Collector || b.Role == Role.Collector);
         }
+
+        private static bool IsNetwork(Role role) => role == Role.Street || role == Role.Path || role == Role.Track;
 
         private static void Orient(Layout layout, List<Crossing> crossings, bool[] choice)
         {
@@ -280,15 +289,16 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>How high a road must be over a crossing: 8 m deck to deck over the road below (GAME-FACTS 2).</summary>
         public static float Required(Layout layout, Crossing crossing)
         {
-            if (crossing.Fixed != null) return crossing.FixedHeight + Standards.CrossingGap + PlanningMargin;
+            var over = layout.Strands[crossing.Over];
+            if (crossing.Fixed != null)
+                return crossing.FixedHeight + Modes.Gap(over.Class, crossing.Fixed.Kind == ObstacleKind.Rail ? LegClass.Train : LegClass.Local) + PlanningMargin;
             // The lower road may climb under the deck: its highest point beneath it counts.
             var under = layout.Strands[crossing.Under];
-            var over = layout.Strands[crossing.Over];
             float reach = crossing.HalfSpan(under, over.HalfWidth) + 1f;
             float highest = float.MinValue;
             for (float offset = -reach; offset <= reach; offset += 2f)
                 highest = math.max(highest, HeightAt(under, crossing.UnderStation + offset));
-            return math.max(highest, HeightAt(under, crossing.UnderStation + reach)) + Standards.CrossingGap + PlanningMargin;
+            return math.max(highest, HeightAt(under, crossing.UnderStation + reach)) + Modes.Gap(over.Class, under.Class) + PlanningMargin;
         }
 
         private static bool Profile(Layout layout, Strand strand, List<Crossing> crossings, out float change)
@@ -309,6 +319,19 @@ namespace InterchangeArchitect.Core.Design
             for (int k = count - 2; k >= 0; k--) lower[k] = math.max(lower[k], lower[k + 1] - grade * (stations[k + 1] - stations[k]));
             float start = NodeHeight(layout, strand.StartNode, strand.Id, out bool pinnedStart);
             float end = NodeHeight(layout, strand.EndNode, strand.Id, out bool pinnedEnd);
+            // A junction another road hosts holds this one at its height there, the grade either way.
+            foreach (var attachment in strand.Attachments)
+            {
+                var node = layout.Nodes[attachment.Node];
+                if (node.Host < 0 || node.Host == strand.Id) continue;
+                float held = HeightAt(layout.Strands[node.Host], node.HostStation);
+                for (int k = 0; k < count; k++)
+                {
+                    float away = math.abs(stations[k] - attachment.Station);
+                    lower[k] = math.max(lower[k], held - grade * away);
+                    upper[k] = math.min(upper[k], held + grade * away);
+                }
+            }
             for (int k = 0; k < count; k++)
             {
                 if (pinnedStart) { lower[k] = math.max(lower[k], start - grade * stations[k]); upper[k] = math.min(upper[k], start + grade * stations[k]); }
