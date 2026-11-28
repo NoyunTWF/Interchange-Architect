@@ -870,11 +870,11 @@ namespace InterchangeArchitect.Core.Design
         internal const float SlipApproach = 50f;
 
         /// <summary>
-        /// How a diagonal meets the crossroad: 65° to it, still heading away from the highway (an exit) or towards it (an
-        /// entry), so the ramp curves one way into its junction instead of swinging out square and back (an S at the end).
-        /// Past 90° the terminal's lean flips (Layout.Poses): 115° is 65° the other way.
+        /// How a diagonal meets the crossroad: square on. (65° the other way, 115° here, took the S out of some diamond ramps
+        /// but pinched each pair into a cusp at its junction and lost the shallow-angle sites: a beauty review and the sweep,
+        /// 28 November 2026.) Past 90° a terminal's lean flips (Layout.Poses).
         /// </summary>
-        internal const float DiagonalApproach = 115f;
+        internal const float DiagonalApproach = 90f;
 
         private static RampSpec Spec(Standards standards, string name, Role role, RampForm form) =>
             new RampSpec { Name = name, Role = role, Form = form, Radius = standards.Radius(role) };
