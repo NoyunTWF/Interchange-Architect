@@ -170,6 +170,9 @@ namespace InterchangeArchitect.Build
             public float3[] Line = new float3[0];
             public long StartNode, EndNode;
             public bool Ours, Highway;
+
+            /// <summary>A track or a path rather than a road: they need other heights (GAME-FACTS 10).</summary>
+            public bool Track, Path;
         }
 
         public struct Crossing
@@ -180,7 +183,10 @@ namespace InterchangeArchitect.Build
             /// <summary>Deck to deck, in metres.</summary>
             public float Clearance;
 
-            /// <summary>What the game keeps exactly as planned over this lower road (GAME-FACTS 2: 7.5 m over a highway, 8.0 over a street).</summary>
+            /// <summary>
+            /// What the game keeps exactly as planned: a road 7.5 m over a highway, 8.0 over a street (GAME-FACTS 2) and 8.6 over a
+            /// track; a track 8.0 over anything; a path 6.5 (GAME-FACTS 10). A road over a path was not measured: 7.5 is assumed.
+            /// </summary>
             public float Needed;
         }
 
@@ -205,15 +211,19 @@ namespace InterchangeArchitect.Build
                             float3 onA = math.lerp(a.Line[p], a.Line[p + 1], s), onB = math.lerp(b.Line[q], b.Line[q + 1], t);
                             bool aUpper = onA.y >= onB.y;
                             var lower = aUpper ? b : a;
+                            var upper = aUpper ? a : b;
                             crossings.Add(new Crossing
                             {
-                                Upper = aUpper ? a.Id : b.Id, Lower = lower.Id, At = (onA + onB) * 0.5f,
-                                Clearance = math.abs(onA.y - onB.y), Needed = lower.Highway ? 7.5f : 8f,
+                                Upper = upper.Id, Lower = lower.Id, At = (onA + onB) * 0.5f,
+                                Clearance = math.abs(onA.y - onB.y), Needed = Needed(upper, lower),
                             });
                         }
                 }
             return crossings;
         }
+
+        private static float Needed(Road upper, Road lower) =>
+            upper.Path ? 6.5f : upper.Track ? 8f : lower.Track ? 8.6f : lower.Highway || lower.Path ? 7.5f : 8f;
 
         private static bool Intersect(float2 a, float2 b, float2 c, float2 d, out float s, out float t)
         {

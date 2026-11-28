@@ -101,6 +101,7 @@ namespace InterchangeArchitect.Build
                 {
                     Id = roads.Count, Line = line, StartNode = SiteSnapshot.Pack(ends.m_Start), EndNode = SiteSnapshot.Pack(ends.m_End), Ours = ours.Contains(edge),
                     Highway = entities.HasComponent<RoadData>(prefab) && (entities.GetComponentData<RoadData>(prefab).m_Flags & Game.Prefabs.RoadFlags.UseHighwayRules) != 0,
+                    Track = entities.HasComponent<TrackData>(prefab), Path = entities.HasComponent<PathwayData>(prefab),
                 });
             }
             var crossings = BuildChecks.Crossings(roads);
