@@ -189,7 +189,7 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>Applies a choice: decision false puts the higher corridor id over (ramps over trunks over main lines).</summary>
         /// <summary>
-        /// A through highway keeps its level (Tevin, 27 November 2026: ramps fly over the main line, the main line doesn't lift
+        /// A through highway keeps its level (TevBenji, 27 November 2026: ramps fly over the main line, the main line doesn't lift
         /// onto bridges for them); only two through roads, or a highway and its crossroad, choose which goes over.
         /// </summary>
         private static bool Settled(Strand a, Strand b, out bool aOver)
