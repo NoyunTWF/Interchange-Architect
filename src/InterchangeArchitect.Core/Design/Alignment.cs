@@ -286,6 +286,8 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Items in every bucket the square of <paramref name="reach"/> round the point touches; an item may repeat.</summary>
+        public void Clear() => buckets.Clear();
+
         public void Within(float2 point, float reach, List<T> into)
         {
             int x0 = (int)math.floor((point.x - reach) / bucketSize), x1 = (int)math.floor((point.x + reach) / bucketSize);

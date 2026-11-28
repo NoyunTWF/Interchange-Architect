@@ -63,6 +63,9 @@ namespace InterchangeArchitect.Core.Design
                 if (tightest < least) { Blame(i); Mark(string.Format(CultureInfo.InvariantCulture, "a {0} curve at {1} is {2:0} m radius (least {3:0} m)", piece.Role, At(piece.Start), tightest, least)); };
             }
 
+            // The shapes the game folds or refuses: junction room, splits (GameShapes).
+            GameShapes.Check(plan, samples, Mark, Blame);
+
             // Boundary: everything inside the drawn area.
             var boundary = request.Boundary ?? new float2[0];
             if (boundary.Length >= 3)
@@ -101,6 +104,17 @@ namespace InterchangeArchitect.Core.Design
             {
                 var joint = joints[jointIndex];
                 if (joint.Elevation <= 0.75f) continue;
+                // The deck over the pillar: its widest piece there sets the cross beam, its heading the beam's direction.
+                float deck = 0f;
+                float2 heading = new float2(1f, 0f);
+                for (int i = 0; i < pieces.Count; i++)
+                {
+                    if (pieces[i].StartJoint != jointIndex && pieces[i].EndJoint != jointIndex) continue;
+                    if (Width(pieces[i]) <= deck) continue;
+                    deck = Width(pieces[i]);
+                    heading = pieces[i].StartJoint == jointIndex ? (pieces[i].StartControl - pieces[i].Start).xz : (pieces[i].End - pieces[i].EndControl).xz;
+                }
+                string hit = "";
                 bool OnRoad()
                 {
                     for (int i = 0; i < pieces.Count; i++)
@@ -111,12 +125,17 @@ namespace InterchangeArchitect.Core.Design
                         {
                             float distance = Plan.DistanceToSegment(joint.Position.xz, samples[i][k].xz, samples[i][k + 1].xz, out float fraction);
                             float below = math.lerp(samples[i][k].y, samples[i][k + 1].y, fraction);
-                            if (distance < Standards.PillarClear(Width(piece) * 0.5f) - 0.25f && below < joint.Position.y - 2f) return true;
+                            float need = GameShapes.PillarNeed(Width(piece) * 0.5f, deck, heading, samples[i][k + 1].xz - samples[i][k].xz);
+                            if (distance < need - 0.25f && below < joint.Position.y - 2f)
+                            {
+                                hit = string.Format(CultureInfo.InvariantCulture, " ({0} {1:0.0} m off, needs {2:0.0} m)", piece.Role, distance, need);
+                                return true;
+                            }
                         }
                     }
                     return false;
                 }
-                if (OnRoad()) { BlameJoint(jointIndex); Mark("a pillar at " + At(joint.Position) + " would stand on a road below"); }
+                if (OnRoad()) { BlameJoint(jointIndex); Mark("a pillar at " + At(joint.Position) + " would stand on a road below" + hit); }
             }
 
             // Modes at joints: a highway never meets a path or a track, and a track joins only its own kind.

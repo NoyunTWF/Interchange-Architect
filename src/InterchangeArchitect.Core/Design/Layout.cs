@@ -103,6 +103,9 @@ namespace InterchangeArchitect.Core.Design
         public int Node = -1;
         public float Angle;
 
+        /// <summary>Entry: the host station its lead must start at or before (NaN: the usual merge length), so the ramp runs beside the host from there on.</summary>
+        public float LeadFrom = float.NaN;
+
         /// <summary>Terminal: the share group whose node a later ramp on the far side reuses (−1 none).</summary>
         public int Share = -1;
 
@@ -140,9 +143,11 @@ namespace InterchangeArchitect.Core.Design
     /// <summary>
     /// How a ramp serves its turn: Direct turns the way it goes; SemiDirect leaves on the slow side and turns back across the
     /// roads, tight through the middle (stack style); Sweep is the same at a wider radius round the outside (turbine style);
-    /// Loop turns three quarters of a circle; Diagonal runs to a crossroad terminal; Collector runs beside a main line.
+    /// Loop turns three quarters of a circle; Diagonal runs to a crossroad terminal; Collector runs beside a main line;
+    /// Windmill turns tight before the crossing and runs on beside the road it joins, through the middle (DE WP Windmühle:
+    /// every left turn passes the main crossing structure once).
     /// </summary>
-    internal enum RampForm { Direct, SemiDirect, Loop, Diagonal, Sweep, Collector }
+    internal enum RampForm { Direct, SemiDirect, Loop, Diagonal, Sweep, Collector, Windmill }
 
     internal sealed class RampSpec
     {
@@ -188,6 +193,9 @@ namespace InterchangeArchitect.Core.Design
         public readonly Dictionary<int, int> ShareNodes = new Dictionary<int, int>();
         public string Failure;
         public int Placements;
+
+        /// <summary>Each road's cut at each of its nodes (GameShapes.Cut), once the layout is done; keyed by strand and node.</summary>
+        internal readonly Dictionary<long, float> Cuts = new Dictionary<long, float>();
 
         /// <summary>Nodes of the shared base (main lines, crossroad), before any ramp.</summary>
         public int BaseNodes;
@@ -272,8 +280,15 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Takes over another layout's roads and nodes (a fresh search made for the same design).</summary>
         public void Adopt(Layout other)
         {
+            lock (Cuts) Cuts.Clear();
             Nodes.Clear(); Nodes.AddRange(other.Nodes);
             Strands.Clear(); Strands.AddRange(other.Strands);
+            // The spatial index follows the roads: a stale one names strands and segments the adopted roads don't have
+            // (an IndexOutOfRangeException in Clear when a network placed links on an adopted four-leg layout).
+            index.Clear();
+            foreach (var strand in Strands)
+                for (int segment = 0; segment + 1 < strand.Points.Length; segment++)
+                    index.Add(math.min(strand.Points[segment], strand.Points[segment + 1]), math.max(strand.Points[segment], strand.Points[segment + 1]), (strand.Id, segment));
             Log.Clear(); Log.AddRange(other.Log);
             ShareNodes.Clear();
             foreach (var pair in other.ShareNodes) ShareNodes[pair.Key] = pair.Value;
@@ -346,6 +361,7 @@ namespace InterchangeArchitect.Core.Design
             };
             Strands.Add(strand);
             Index(strand);
+            lock (Cuts) Cuts.Clear();
             return strand;
         }
 
@@ -420,12 +436,20 @@ namespace InterchangeArchitect.Core.Design
             return Path.From(node, angle - departure).Arc(-1f / radius, arc).Line(math.max(0f, total - arc));
         }
 
-        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt)
+        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt, bool parallel = false)
         {
             // Built backwards from the merge as a left-curving path, then turned round.
             float departure = math.radians(Standards.DepartureDegrees), radius = Standards.LeadRadius;
             float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
             exempt = arc + 2f;
+            if (parallel)
+            {
+                // Turned back beside the road once clear of it, and on straight alongside it (a windmill's run through the middle).
+                float turnBack = (departure + arc / radius) * radius;
+                float run = math.max(0f, total - arc - turnBack);
+                var behind = Path.From(node, angle + departure + math.PI).Arc(1f / radius, arc).Arc(-1f / radius, turnBack).Line(run);
+                return Path.From(behind.EndPoint, behind.EndAngle - math.PI).Line(run).Arc(1f / radius, turnBack).Arc(-1f / radius, arc);
+            }
             float straight = math.max(0f, total - arc);
             var back = Path.From(node, angle + departure + math.PI).Arc(1f / radius, arc).Line(straight);
             return Path.From(back.EndPoint, back.EndAngle - math.PI).Line(straight).Arc(-1f / radius, arc);
@@ -529,8 +553,9 @@ namespace InterchangeArchitect.Core.Design
                         float2 point = host.Path.PointAt(station);
                         float heading = host.Path.AngleAt(station);
                         float exempt;
+                        float length = !exit && !float.IsNaN(anchor.LeadFrom) ? math.max(total, station - anchor.LeadFrom) : total;
                         var lead = loop ? StraightLead(point, heading, exit, clear, out exempt)
-                            : exit ? ExitLead(point, heading, clear, total, out exempt) : EntryLead(point, heading, clear, total, out exempt);
+                            : exit ? ExitLead(point, heading, clear, length, out exempt) : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom));
                         poses.Add(new Pose
                         {
                             NodePoint = point, Station = station, LeadPath = lead, Lead = exempt,
@@ -698,7 +723,7 @@ namespace InterchangeArchitect.Core.Design
             switch (form)
             {
                 case RampForm.Loop: return first < 0 && second < 0;
-                case RampForm.SemiDirect: case RampForm.Sweep: return !(first < 0 && second < 0);
+                case RampForm.SemiDirect: case RampForm.Sweep: case RampForm.Windmill: return !(first < 0 && second < 0);
                 default: return true;
             }
         }
@@ -929,6 +954,9 @@ namespace InterchangeArchitect.Core.Design
             // Nothing joins the host beside a slip road's lead: the host would break there, and the lead would lie over a piece
             // it shares no node with.
             float piece = Strands[host].Role == Role.Crossroad ? 8f : Standards.MinimumPiece(Strands[host].Width);
+            // A junction needs its room on the host both ways (GameShapes): never hard against the host's own ends (a 12 m
+            // crossroad piece between a terminal and the open end was refused in game).
+            if (station < TerminalEndGap || station > Strands[host].Path.Length - TerminalEndGap) return false;
             foreach (var (other, node, _) in Strands[host].Attachments)
             {
                 if (math.abs(other - station) < TerminalGap) return false;
@@ -963,7 +991,10 @@ namespace InterchangeArchitect.Core.Design
             return false;
         }
 
-        public float TerminalGap => math.lerp(30f, 60f, Standards.Size);
+        public float TerminalGap => math.lerp(45f, 70f, Standards.Size);
+
+        /// <summary>How far a terminal keeps from its host's ends: two junction cuts' worth (GameShapes) and a little more.</summary>
+        public const float TerminalEndGap = 40f;
 
         /// <summary>A road's role in the player's words, for messages.</summary>
         public static string Words(Role role)
