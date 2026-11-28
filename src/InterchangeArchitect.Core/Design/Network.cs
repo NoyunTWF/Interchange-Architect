@@ -546,7 +546,7 @@ namespace InterchangeArchitect.Core.Design
                     foreach (var segment in csc.Segments) turning += math.abs(segment.Curvature) * segment.Length;
                     if (turning > math.abs(expected) + math.PI * 0.5f) continue;
                     var path = tail != null ? Path.From(from, fromAngle).Then(csc).Then(tail) : csc;
-                    string why = layout.Clear(path, halfWidth, -1, -1, 0f, -1, endHost, endLead, out int crossings);
+                    string why = layout.Clear(path, halfWidth, -1, -1, 0f, -1, endHost, endLead, out int crossings) ?? (Modes.FamilyOf(kind) == Family.Motor ? Intrudes(layout, path) : null);
                     if (why != null) { Log?.Add($"   r {r:0} kind {s0},{s1}: {why}"); continue; }
                     float cost = path.Length + crossings * crossingCost;
                     if (cost < bestCost) { bestCost = cost; best = path; }
@@ -666,6 +666,27 @@ namespace InterchangeArchitect.Core.Design
                     if (Plan.Intersect(leg.Mouth, end, strand.Points[k], strand.Points[k + 1], out float along, out _)) nearest = math.min(nearest, along * far);
             }
             return nearest;
+        }
+
+        /// <summary>
+        /// Whether a street would run through the interchange's ramps: it keeps 40 m clear of them, so the interchange stays
+        /// one clean structure and no street crosses its ramps on bridges stacked over its own. (Tracks and paths may pass under
+        /// or over them.)
+        /// </summary>
+        private static string Intrudes(Layout layout, Path path)
+        {
+            var points = path.Sample(8f, out _);
+            foreach (var strand in layout.Strands)
+            {
+                bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Diagonal
+                    || strand.Role == Role.Trunk || strand.Role == Role.Collector;
+                if (!ramp) continue;
+                float keep = strand.HalfWidth + 40f;
+                for (int k = 0; k < strand.Points.Length; k += 2)
+                    foreach (var point in points)
+                        if (math.distancesq(point, strand.Points[k]) < keep * keep) return "it would run through the interchange's ramps";
+            }
+            return null;
         }
 
         /// <summary>A street meets streets (and a crossroad); a path meets paths, else a street.</summary>
