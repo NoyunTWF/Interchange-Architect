@@ -71,7 +71,9 @@ namespace InterchangeArchitect.Build
                     if (made == null) { why = "Road Builder didn't make the ramp road"; return null; }
                     Mod.Logger.Info($"Interchange Architect: asked Road Builder for a {lanes}-lane ramp like '{leg.name}': {id}");
                 }
-                var prefab = made.GetType().GetProperty("Prefab")?.GetValue(made) as PrefabBase;
+                // Road Builder's road is its own prefab (its INetworkBuilderPrefab.Prefab is an explicit member returning itself, so
+                // reflection by name finds nothing: the fifth build run, 27 November 2026).
+                var prefab = made as PrefabBase ?? made.GetType().GetProperty("Prefab")?.GetValue(made) as PrefabBase;
                 if (prefab == null) why = "Road Builder made no prefab for the ramp";
                 return prefab;
             }
