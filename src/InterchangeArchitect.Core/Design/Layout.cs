@@ -869,7 +869,7 @@ namespace InterchangeArchitect.Core.Design
                 if (kind != NodeKind.Diverge && kind != NodeKind.Merge) continue;
                 bool otherExit = kind == NodeKind.Diverge;
                 float need;
-                if (exit == otherExit) need = Standards.SpacingSame;
+                if (exit == otherExit) need = road.Role == Role.Direct || road.Role == Role.SemiDirect ? Standards.SpacingOnRamp : Standards.SpacingSame;
                 else
                 {
                     bool weave = exit ? other < station : other > station;

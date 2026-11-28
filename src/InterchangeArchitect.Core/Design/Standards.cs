@@ -150,6 +150,12 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Exit then entry: 500 ft (same figure).</summary>
         public float SpacingExitEntry => Scale(30f, 150f);
 
+        /// <summary>
+        /// Branch to branch along a ramp (a ramp that splits again, a fan's spine): its traffic is slow and already sorted, so
+        /// about 0.8 of the main line's exit-to-exit spacing (guess, after WSDOT's shorter C-D road figure).
+        /// </summary>
+        public float SpacingOnRamp => Scale(60f, 240f);
+
         /// <summary>Entry then exit, a weave: 2,000 ft system, 1,600 ft service (same figure).</summary>
         public float SpacingWeave(bool system) => Scale(100f, system ? 610f : 490f);
 

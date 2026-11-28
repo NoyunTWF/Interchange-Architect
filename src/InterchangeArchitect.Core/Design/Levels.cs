@@ -171,6 +171,27 @@ namespace InterchangeArchitect.Core.Design
                 // ponytail: greedy flips above 2^8 (0.4's 4-leg stacks); a branch and bound if they leave good designs behind.
                 var choice = new bool[count];
                 Try(choice);
+                // No start that fits: walk from it, each step flipping a decision of the road that failed (the one flipped
+                // least so far, ties to the lowest), until the profiles fit (a min-conflicts repair; many-leg designs need it).
+                if (best == null)
+                {
+                    var flips = new int[count];
+                    for (int step = 0; step < 3 * count && best == null; step++)
+                    {
+                        int failed = FailedStrand, pick = -1;
+                        foreach (var crossing in crossings)
+                        {
+                            int d = crossing.Decision;
+                            if (d < 0 || (crossing.A != failed && crossing.B != failed)) continue;
+                            if (pick < 0 || flips[d] < flips[pick] || (flips[d] == flips[pick] && d < pick)) pick = d;
+                        }
+                        if (pick < 0) break;
+                        flips[pick]++;
+                        choice[pick] = !choice[pick];
+                        Try(choice);
+                    }
+                    if (best != null) choice = (bool[])best.Clone();
+                }
                 for (int pass = 0; pass < 2; pass++)
                     for (int bit = 0; bit < count; bit++)
                     {

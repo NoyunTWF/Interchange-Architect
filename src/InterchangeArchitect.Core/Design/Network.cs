@@ -23,13 +23,13 @@ namespace InterchangeArchitect.Core.Design
     ///    out, the latest placed first, and every end left over is reported with its reason.
     /// Everything runs in a fixed order, so the same request gives the same network.
     /// </summary>
-    internal static class Network
+    internal static partial class Network
     {
         /// <summary>How many of the interchange's best designs a network is built round (the best and two alternatives).</summary>
         private const int CoreDesigns = 2;
 
         /// <summary>Links dropped before a network gives up on a design.</summary>
-        private const int MostDrops = 8;
+        private const int MostDrops = 12;
 
         /// <summary>A crossing in a link's way costs about this much more road (a bridge or a junction).</summary>
         private const float CrossingCost = 60f;
@@ -39,6 +39,13 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>Tests' window into how links were placed (null: nothing kept).</summary>
         internal static List<string> Log;
+
+        /// <summary>Adds a line to <see cref="Log"/> when tests keep one (fans are built on several threads at once).</summary>
+        private static void Note(string text)
+        {
+            var log = Log;
+            if (log != null) lock (log) log.Add(text);
+        }
 
         /// <summary>Junctions on a road stay this far apart, and this far from its ends.</summary>
         private const float JunctionGap = 24f;
@@ -92,6 +99,9 @@ namespace InterchangeArchitect.Core.Design
 
             /// <summary>Highways meet at a ring: only when no flyover design fits them.</summary>
             public bool Ring;
+
+            /// <summary>How the fans of highway legs beyond the core turn left (None: no fans, spurs instead).</summary>
+            public FanStyle Style;
             public bool Hub => Through >= 0;
         }
 
@@ -110,6 +120,16 @@ namespace InterchangeArchitect.Core.Design
             public string CoreLabel, CoreDescription, CoreKey = "";
             public float[] CoreMetrics;
             public int Steeper;
+
+            /// <summary>Highway legs joined by a fan of their own ramps.</summary>
+            public int Fans;
+            public FanStyle Style;
+
+            /// <summary>Ways between two ends (by their inbound end) already explained in <see cref="LeftOut"/>.</summary>
+            public readonly HashSet<(int, int)> Explained = new HashSet<(int, int)>();
+
+            /// <summary>One half of a divided leg left unjoined while the other is joined: the end and why.</summary>
+            public readonly List<(Leg Leg, int End, string Reason)> HalfLeft = new List<(Leg, int, string)>();
         }
 
         public static void Run(PlanRequest request, InterchangePlan plan, CancellationToken cancel)
@@ -122,7 +142,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 plan.SummaryLine = ends + ": nothing to join.";
                 plan.Messages.Add("Draw the area over the open ends of at least two roads, paths or tracks.");
-                foreach (var leg in site.Legs) Unconnected(plan, leg, "nothing else in the area to join");
+                foreach (var leg in site.Legs) Unconnected(site, plan, leg, "nothing else in the area to join");
                 return;
             }
             var weights = Weights.For(request.Priority);
@@ -136,7 +156,7 @@ namespace InterchangeArchitect.Core.Design
             foreach (var leg in site.Legs) if (leg.Class == LegClass.Highway) highways++;
             string coreFailure = null;
             var core = highways >= 2 ? FindCore(site, cancel, out coreFailure) : null;
-            Log?.Add($"core {clock.ElapsedMilliseconds} ms");
+            Note($"core {clock.ElapsedMilliseconds} ms");
             var variants = new List<Variant>();
             if (core != null)
                 for (int i = 0; i < core.Solved.Count && variants.Count < CoreDesigns + 2; i++) variants.Add(new Variant { Core = core.Solved[i] });
@@ -155,6 +175,24 @@ namespace InterchangeArchitect.Core.Design
             var hubs = new List<InterchangePlan>();
             string failure = null;
             int tried = 0;
+            // A fifth or sixth highway leg: the core's best designs of different kinds, each with fans of every style, built
+            // side by side and scored against each other. Spurs only if none of them builds.
+            int fanLegs = core != null ? FanLegs(site, core) : 0;
+            if (fanLegs > 0 && fanLegs <= MostFans)
+            {
+                clock.Restart();
+                var fanned = BuildFans(site, core, weights, cancel, out failure, out int fanTries);
+                tried += fanTries;
+                Note($"fans: {fanTries} designs, {fanned.Count} built, {clock.ElapsedMilliseconds} ms");
+                if (fanned.Count > 0)
+                {
+                    best = fanned[0];
+                    var kinds = new HashSet<string> { best.Label + best.Description };
+                    foreach (var other in fanned)
+                        if (other != best && best.Alternatives.Count < Search.Alternatives && kinds.Add(other.Label + other.Description)) best.Alternatives.Add(other);
+                    variants.Clear();
+                }
+            }
             foreach (var variant in variants)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -164,7 +202,7 @@ namespace InterchangeArchitect.Core.Design
                 tried++;
                 clock.Restart();
                 var built = Build(site, core, variant, weights, cancel, out string why);
-                Log?.Add($"network round {tried}: {clock.ElapsedMilliseconds} ms, {(built == null ? why : built.Label + " " + built.Score)}");
+                Note($"network round {tried}: {clock.ElapsedMilliseconds} ms, {(built == null ? why : built.Label + " " + built.Score)}");
                 if (built == null) { failure = failure ?? why; continue; }
                 // Hubs are all built and compared; the grammar's designs come best first already.
                 if (variant.Hub) { hubs.Add(built); continue; }
@@ -184,7 +222,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 plan.SummaryLine = ends + ": no network fits.";
                 plan.Messages.Add("No network passed every rule here (" + (failure ?? "nothing fits") + "). Try a bigger area or another Size.");
-                foreach (var leg in site.Legs) Unconnected(plan, leg, "no network fits");
+                foreach (var leg in site.Legs) Unconnected(site, plan, leg, "no network fits");
                 return;
             }
             if (best.Pieces.Count == 0)
@@ -271,7 +309,7 @@ namespace InterchangeArchitect.Core.Design
                 // Inside a network, a four-way interchange's search takes the designs whose opposite left turns match (stack,
                 // turbine, cloverleaf, and their halves): a tenth of the designs, the shapes real ones have.
                 var results = Search.Evaluate(coreSite, cancel, coreSite.Kind == SiteKind.System4 ? Symmetric : (Predicate<Design>)null);
-                Log?.Add($"core option {i}: {valid[i].Legs.Count} legs, {coreSite.Kind}, {results.Count} designs, {results.FindAll(r => r.Failure == null).Count} solve; legs " + string.Join(" ", coreSite.Legs.ConvertAll(l => $"{math.degrees(Plan.Angle(l.Heading)):0}/{math.degrees(Plan.Angle(l.In.Heading)):0}/{math.degrees(Plan.Angle(l.Out.Heading)):0}")));
+                Note($"core option {i}: {valid[i].Legs.Count} legs, {coreSite.Kind}, {results.Count} designs, {results.FindAll(r => r.Failure == null).Count} solve; legs " + string.Join(" ", coreSite.Legs.ConvertAll(l => $"{math.degrees(Plan.Angle(l.Heading)):0}/{math.degrees(Plan.Angle(l.In.Heading)):0}/{math.degrees(Plan.Angle(l.Out.Heading)):0}")));
                 var core = new Core { Site = coreSite };
                 foreach (var result in results) if (result.Failure == null) core.Solved.Add(result);
                 if (core.Solved.Count == 0)
@@ -284,6 +322,54 @@ namespace InterchangeArchitect.Core.Design
                 return core;
             }
             return null;
+        }
+
+        /// <summary>The core designs of different kinds a fan is tried round, each with every fan style.</summary>
+        private const int FanCores = 3;
+
+        /// <summary>Highway legs the core doesn't take.</summary>
+        private static int FanLegs(Site site, Core core)
+        {
+            int count = 0;
+            foreach (var leg in site.Legs) if (leg.Class == LegClass.Highway && !leg.KeptTwoWay && !core.Ends.Contains(leg.In.End)) count++;
+            return count;
+        }
+
+        /// <summary>Every fan design built (in parallel, each kept by its index), best first.</summary>
+        private static List<InterchangePlan> BuildFans(Site site, Core core, Weights weights, CancellationToken cancel, out string failure, out int tried)
+        {
+            var variants = new List<Variant>();
+            var kinds = new HashSet<string>();
+            foreach (var result in core.Solved)
+            {
+                if (!kinds.Add(Label.Name(result.Layout, result.Design, (int)result.Metrics[(int)Term.Levels]))) continue;
+                foreach (var style in new[] { FanStyle.Tight, FanStyle.Sweep, FanStyle.Loops }) variants.Add(new Variant { Core = result, Style = style });
+                if (kinds.Count >= FanCores) break;
+            }
+            tried = variants.Count;
+            var built = new InterchangePlan[variants.Count];
+            var why = new string[variants.Count];
+            System.Threading.Tasks.Parallel.For(0, variants.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
+            {
+                try { built[i] = Build(site, core, variants[i], weights, cancel, out why[i]); }
+                catch (Exception exception) when (!(exception is OperationCanceledException)) { why[i] = "the solver failed (" + exception.GetType().Name + ")"; }
+            });
+            cancel.ThrowIfCancellationRequested();
+            var plans = new List<InterchangePlan>();
+            failure = null;
+            for (int i = 0; i < built.Length; i++)
+                if (built[i] != null && built[i].Pieces.Count > 0) plans.Add(built[i]);
+                else failure = failure ?? why[i];
+            plans.Sort((a, b) => a.Score != b.Score ? a.Score.CompareTo(b.Score) : string.CompareOrdinal(a.DesignKey, b.DesignKey));
+            return plans;
+        }
+
+        /// <summary>A fan design's score: the core's measured terms over the whole structure, and every way it leaves out.</summary>
+        private static float FanCost(Attempt attempt, Search.Result design, Weights weights, int levels)
+        {
+            var metrics = Score.Measure(attempt.Layout, attempt.Crossings, design.Design);
+            metrics[(int)Term.Levels] = levels;
+            return Score.Total(metrics, weights) + attempt.Explained.Count * 4f + attempt.HalfLeft.Count * 8f + attempt.Left.Count * 10f + attempt.Steeper;
         }
 
         private static bool Symmetric(Design design)
@@ -329,10 +415,11 @@ namespace InterchangeArchitect.Core.Design
             why = null;
             var design = variant.Core;
             var dropped = new Dictionary<(int, int), string>();
+            var retries = new Dictionary<(int, int), int>();
             for (int round = 0; round <= MostDrops; round++)
             {
                 cancel.ThrowIfCancellationRequested();
-                var attempt = Lay(site, core, variant, dropped, out why);
+                var attempt = Lay(site, core, variant, dropped, retries, out why);
                 if (attempt == null) return null;
                 // Levels for everything at once, steeper where the land needs it (as for one interchange).
                 var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -347,14 +434,14 @@ namespace InterchangeArchitect.Core.Design
                     if (Levels.Solve(attempt.Layout, attempt.Crossings, weights, out levels)) break;
                 }
                 attempt.Steeper = steeper;
-                Log?.Add($"   lay+levels {timer.ElapsedMilliseconds} ms, {attempt.Layout.Strands.Count} roads, {attempt.Crossings.Count} crossings, steeper {steeper}");
+                Note($"   lay+levels {timer.ElapsedMilliseconds} ms, {attempt.Layout.Strands.Count} roads, {attempt.Crossings.Count} crossings, steeper {steeper}");
                 if (steeper == 3)
                 {
                     // Leave out the link whose road can't fit (else the latest that crosses anything), and try again.
                     var link = Latest(attempt, null, new HashSet<int> { Levels.FailedStrand }) ?? Latest(attempt, attempt.Crossings, null);
-                    Log?.Add($"   levels failed on {attempt.Layout.Strands[Levels.FailedStrand].Role} {Levels.FailedStrand}");
+                    Note($"   levels failed on {attempt.Layout.Strands[Levels.FailedStrand].Role} {Levels.FailedStrand}");
                     if (link == null) { why = levels; return null; }
-                    Drop(attempt, link, dropped, "its levels don't fit (" + levels + ")");
+                    Drop(attempt, link, dropped, "its levels don't fit (" + levels + ")", retries);
                     continue;
                 }
                 // Never more levels than the cap (fewer under Low profile): a hub with fewer highways straight through is next.
@@ -364,30 +451,31 @@ namespace InterchangeArchitect.Core.Design
                     why = "it would stack " + stacked + " levels (the most is " + Standards.MostLevelsFor(site.Request.Priority) + ")";
                     var link = Latest(attempt, attempt.Crossings, null);
                     if (link == null) return null;
-                    Drop(attempt, link, dropped, why);
+                    Drop(attempt, link, dropped, why, retries);
                     continue;
                 }
                 Levels.MarkBridges(attempt.Layout, attempt.Crossings);
                 var built = Materialise(site, core, design, attempt);
                 built.Metrics["levels"] = stacked;
                 if (variant.Hub) built.Score = HubCost(attempt, stacked, site.Request.Priority);
+                else if (variant.Style != FanStyle.None) built.Score = FanCost(attempt, design, weights, stacked);
                 var culprits = new HashSet<int>();
                 var broken = Rules.Check(site.Request, built, culprits);
                 if (broken.Count == 0) return built;
                 var guilty = Latest(attempt, null, culprits);
                 if (guilty == null) { why = broken[0]; return null; }
-                Drop(attempt, guilty, dropped, broken[0]);
+                Drop(attempt, guilty, dropped, broken[0], retries);
             }
             why = "too many links had to be left out";
             return null;
         }
 
         /// <summary>The interchange (built afresh), then every link but the dropped ones, then the junctions.</summary>
-        private static Attempt Lay(Site site, Core core, Variant variant, Dictionary<(int, int), string> dropped, out string why)
+        private static Attempt Lay(Site site, Core core, Variant variant, Dictionary<(int, int), string> dropped, Dictionary<(int, int), int> retries, out string why)
         {
             why = null;
             var design = variant.Core;
-            var attempt = new Attempt();
+            var attempt = new Attempt { Style = variant.Style };
             var used = new HashSet<Leg>();
             if (design != null)
             {
@@ -403,7 +491,9 @@ namespace InterchangeArchitect.Core.Design
             else attempt.Layout = new Layout(site);
             var layoutNow = attempt.Layout;
             if (variant.Hub && !LayHub(site, attempt, used, dropped, variant, out why)) return null;
-            // Highways the interchange doesn't take join the nearest highway's approach.
+            // Highways the interchange doesn't take: a fan of ramps of their own (a fifth or sixth leg), else they join the
+            // nearest highway's approach by spurs (the last resort).
+            if (!attempt.Hub && variant.Style != FanStyle.None) Fans(site, attempt, used, dropped, retries, variant.Style);
             if (!attempt.Hub) Spurs(site, attempt, used, dropped);
 
             // Tracks first (least flexible), then highways left over, then streets, then paths. Streets and paths first pair
@@ -497,7 +587,7 @@ namespace InterchangeArchitect.Core.Design
                     if (reachA < float.MaxValue && reachB < float.MaxValue && math.distance(a.Mouth, b.Mouth) > TeeFactor * (reachA + reachB)) continue;
                 }
                 var link = a.KeptTwoWay ? TwoWayLink(site, attempt.Layout, a, b) : DividedLink(site, attempt.Layout, a, b);
-                Log?.Add($"pair {a.Class} {a.Mouth} - {b.Class} {b.Mouth}: {(link == null ? "no fit" : "placed")}");
+                Note($"pair {a.Class} {a.Mouth} - {b.Class} {b.Mouth}: {(link == null ? "no fit" : "placed")}");
                 if (link == null) continue;
                 used.Add(a);
                 used.Add(b);
@@ -547,7 +637,7 @@ namespace InterchangeArchitect.Core.Design
                     if (turning > math.abs(expected) + math.PI * 0.5f) continue;
                     var path = tail != null ? Path.From(from, fromAngle).Then(csc).Then(tail) : csc;
                     string why = layout.Clear(path, halfWidth, -1, -1, 0f, -1, endHost, endLead, out int crossings) ?? (Modes.FamilyOf(kind) == Family.Motor ? Intrudes(layout, path) : null);
-                    if (why != null) { Log?.Add($"   r {r:0} kind {s0},{s1}: {why}"); continue; }
+                    if (why != null) { Note($"   r {r:0} kind {s0},{s1}: {why}"); continue; }
                     float cost = path.Length + crossings * crossingCost;
                     if (cost < bestCost) { bestCost = cost; best = path; }
                 }
@@ -774,10 +864,17 @@ namespace InterchangeArchitect.Core.Design
             return null;
         }
 
-        private static void Drop(Attempt attempt, Link link, Dictionary<(int, int), string> dropped, string reason)
+        private static void Drop(Attempt attempt, Link link, Dictionary<(int, int), string> dropped, string reason, Dictionary<(int, int), int> retries)
         {
+            // A fan's ramp gets other tries (another road to leave or join, the other kind of flyover) before it is left out.
+            if (link.Key == -8 && link.To != null)
+            {
+                var key = (link.From.In.End, link.To.In.End);
+                retries.TryGetValue(key, out int tried);
+                if (tried < FanRetries) { retries[key] = tried + 1; Note($"retry {tried + 1} for {link.Words}: {reason}"); return; }
+            }
             dropped[link.To != null ? (link.From.In.End, link.To.In.End) : (link.From.In.End, link.Key)] = reason;
-            Log?.Add($"dropped {link.From.Class} {link.From.Mouth}: {reason}");
+            Note($"dropped {link.From.Class} {link.From.Mouth}: {reason}");
         }
 
         // ── spurs and diamonds ──
@@ -1316,6 +1413,22 @@ namespace InterchangeArchitect.Core.Design
             }
             if (attempt.CoreMetrics != null)
                 for (int term = 0; term < attempt.CoreMetrics.Length; term++) built.Metrics[Score.Names[term]] = attempt.CoreMetrics[term];
+            string fanWords = null;
+            if (attempt.Fans > 0 && attempt.CoreLabel != null)
+            {
+                // One flyover interchange for every highway: the core's kind, with a fan of ramps for each leg beyond it.
+                int legs = 0;
+                foreach (var leg in site.Legs) if (leg.Class == LegClass.Highway && !attempt.Left.ContainsKey(leg)) legs++;
+                string kind = attempt.CoreLabel == Label.Custom ? "flyover interchange" : char.ToLowerInvariant(attempt.CoreLabel[0]) + attempt.CoreLabel.Substring(1);
+                bool more = streets + paths + tracks > 0;
+                built.Label = Capital(Number(legs)) + "-leg " + kind + (more ? " network" : "");
+                fanWords = FanWords(attempt, layout);
+                built.Description = attempt.CoreDescription + " for the highways that cross; " + fanWords + (more ? "; " + network : "");
+                built.DesignKey += " fan " + attempt.Style;
+                // The structure's own measure, not the core's alone.
+                var whole = Score.Measure(layout, attempt.Crossings, design.Design);
+                for (int term = 0; term < whole.Length; term++) built.Metrics[Score.Names[term]] = whole[term];
+            }
             built.Metrics["street links"] = streets;
             built.Metrics["path links"] = paths;
             built.Metrics["track links"] = tracks;
@@ -1324,9 +1437,18 @@ namespace InterchangeArchitect.Core.Design
             built.Metrics["unconnected"] = attempt.Left.Count;
             built.Metrics["interchange"] = attempt.CoreLabel != null ? 1f : 0f;
             built.Score = (design?.Score ?? 0f) + attempt.Left.Count * 10f + attempt.Steeper;
-            foreach (var pair in attempt.Left) Unconnected(built, pair.Key, pair.Value);
+            foreach (var pair in attempt.Left) Unconnected(site, built, pair.Key, pair.Value);
+            foreach (var (leg, end, reason) in attempt.HalfLeft)
+            {
+                built.Unconnected.Add(new UnconnectedEnd { End = end, Reason = reason });
+                var position = request.Ends[end].Position;
+                built.Messages.Add(string.Format(CultureInfo.InvariantCulture, "The highway's {0} half ending at ({1:0}, {2:0}) is left unconnected: {3}.",
+                    end == leg.In.End ? "inbound" : "outbound", position.x, position.z, reason));
+                built.LeftOut.Add("Left out: traffic " + (end == leg.In.End ? "from" : "to") + " the highway " + (end == leg.In.End ? "from" : "to") + " the " + Compass(site, leg) + ". " + Sentence(reason));
+            }
             LeftOut(site, attempt, built, footbridges, unserved);
-            string interchange = attempt.Hub ? built.Description
+            string interchange = fanWords != null ? (attempt.CoreLabel == Label.Custom ? attempt.CoreDescription : attempt.CoreLabel) + " for the highways that cross, " + fanWords
+                : attempt.Hub ? built.Description
                 : attempt.CoreLabel != null ? (attempt.CoreLabel == Label.Custom ? attempt.CoreLabel + " (" + attempt.CoreDescription + ")" : attempt.CoreLabel) + " for the highways" : "no highway interchange";
             built.Reason = string.Format(CultureInfo.InvariantCulture, "{0}: {1}; {2}.{3}", built.Label, interchange, network,
                 attempt.Left.Count > 0 ? " " + Planner.Count(attempt.Left.Count, "leg") + " left unconnected." : "");
@@ -1334,13 +1456,47 @@ namespace InterchangeArchitect.Core.Design
             return built;
         }
 
-        private static void Unconnected(InterchangePlan plan, Leg leg, string reason)
+        private static string Capital(string text) => char.ToUpperInvariant(text[0]) + text.Substring(1);
+
+        private static string Number(int count)
+        {
+            string[] words = { "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve" };
+            return count < words.Length ? words[count] : count.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The fans in words: "a fan of 8 ramps for the fifth leg (2 direct, 4 flyovers, 2 loops)".</summary>
+        private static string FanWords(Attempt attempt, Layout layout)
+        {
+            int direct = 0, flyovers = 0, sweeping = 0, loops = 0;
+            float sweep = layout.Standards.ConnectorRadius * (1f + Grammar.SweepScale) * 0.5f;
+            foreach (var link in attempt.Links)
+            {
+                if (link.Key != -8) continue;
+                foreach (int id in link.Strands)
+                {
+                    var strand = layout.Strands[id];
+                    if (strand.Role == Role.Loop) loops++;
+                    else if (strand.Role == Role.SemiDirect) { if (strand.DesignRadius >= sweep) sweeping++; else flyovers++; }
+                    else direct++;
+                }
+            }
+            var parts = new List<string>();
+            if (direct > 0) parts.Add(direct + " direct");
+            if (flyovers > 0) parts.Add(Planner.Count(flyovers, "flyover"));
+            if (sweeping > 0) parts.Add(sweeping + " sweeping");
+            if (loops > 0) parts.Add(Planner.Count(loops, "loop"));
+            string legs = attempt.Fans == 1 ? "the fifth leg" : "the " + Planner.Count(attempt.Fans, "leg") + " beyond the crossing";
+            return "a fan of " + (direct + flyovers + sweeping + loops) + " ramps for " + legs + " (" + string.Join(", ", parts) + ")";
+        }
+
+        private static void Unconnected(Site site, InterchangePlan plan, Leg leg, string reason)
         {
             foreach (int index in leg.In.End == leg.Out.End ? new[] { leg.In.End } : new[] { leg.In.End, leg.Out.End })
             {
                 plan.Unconnected.Add(new UnconnectedEnd { End = index, Reason = reason });
             }
-            float2 mouth = leg.Mouth;
+            // The leg's mouth in the world's own coordinates (left-hand sites are planned mirrored).
+            float2 mouth = site.ToWorld(leg.Mouth);
             plan.Messages.Add(string.Format(CultureInfo.InvariantCulture, "The {0} ending at ({1:0}, {2:0}) is left unconnected: {3}.", Words(leg.Class), mouth.x, mouth.y, reason));
         }
 
@@ -1437,7 +1593,8 @@ namespace InterchangeArchitect.Core.Design
             foreach (var (from, to) in unserved)
             {
                 Leg a = legOf[from], b = legOf[to];
-                if (attempt.Left.ContainsKey(a) || attempt.Left.ContainsKey(b) || !said.Add((a.Index, b.Index))) continue;
+                if (attempt.Left.ContainsKey(a) || attempt.Left.ContainsKey(b) || attempt.Explained.Contains((a.In.End, b.In.End)) || !said.Add((a.Index, b.Index))) continue;
+                if (attempt.HalfLeft.Exists(h => h.End == from || h.End == to)) continue;
                 lines.Add("Left out: from the " + Words(a.Class) + " from the " + Compass(site, a) + " to the " + Words(b.Class) + " to the " + Compass(site, b)
                     + ". No way through joins them: the ramps that would don't fit beside the others.");
             }
