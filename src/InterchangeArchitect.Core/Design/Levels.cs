@@ -338,7 +338,8 @@ namespace InterchangeArchitect.Core.Design
             float highest = float.MinValue;
             for (float offset = -reach; offset <= reach; offset += 2f)
                 highest = math.max(highest, HeightAt(under, crossing.UnderStation + offset));
-            return math.max(highest, HeightAt(under, crossing.UnderStation + reach)) + Modes.Gap(over.Class, under.Class) + PlanningMargin;
+            // A roundabout's deck curves and breaks at its junctions, often next to the span: twice the margin.
+            return math.max(highest, HeightAt(under, crossing.UnderStation + reach)) + Modes.Gap(over.Class, under.Class) + (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin;
         }
 
         private static bool Profile(Layout layout, Strand strand, List<Crossing> crossings, out float change)
