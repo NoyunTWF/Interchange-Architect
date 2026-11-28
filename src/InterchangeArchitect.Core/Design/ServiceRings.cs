@@ -17,6 +17,8 @@ namespace InterchangeArchitect.Core.Design
         TwoBridge,
         /// <summary>The two-bridge roundabout with the crossroad carried straight over it on a third level, joined to it by link roads.</summary>
         ThreeLevel,
+        /// <summary>The diverging diamond: the crossroad's two directions cross over each side of the highway, so every left turn is free (ServiceCrossovers).</summary>
+        Diverging,
     }
 
     /// <summary>
@@ -33,6 +35,7 @@ namespace InterchangeArchitect.Core.Design
 
         public static void Enumerate(List<Design> designs)
         {
+            designs.Add(new Design { Kind = SiteKind.Service4, Terminal = ServiceTerminal.Diverging });
             foreach (var terminal in new[] { ServiceTerminal.Dumbbell, ServiceTerminal.Dogbone, ServiceTerminal.TwoBridge, ServiceTerminal.ThreeLevel })
                 foreach (bool spread in new[] { false, true })
                 {
@@ -44,12 +47,14 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>The roundabouts' own share of turns across traffic: none (everyone yields on entry), one per ring for the weave.</summary>
         public static float Conflicts(Design design) => design.Terminal == ServiceTerminal.TwoBridge || design.Terminal == ServiceTerminal.ThreeLevel ? 1f : 2f;
+        // ponytail: the DDI's two crossovers count as the dumbbell's two rings; split when the in-game signals are measured.
 
         // ── names, from what was built ──
 
         /// <summary>The roundabout family a layout measures as, or null when it has no ring.</summary>
         public static string Name(Layout layout)
         {
+            if (ServiceCrossovers.Diverging(layout)) return "Diverging diamond";
             var rings = new List<Strand>();
             foreach (var strand in layout.Strands) if (strand.Role == Role.Ring) rings.Add(strand);
             if (rings.Count == 0) return null;
@@ -76,7 +81,7 @@ namespace InterchangeArchitect.Core.Design
 
         // ── building ──
 
-        private sealed class Frame
+        internal sealed class Frame
         {
             public Strand[] Mains = new Strand[2];
             public Path Cross;
@@ -89,7 +94,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>The through highway's two carriageways and the crossroad's line, as the grammar's service designs have them.</summary>
-        private static Frame Base(Layout layout)
+        internal static Frame Base(Layout layout)
         {
             var site = layout.Site;
             var standards = layout.Standards;
@@ -177,7 +182,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>A two-way crossroad strand between two nodes along a path (its prefab and class the crossroad's).</summary>
-        private static Strand Crossroad(Layout layout, Path path, int from, int to, Leg r0, Leg r1, string prefab, string endPrefab)
+        internal static Strand Crossroad(Layout layout, Path path, int from, int to, Leg r0, Leg r1, string prefab, string endPrefab)
         {
             var site = layout.Site;
             var end0 = site.Request.Ends[r0.In.End];
@@ -190,12 +195,13 @@ namespace InterchangeArchitect.Core.Design
             return strand;
         }
 
-        private static RampSpec Ramp(Layout layout, string name) =>
+        internal static RampSpec Ramp(Layout layout, string name) =>
             new RampSpec { Name = name, Role = Role.Diagonal, Form = RampForm.Diagonal, Radius = layout.Standards.Radius(Role.Diagonal) };
 
         /// <summary>Builds a roundabout design; false (with the layout's failure set) when it doesn't fit.</summary>
         public static bool Build(Layout layout, Design design)
         {
+            if (design.Terminal == ServiceTerminal.Diverging) return ServiceCrossovers.Build(layout, design);
             var frame = Base(layout);
             if (frame == null) return false;
             layout.BaseNodes = layout.Nodes.Count;

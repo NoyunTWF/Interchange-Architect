@@ -103,6 +103,12 @@ namespace InterchangeArchitect.Core.Design
         public int Node = -1;
         public float Angle;
 
+        /// <summary>Exit or entry on a ramp that splits in two or takes another in (a fork or join, either side, FR-6 "shared exit then split").</summary>
+        public bool Splits;
+
+        /// <summary>Exit or entry: the side its lead leaves or joins on, −1 right (the slow side) or +1 left (a branch only).</summary>
+        public float LeadSide = -1f;
+
         /// <summary>Entry: the host station its lead must start at or before (NaN: the usual merge length), so the ramp runs beside the host from there on.</summary>
         public float LeadFrom = float.NaN;
 
@@ -418,15 +424,15 @@ namespace InterchangeArchitect.Core.Design
         /// then runs straight out to the deceleration length (GAME-FACTS 6: a ramp curving away builds from a 3° departure).
         /// An entry's lead is the same, mirrored, ending at the merge.
         /// </summary>
-        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt)
+        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt, float side = -1f)
         {
             float departure = math.radians(Standards.DepartureDegrees), radius = Standards.LeadRadius;
             float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
             exempt = arc + 2f;
-            return Path.From(node, angle - departure).Arc(-1f / radius, arc).Line(math.max(0f, total - arc));
+            return Path.From(node, angle + side * departure).Arc(side / radius, arc).Line(math.max(0f, total - arc));
         }
 
-        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt, bool parallel = false)
+        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt, bool parallel = false, float side = -1f)
         {
             // Built backwards from the merge as a left-curving path, then turned round.
             float departure = math.radians(Standards.DepartureDegrees), radius = Standards.LeadRadius;
@@ -441,8 +447,8 @@ namespace InterchangeArchitect.Core.Design
                 return Path.From(behind.EndPoint, behind.EndAngle - math.PI).Line(run).Arc(1f / radius, turnBack).Arc(-1f / radius, arc);
             }
             float straight = math.max(0f, total - arc);
-            var back = Path.From(node, angle + departure + math.PI).Arc(1f / radius, arc).Line(straight);
-            return Path.From(back.EndPoint, back.EndAngle - math.PI).Line(straight).Arc(-1f / radius, arc);
+            var back = Path.From(node, angle - side * departure + math.PI).Arc(-side / radius, arc).Line(straight);
+            return Path.From(back.EndPoint, back.EndAngle - math.PI).Line(straight).Arc(side / radius, arc);
         }
 
         /// <summary>Forks and merges of two ramps: straight branches 10° either side, 20° apart (GAME-FACTS 6: 12° is the least).</summary>
@@ -545,7 +551,7 @@ namespace InterchangeArchitect.Core.Design
                         float exempt;
                         float length = !exit && !float.IsNaN(anchor.LeadFrom) ? math.max(total, station - anchor.LeadFrom) : total;
                         var lead = loop ? StraightLead(point, heading, exit, clear, out exempt)
-                            : exit ? ExitLead(point, heading, clear, length, out exempt) : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom));
+                            : exit ? ExitLead(point, heading, clear, length, out exempt, anchor.LeadSide) : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom), anchor.LeadSide);
                         poses.Add(new Pose
                         {
                             NodePoint = point, Station = station, LeadPath = lead, Lead = exempt,
@@ -753,8 +759,8 @@ namespace InterchangeArchitect.Core.Design
             {
                 case AnchorKind.Node: case AnchorKind.Branch: return anchor.Node;
                 case AnchorKind.Carriage: return EndNode(anchor.Carriage);
-                case AnchorKind.Exit: return AddNode(NodeKind.Diverge, pose.NodePoint, anchor.Host, pose.Station).Id;
-                case AnchorKind.Entry: return AddNode(NodeKind.Merge, pose.NodePoint, anchor.Host, pose.Station).Id;
+                case AnchorKind.Exit: return AddNode(anchor.Splits ? NodeKind.Fork : NodeKind.Diverge, pose.NodePoint, anchor.Host, pose.Station).Id;
+                case AnchorKind.Entry: return AddNode(anchor.Splits ? NodeKind.Join : NodeKind.Merge, pose.NodePoint, anchor.Host, pose.Station).Id;
                 default:
                 {
                     var node = AddNode(NodeKind.Terminal, pose.NodePoint, anchor.Host, pose.Station);
