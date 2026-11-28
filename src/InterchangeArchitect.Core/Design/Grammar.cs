@@ -471,7 +471,7 @@ namespace InterchangeArchitect.Core.Design
         internal static bool Windmills;
 
         /// <summary>A windmill's tight turn: between a loop and a stack's flyover (DE WP: "much sharper turns" than a turbine).</summary>
-        internal static float WindmillRadius(Standards standards) => standards.LoopRadius * 1.6f;
+        internal static float WindmillRadius(Standards standards) => standards.ConnectorRadius * 0.8f;
 
         /// <summary>
         /// 4-leg designs share their parts: the right turns are the same in every design and each left turn has three forms, so
@@ -584,8 +584,13 @@ namespace InterchangeArchitect.Core.Design
             {
                 spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - near - leads);
                 spec.End = Anchor.Entry(to.Id, toMiddle + near + leads, to.Path.Length);
-                // A windmill's turn is done before the crossing: it runs on beside the road it joins from before the middle.
-                if (movement.Form == RampForm.Windmill) spec.End.LeadFrom = toMiddle - near - context.Width;
+                // A windmill's turn is done before the crossing, in its quadrant, outside any loop there (Bonn/Siegburg): it leaves
+                // well upstream and runs on beside the road it joins from before the middle.
+                if (movement.Form == RampForm.Windmill)
+                {
+                    spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - near - leads - 2f * spec.Radius);
+                    spec.End.LeadFrom = toMiddle - near - context.Width;
+                }
             }
             return spec;
         }
