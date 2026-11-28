@@ -14,6 +14,7 @@ Interchange Architect is made by **[TevBenji](https://github.com/TevBenji)** and
 | [Stepped Streets](https://github.com/TevBenji/Stepped-Streets) | TevBenji | GPL-3.0 | The area tool (drawing, reshaping, undo, the right-click gesture), planning on a worker thread, the preview, the build and removal steps, the settings and the publishing script |
 | [Footbridge Builder](https://github.com/TevBenji/Footbridge-Builder) | TevBenji | GPL-3.0 | Raised pieces (each end's own elevation, forced elevation, the game's own pricing), the panel that moves and folds, the hotkey listener |
 | [Big City Performance](https://github.com/TevBenji/Big-City-Performance) | TevBenji | GPL-3.0 | The crash check, the Options page's Help buttons and the start-up registration that names what failed |
+| [section2change](https://github.com/zilianli/section2change) | Ifliz (zilianli) | MIT | The idea of named height limits for crossings and of keeping bridge pillars off the roads below (`src/InterchangeArchitect.Core/Design/Standards.cs` keeps its notice; the values themselves were measured again in game) |
 
 ## Adapted files
 
@@ -37,8 +38,15 @@ Every adapted file keeps its original header and adds a line naming its source a
 ## Original work
 
 Original work by TevBenji (2026), GPL-3.0: the open-end reading (`src/InterchangeArchitect/Tool/SiteSnapshot.cs`), the
-planner's starting API and the movements between ends (`src/InterchangeArchitect.Core/`), the tool, preview, settings,
-crash check and panel, and the icon.
+planner (`src/InterchangeArchitect.Core/`: the design grammar, ramp placement, levels, grading, pieces, rules, scoring and
+labels; its ground grading follows the approach of Stepped Streets' graded ground), the tool, preview, settings, crash check
+and panel, and the icon.
+
+The planner's realism score compares designs with ranges measured from OpenStreetMap data, © OpenStreetMap contributors,
+available under the Open Database Licence (https://www.openstreetmap.org/copyright).
+
+The planner's design numbers come from published road design manuals (Caltrans Highway Design Manual chapter 500, WSDOT
+Design Manual chapter 1360, DMRB CD 122 under the Open Government Licence, the German RAA 2008), cited where they are used.
 
 ## Game data
 

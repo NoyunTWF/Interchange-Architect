@@ -3,10 +3,75 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
+using InterchangeArchitect.Core.Design;
 using Unity.Mathematics;
 
 namespace InterchangeArchitect.Core
 {
+    /// <summary>What the player cares about most when several designs work (PRD FR-12).</summary>
+    public enum Priority { Balanced, TrafficFlow, Looks, Compact, Cheapest, LowProfile, Quiet, FitsTheLand, RoomToGrow, Safety }
+
+    /// <summary>What a piece of road does in the interchange.</summary>
+    public enum Role
+    {
+        /// <summary>A highway carrying straight on through the interchange.</summary>
+        Mainline,
+        /// <summary>A two-way road's halves running apart into a divided pair.</summary>
+        Split,
+        /// <summary>A road that ends here, up to where it forks into ramps (or from where its ramps merge).</summary>
+        Trunk,
+        /// <summary>A ramp turning the way it leaves (an outer connection).</summary>
+        Direct,
+        /// <summary>A ramp that leaves on the slow side and turns back across the other roads (a flyover).</summary>
+        SemiDirect,
+        /// <summary>A ramp turning three quarters of a circle.</summary>
+        Loop,
+        /// <summary>A service ramp between the highway and an at-grade terminal on the crossroad.</summary>
+        Diagonal,
+        /// <summary>The ordinary road a service interchange joins.</summary>
+        Crossroad,
+        /// <summary>A collector-distributor road: beside a main line, it takes the ramps' exits and entries off it (Caltrans F-4).</summary>
+        Collector,
+    }
+
+    public enum ObstacleKind { Road, Rail, Building, Water }
+
+    /// <summary>Something in or near the area the interchange must keep clear of: copied from the game like the ends.</summary>
+    public sealed class Obstacle
+    {
+        public ObstacleKind Kind;
+
+        /// <summary>A road's or rail's centreline (with its heights), or a building's or water's outline (closed, heights unused).</summary>
+        public float3[] Points = new float3[0];
+
+        /// <summary>Half a road's or rail's width.</summary>
+        public float HalfWidth;
+
+        /// <summary>A building people live in: the Quiet priority keeps ramps away from it.</summary>
+        public bool Homes;
+    }
+
+    /// <summary>Ground heights on a regular grid (rows along z), as the terrain snapshot copies them.</summary>
+    public sealed class HeightGrid
+    {
+        public float2 Origin;
+        public float Cell = 8f;
+        public int Columns, Rows;
+        public float[] Heights = new float[0];
+
+        /// <summary>Bilinear height; points outside take the nearest edge.</summary>
+        public float Sample(float2 point)
+        {
+            if (Columns < 2 || Rows < 2 || Heights.Length < Columns * Rows) return 0f;
+            float2 coordinate = math.clamp((point - Origin) / Cell, 0f, new float2(Columns - 1, Rows - 1));
+            int column = math.min((int)coordinate.x, Columns - 2), row = math.min((int)coordinate.y, Rows - 2);
+            float2 fraction = coordinate - new float2(column, row);
+            int index = row * Columns + column;
+            return math.lerp(math.lerp(Heights[index], Heights[index + 1], fraction.x),
+                math.lerp(Heights[index + Columns], Heights[index + Columns + 1], fraction.x), fraction.y);
+        }
+    }
+
     /// <summary>Everything the planner knows about a site, copied from the game; nothing in it touches the game.</summary>
     public sealed class PlanRequest
     {
@@ -17,6 +82,41 @@ namespace InterchangeArchitect.Core
 
         /// <summary>The city drives on the left: the planner mirrors its designs.</summary>
         public bool LeftHandTraffic;
+
+        /// <summary>The ground; flat at the ends' ground height when missing.</summary>
+        public HeightGrid Terrain;
+
+        /// <summary>Existing roads, rails, buildings and water near the area, not counting the open ends' own roads.</summary>
+        public Obstacle[] Obstacles = new Obstacle[0];
+
+        public Priority Priority;
+
+        /// <summary>0 Compact (city-friendly lengths) … 1 Realistic (full real-world lengths); the middle by default.</summary>
+        public float Size = 0.5f;
+
+        /// <summary>Cut and fill so ramps sit on the ground instead of tall bridges where they can (on by default).</summary>
+        public bool ShapeGround = true;
+
+        /// <summary>Breaks exact ties between designs; the same request and seed always give the same plan.</summary>
+        public uint Seed;
+    }
+
+    public enum JointKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange, Joint }
+
+    /// <summary>A node of the plan: where pieces meet. Pieces meeting here carry its exact position, so the game merges them.</summary>
+    public sealed class PlanJoint
+    {
+        public float3 Position;
+        public JointKind Kind;
+
+        /// <summary>Height over the planned ground.</summary>
+        public float Elevation;
+
+        /// <summary>The open end this joint is (index into the request's ends), or −1.</summary>
+        public int End = -1;
+
+        /// <summary>The game's node there (packed), for open ends; 0 for a new node.</summary>
+        public long Node;
     }
 
     /// <summary>One piece of road to build: a cubic curve of one prefab, its ends at their own elevations.</summary>
@@ -30,6 +130,42 @@ namespace InterchangeArchitect.Core
 
         /// <summary>An existing node an end joins (packed as in <see cref="OpenEnd.Node"/>); 0 for a new one.</summary>
         public long StartNode, EndNode;
+
+        public Role Role;
+
+        /// <summary>Lanes the way traffic runs; a two-way piece's lanes both ways together.</summary>
+        public int Lanes = 1;
+
+        public bool TwoWay;
+
+        /// <summary>A bridge: both ends at least the game's 8 m over the planned ground.</summary>
+        public bool Elevated;
+
+        /// <summary>Which of the plan's roads this piece belongs to; pieces of one road share it, start to end in order.</summary>
+        public int Strand;
+
+        /// <summary>The joints at each end (indices into <see cref="InterchangePlan.Joints"/>).</summary>
+        public int StartJoint, EndJoint;
+
+        public float Length;
+
+        /// <summary>Kerb to kerb (an elevated deck is 1 m wider).</summary>
+        public float Width;
+
+        /// <summary>
+        /// The piece carries straight on from an open end with the end's own prefab, so the game merges it into the old edge
+        /// and deletes that edge (GAME-FACTS 9): removing it later must split the merged edge back at the old node.
+        /// </summary>
+        public bool MergesWithEnd;
+    }
+
+    /// <summary>The ground the build shapes: a target height per texel, NaN where it stays as it is.</summary>
+    public sealed class GroundRaster
+    {
+        public float2 Origin;
+        public float Cell;
+        public int Columns, Rows;
+        public float[] Target = new float[0];
     }
 
     public sealed class InterchangePlan
@@ -39,8 +175,36 @@ namespace InterchangeArchitect.Core
 
         public readonly List<Movement> Movements = new List<Movement>();
         public readonly List<PlannedPiece> Pieces = new List<PlannedPiece>();
+        public readonly List<PlanJoint> Joints = new List<PlanJoint>();
         public string SummaryLine = "";
         public double Milliseconds;
+
+        /// <summary>The nearest named type, e.g. "Trumpet B" or "Parclo A4".</summary>
+        public string Label = "";
+
+        /// <summary>One line of plain English: why this design.</summary>
+        public string Reason = "";
+
+        /// <summary>What the design is made of, in words, e.g. "one loop and two sweeping flyovers, 3 levels".</summary>
+        public string Description = "";
+
+        /// <summary>The design's parts: stable text, for comparing plans.</summary>
+        public string DesignKey = "";
+
+        /// <summary>Lower is better; comparable between designs of one request.</summary>
+        public float Score;
+
+        /// <summary>The measured terms behind the score (deck area in m², earthwork in m³, ...).</summary>
+        public readonly Dictionary<string, float> Metrics = new Dictionary<string, float>();
+
+        public GroundRaster Ground;
+        public float Cut, Fill;
+
+        /// <summary>Designs enumerated for the site, and how many passed the rules.</summary>
+        public int DesignsTried, DesignsPassed;
+
+        /// <summary>The next-best designs, best first, each a whole plan (for Next design).</summary>
+        public readonly List<InterchangePlan> Alternatives = new List<InterchangePlan>();
 
         public bool Buildable => Pieces.Count > 0;
     }
@@ -62,12 +226,13 @@ namespace InterchangeArchitect.Core
             else
             {
                 plan.Movements.AddRange(Core.Movements.Between(ends));
-                plan.SummaryLine = string.Format(CultureInfo.InvariantCulture, "{0} open road end{1}, {2} way{3} through.",
-                    ends.Length, ends.Length == 1 ? "" : "s", plan.Movements.Count, plan.Movements.Count == 1 ? "" : "s");
-                plan.Messages.Add("Nothing planned yet: the interchange designer isn't built yet.");
+                Search.Run(request, plan, cancel);
             }
             plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
             return plan;
         }
+
+        internal static string Count(int count, string thing) =>
+            string.Format(CultureInfo.InvariantCulture, "{0} {1}{2}", count, thing, count == 1 ? "" : "s");
     }
 }

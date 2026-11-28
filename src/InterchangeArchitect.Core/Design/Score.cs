@@ -1,0 +1,301 @@
+// Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
+using System.Collections.Generic;
+using Unity.Mathematics;
+
+namespace InterchangeArchitect.Core.Design
+{
+    /// <summary>The measured terms of PRD FR-12. Lower is better for every one.</summary>
+    internal enum Term
+    {
+        BridgeArea, Bridges, Earthwork, Land, Levels, Height, Travel, RampSpeed, Weaving, LaneChanges, Safety, Noise, Looks, Room, Fit, Conflicts,
+        /// <summary>The game's own build price plus ten times its upkeep (GAME-FACTS 1; how much upkeep counts is a guess).</summary>
+        Cost,
+        /// <summary>How far the design is from real interchanges: radii, straights, curvature jumps, compactness, levels.</summary>
+        Realism,
+    }
+
+    /// <summary>A weight per term, from the player's Priority.</summary>
+    internal sealed class Weights
+    {
+        private readonly float[] values;
+
+        private Weights(float[] values) { this.values = values; }
+
+        public float this[Term term] => values[(int)term];
+
+        // Columns in Term order:  deck  bridges earth land levels height travel speed weave lanes safety noise looks room  fit  conflicts cost real
+        private static readonly float[][] Table =
+        {
+            /* Balanced    */ new[] { 1.0f, 1.0f, 1.0f, 1.0f, 0.6f, 0.6f, 1.0f, 1.0f, 1.0f, 0.5f, 1.0f, 0.3f, 0.8f, 0.3f, 0.6f, 0.8f, 1.0f, 2.0f },
+            /* TrafficFlow */ new[] { 0.3f, 0.3f, 0.3f, 0.2f, 0.2f, 0.2f, 2.5f, 4.0f, 4.0f, 2.0f, 1.5f, 0.1f, 0.3f, 0.3f, 0.2f, 3.0f, 0.2f, 1.0f },
+            /* Looks       */ new[] { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.8f, 0.5f, 0.5f, 0.5f, 0.1f, 4.0f, 0.3f, 0.5f, 0.3f, 0.3f, 5.0f },
+            /* Compact     */ new[] { 0.5f, 0.3f, 0.3f, 5.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.3f, 0.5f, 0.1f, 0.3f, 0.0f, 0.3f, 0.3f, 0.3f, 1.5f },
+            /* Cheapest    */ new[] { 1.0f, 1.0f, 2.0f, 1.0f, 0.5f, 0.5f, 0.2f, 0.2f, 0.3f, 0.3f, 0.3f, 0.1f, 0.2f, 0.0f, 0.3f, 0.2f, 5.0f, 1.0f },
+            /* LowProfile  */ new[] { 1.5f, 1.0f, 0.5f, 0.3f, 4.0f, 4.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.3f, 0.3f, 0.0f, 0.5f, 0.3f, 0.5f, 1.0f },
+            /* Quiet       */ new[] { 1.0f, 0.5f, 0.5f, 0.3f, 1.0f, 2.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 4.0f, 0.3f, 0.0f, 0.5f, 0.3f, 0.3f, 1.0f },
+            /* FitsTheLand */ new[] { 0.5f, 0.5f, 3.0f, 1.0f, 0.5f, 0.5f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.5f, 0.5f, 0.0f, 4.0f, 0.3f, 0.3f, 1.0f },
+            /* RoomToGrow  */ new[] { 0.5f, 0.5f, 0.5f, 0.2f, 0.5f, 0.5f, 0.5f, 0.8f, 1.0f, 0.5f, 0.5f, 0.1f, 0.5f, 4.0f, 0.3f, 0.5f, 0.3f, 1.0f },
+            /* Safety      */ new[] { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 2.0f, 3.0f, 1.0f, 4.0f, 0.1f, 0.3f, 0.3f, 0.2f, 2.0f, 0.2f, 1.0f },
+        };
+
+        public static Weights For(Priority priority) => new Weights(Table[(int)priority]);
+    }
+
+    /// <summary>
+    /// Measures a solved design. The weights are this planner's own choice (no manual gives numbers, catalogue 2.6); each
+    /// term is divided by a typical value so a weight of 1 means about the same for every term.
+    /// </summary>
+    internal static class Score
+    {
+        public static float Scale(Term term)
+        {
+            switch (term)
+            {
+                case Term.BridgeArea: return 2000f;
+                case Term.Bridges: return 2f;
+                case Term.Earthwork: return 40000f;
+                case Term.Land: return 60000f;
+                case Term.Levels: return 1f;
+                case Term.Height: return 10f;
+                case Term.Travel: return 0.3f;
+                case Term.Noise: return 2f;
+                case Term.Fit: return 2f;
+                case Term.Cost: return 20000f;
+                case Term.Realism: return 1f;
+                default: return 1f;
+            }
+        }
+
+        public static float[] Measure(Layout layout, List<Crossing> crossings, Design design)
+        {
+            var site = layout.Site;
+            var standards = layout.Standards;
+            var metrics = new float[18];
+            bool system = site.Kind == SiteKind.System3;
+            var hull = new List<float2>();
+            float deviation = 0f, samples = 0f;
+            foreach (var strand in layout.Strands)
+            {
+                bool inRun = false;
+                float run = 0f;
+                for (int k = 0; k < strand.Points.Length; k++)
+                {
+                    float rise = strand.Heights[k] - strand.Original[k];
+                    metrics[(int)Term.Height] = math.max(metrics[(int)Term.Height], rise);
+                    deviation += math.abs(rise);
+                    samples++;
+                    // The land an interchange takes is what its ramps enclose; the through roads would be there anyway.
+                    bool ramp = strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Crossroad && strand.Role != Role.Split;
+                    if (ramp && k % 3 == 0) hull.Add(strand.Points[k]);
+                    if (k == 0) continue;
+                    float step = strand.Stations[k] - strand.Stations[k - 1];
+                    // The game's price: bridges by their height, ground by lanes; upkeep counted ten times (guess).
+                    float price = strand.Role == Role.Crossroad ? 8f * strand.Lanes
+                        : Standards.PricePer8(strand.LanesAt(strand.Stations[k]), strand.Bridge[k], rise) + 10f * Standards.UpkeepPer8(strand.LanesAt(strand.Stations[k]), strand.Bridge[k]);
+                    metrics[(int)Term.Cost] += price * step / 8f;
+                    if (strand.Bridge[k])
+                    {
+                        metrics[(int)Term.BridgeArea] += step * strand.Width;
+                        run += step;
+                        if (!inRun) inRun = true;
+                    }
+                    else
+                    {
+                        if (inRun && run >= 10f) metrics[(int)Term.Bridges]++;
+                        inRun = false;
+                        run = 0f;
+                        metrics[(int)Term.Earthwork] += math.abs(rise) * (strand.Width + 2f * Standards.Shoulder + math.abs(rise) / Standards.BankGrade) * step;
+                    }
+                    // Homes within 100 m hear the road, more so when it is up in the air (roads make noise in CS2).
+                    foreach (var obstacle in site.Obstacles)
+                    {
+                        if (!obstacle.Homes || k % 4 != 0) continue;
+                        float nearest = float.MaxValue;
+                        for (int p = 0; p < obstacle.Points.Length; p++) nearest = math.min(nearest, math.distance(obstacle.Points[p], strand.Points[k]));
+                        if (nearest < 100f) metrics[(int)Term.Noise] += (100f - nearest) / 100f * (1f + math.max(0f, rise) / 10f) * step * 4f / 100f;
+                    }
+                }
+                if (inRun && run >= 10f) metrics[(int)Term.Bridges]++;
+                foreach (var change in strand.LaneChanges) metrics[(int)Term.LaneChanges]++;
+            }
+            var outline = Plan.Hull(hull);
+            metrics[(int)Term.Land] = outline.Count >= 3 ? Plan.PolygonArea(outline) : 0f;
+            metrics[(int)Term.Levels] = Levels.LevelCount(layout, crossings);
+            metrics[(int)Term.Fit] = (samples > 0f ? deviation / samples : 0f) + (site.BoundaryArea > 0f ? metrics[(int)Term.Land] / site.BoundaryArea : 0f);
+
+            // Travel: how much longer than the straight line between the ends each movement drives.
+            float detour = 0f;
+            int movements = 0;
+            foreach (var source in site.Legs)
+                foreach (var destination in site.Legs)
+            {
+                if (source == destination) continue;
+                int from = layout.EndNode(source.In), to = layout.EndNode(destination.Out);
+                float straight = math.distance(layout.Nodes[from].Position, layout.Nodes[to].Position);
+                float travel = layout.Travel(from, to);
+                if (float.IsInfinity(travel) || straight < 1f) continue;
+                detour += travel / straight - 1f;
+                movements++;
+            }
+            metrics[(int)Term.Travel] = movements > 0 ? detour / movements : 0f;
+
+            // Ramp speed against what the movement deserves (Caltrans: connectors 50 mph; WSDOT lower range 25 mph), safety and conflicts.
+            float target = system ? 80f : 50f;
+            int terminalRamps = 0;
+            foreach (var strand in layout.Strands)
+            {
+                if (strand.Role != Role.Direct && strand.Role != Role.SemiDirect && strand.Role != Role.Loop && strand.Role != Role.Diagonal) continue;
+                float speed = Standards.SpeedKph(strand.Path.MinimumRadius);
+                metrics[(int)Term.RampSpeed] += math.max(0f, 1f - speed / target);
+                if (strand.Role == Role.Loop) metrics[(int)Term.Safety] += system ? 1f : 0.4f;
+                if (strand.Path.MinimumRadius < 45f) metrics[(int)Term.Safety] += 0.5f;
+                bool startsAtTerminal = layout.Nodes[strand.StartNode].Kind == NodeKind.Terminal, endsAtTerminal = layout.Nodes[strand.EndNode].Kind == NodeKind.Terminal;
+                if (startsAtTerminal || endsAtTerminal) terminalRamps++;
+                // Room to grow: a ramp hard against the area's edge has nowhere to widen.
+                float edge = EdgeDistance(site, strand);
+                metrics[(int)Term.Room] += math.max(0f, (30f - edge) / 30f);
+            }
+            if (site.Kind == SiteKind.Service4)
+            {
+                // A terminal ramp that serves both turns makes one of them turn left across the crossroad's traffic.
+                metrics[(int)Term.Conflicts] = design.SinglePoint ? 2f : 0f;
+                if (!design.SinglePoint)
+                    for (int d = 0; d < 2; d++)
+                    {
+                        if (design.Off[d] != ServiceForm.Both) metrics[(int)Term.Conflicts] += 1f;
+                        if (design.On[d] != ServiceForm.Both) metrics[(int)Term.Conflicts] += 1f;
+                    }
+            }
+
+            // Weaving: an entry followed by an exit on the same road, the shorter the worse (WSDOT Exh. 1360-3).
+            float weave = new Standards(1f).SpacingWeave(system);
+            foreach (var strand in layout.Strands)
+            {
+                var attachments = strand.Attachments;
+                for (int i = 0; i < attachments.Count; i++)
+                {
+                    if (attachments[i].Kind != NodeKind.Merge) continue;
+                    for (int j = i + 1; j < attachments.Count; j++)
+                        if (attachments[j].Kind == NodeKind.Diverge)
+                        {
+                            float gap = attachments[j].Station - attachments[i].Station;
+                            if (gap < weave) { metrics[(int)Term.Weaving] += 1f + (1f - gap / weave); metrics[(int)Term.Safety] += 0.5f * (1f - gap / weave); }
+                            break;
+                        }
+                }
+            }
+            metrics[(int)Term.Looks] = Looks(layout, site);
+            metrics[(int)Term.Realism] = Realism(layout, site, design, metrics[(int)Term.Levels]);
+            return metrics;
+        }
+
+        private static float EdgeDistance(Site site, Strand strand)
+        {
+            if (site.Boundary.Length < 3) return 1000f;
+            float nearest = float.MaxValue;
+            for (int k = 0; k < strand.Points.Length; k += 3)
+                for (int i = 0, previous = site.Boundary.Length - 1; i < site.Boundary.Length; previous = i++)
+                    nearest = math.min(nearest, Plan.DistanceToSegment(strand.Points[k], site.Boundary[previous], site.Boundary[i], out _) - strand.HalfWidth);
+            return nearest;
+        }
+
+        /// <summary>
+        /// How engineered it looks: ramps that do the same job are the same size (symmetry), curves sit at the design radius
+        /// rather than squeezed below it, and nothing turns sharply after a long straight.
+        /// </summary>
+        private static float Looks(Layout layout, Site site)
+        {
+            float penalty = 0f;
+            var byRole = new Dictionary<Role, List<float>>();
+            foreach (var strand in layout.Strands)
+            {
+                if (strand.Movement < 0 && strand.Role != Role.Diagonal && strand.Role != Role.Loop) continue;
+                if (!byRole.TryGetValue(strand.Role, out var lengths)) byRole[strand.Role] = lengths = new List<float>();
+                lengths.Add(strand.Path.Length);
+                float radius = strand.Path.MinimumRadius, design = layout.Standards.Radius(strand.Role);
+                if (radius < design * 0.95f) penalty += (design - radius) / design;
+                var segments = strand.Path.Segments;
+                for (int i = 1; i < segments.Count; i++)
+                    if (segments[i - 1].Curvature == 0f && segments[i - 1].Length > 150f && math.abs(segments[i].Curvature) > 1f / 80f) penalty += 0.5f;
+            }
+            foreach (var lengths in byRole.Values)
+            {
+                if (lengths.Count < 2) continue;
+                float least = float.MaxValue, most = 0f;
+                foreach (float length in lengths) { least = math.min(least, length); most = math.max(most, length); }
+                penalty += (most - least) / (most + least);
+            }
+            return penalty;
+        }
+
+        /// <summary>
+        /// How unlike a real interchange the design is (0 is as real ones are; every point is one clear flaw), against its
+        /// family's row of <see cref="RealRanges"/> (measured from OpenStreetMap, © OpenStreetMap contributors, ODbL): loop and
+        /// connector radii, the straight share of a ramp, levels, and how far ramps reach from the junction's middle. Real ramps
+        /// also change curvature gently.
+        /// </summary>
+        private static float Realism(Layout layout, Site site, Design design, float levels)
+        {
+            var standards = layout.Standards;
+            var real = RealRanges.For(Label.Name(layout, design, (int)levels));
+            // Real radii, scaled to the Size: a Compact design is a real one shrunk, so its ranges shrink with it.
+            float shrink = standards.LoopRadius / new Standards(1f).LoopRadius;
+            float penalty = 0f;
+            float2 centre = site.Centre;
+            float reach = real.ReachMax * standards.ConnectorRadius + 60f;
+            foreach (var strand in layout.Strands)
+            {
+                bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Diagonal;
+                if (!ramp) continue;
+                float radius = strand.Path.MinimumRadius;
+                if (strand.Role == Role.Loop)
+                {
+                    if (radius < real.LoopMin * shrink * 0.85f) penalty += (real.LoopMin * shrink * 0.85f - radius) / 10f;
+                    if (radius > real.LoopMax * shrink * 1.3f) penalty += (radius - real.LoopMax * shrink * 1.3f) / 20f;
+                }
+                else if (strand.Role != Role.Diagonal)
+                {
+                    if (radius < real.ConnectorMin * shrink * 0.85f) penalty += (real.ConnectorMin * shrink * 0.85f - radius) / 20f;
+                    if (radius > real.ConnectorMax * shrink * 1.3f && !float.IsInfinity(radius)) penalty += (radius - real.ConnectorMax * shrink * 1.3f) / 100f;
+                }
+                // Straights inside the ramp (its leads aside): real ramps are mostly curve.
+                float straight = 0f, longest = 0f, jumps = 0f, travelled = 0f, curved = 0f;
+                var segments = strand.Path.Segments;
+                for (int i = 0; i < segments.Count; i++)
+                {
+                    var segment = segments[i];
+                    bool lead = travelled < strand.LeadStart - 1f || travelled + segment.Length > strand.Path.Length - strand.LeadEnd + 1f;
+                    if (segment.Curvature == 0f && !lead) { straight += segment.Length; longest = math.max(longest, segment.Length); }
+                    if (segment.Curvature != 0f) curved += segment.Length;
+                    if (i > 0) jumps += math.abs(segment.Curvature - segments[i - 1].Curvature) * standards.ConnectorRadius;
+                    travelled += segment.Length;
+                }
+                float share = straight / math.max(1f, strand.Path.Length);
+                if (share > real.StraightMax) penalty += (share - real.StraightMax) * 3f;
+                if (longest > 1.6f * standards.ConnectorRadius) penalty += (longest - 1.6f * standards.ConnectorRadius) / standards.ConnectorRadius;
+                // Sudden changes of curvature (a road goes from straight into a tight arc where real ones ease in on a spiral).
+                penalty += math.max(0f, jumps - 3f) * 0.15f;
+                // Compactness: the ramp's far side from the junction's centre, against what its turn needs.
+                float far = 0f;
+                for (int k = 0; k < strand.Points.Length; k += 4) far = math.max(far, math.distance(strand.Points[k], centre));
+                if (far > reach) penalty += (far - reach) / reach * 2f;
+            }
+            if (levels > real.LevelsMax) penalty += (levels - real.LevelsMax) * 2f;
+            if (levels < real.LevelsMin) penalty += (real.LevelsMin - levels) * 1f;
+            return penalty;
+        }
+
+        public static float Total(float[] metrics, Weights weights)
+        {
+            float total = 0f;
+            for (int term = 0; term < metrics.Length; term++) total += weights[(Term)term] * metrics[term] / Scale((Term)term);
+            return total;
+        }
+
+        public static readonly string[] Names =
+        {
+            "bridge deck m2", "bridges", "earthwork m3", "land m2", "levels", "height m", "detour", "slow ramps", "weaving",
+            "lane changes", "safety", "noise", "looks", "room", "fit", "at-grade conflicts", "cost", "realism",
+        };
+    }
+}
