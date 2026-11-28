@@ -43,6 +43,46 @@ namespace InterchangeArchitect.Build
             return new TerraformRaster { Origin = origin - cell * 0.5f, Cell = cell, Width = columns, Height = rows, Target = (float[])target.Clone() };
         }
 
+        /// <summary>
+        /// The texels a build touches: within <c>HalfWidth</c> of every stretch of road on or near the ground (a road flattens the
+        /// ground under it, and that stayed after the road went: the sixth build run, 27 November 2026), and wherever
+        /// <paramref name="also"/> says (the planned ground). Targets are 0; <see cref="Undo"/> fills in the ground as it is.
+        /// </summary>
+        public static TerraformRaster Footprint(IReadOnlyList<(float3[] Line, float[] Elevation, float HalfWidth)> roads, float cell, float2 low, float2 high, Func<float2, bool> also)
+        {
+            int width = math.max(1, (int)math.ceil((high.x - low.x) / cell)), height = math.max(1, (int)math.ceil((high.y - low.y) / cell));
+            var raster = new TerraformRaster { Origin = low, Cell = cell, Width = width, Height = height, Target = new float[width * height] };
+            for (int index = 0; index < raster.Target.Length; index++) raster.Target[index] = float.NaN;
+            foreach (var (line, elevation, halfWidth) in roads)
+                for (int k = 0; k + 1 < line.Length; k++)
+                {
+                    // Only where the road is on or near the ground: a bridge leaves the ground under it alone.
+                    if (math.min(elevation[k], elevation[k + 1]) > 2f) continue;
+                    float2 a = line[k].xz, b = line[k + 1].xz;
+                    int x0 = math.max(0, (int)math.floor((math.min(a.x, b.x) - halfWidth - low.x) / cell)), x1 = math.min(width - 1, (int)math.ceil((math.max(a.x, b.x) + halfWidth - low.x) / cell));
+                    int y0 = math.max(0, (int)math.floor((math.min(a.y, b.y) - halfWidth - low.y) / cell)), y1 = math.min(height - 1, (int)math.ceil((math.max(a.y, b.y) + halfWidth - low.y) / cell));
+                    for (int y = y0; y <= y1; y++)
+                        for (int x = x0; x <= x1; x++)
+                        {
+                            float2 p = raster.Center(x, y), ab = b - a;
+                            float t = math.lengthsq(ab) > 1e-6f ? math.saturate(math.dot(p - a, ab) / math.lengthsq(ab)) : 0f;
+                            if (math.distance(p, a + ab * t) <= halfWidth) raster.Target[y * width + x] = 0f;
+                        }
+                }
+            if (also != null)
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
+                        if (also(raster.Center(x, y))) raster.Target[y * width + x] = 0f;
+            return raster;
+        }
+
+        /// <summary>Whether this raster changes the ground at a point (its nearest texel has a target).</summary>
+        public bool Changes(float2 point)
+        {
+            int x = (int)math.floor((point.x - Origin.x) / Cell), y = (int)math.floor((point.y - Origin.y) / Cell);
+            return x >= 0 && y >= 0 && x < Width && y < Height && math.isfinite(Target[y * Width + x]);
+        }
+
         /// <summary>The same texels, each aiming at the height the ground has now: what undoes this raster later.</summary>
         public TerraformRaster Undo(Func<float2, float> current)
         {

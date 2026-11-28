@@ -94,16 +94,42 @@ namespace InterchangeArchitect.Tool
                 Log(Invariant($"build: {plan.Label}, {plan.Pieces.Count} pieces, {plan.Joints.Count} joints, ground {(PlannedRequest?.ShapeGround == true && plan.Ground != null ? "shaped" : "as it is")}"));
                 var raster = PlannedRequest?.ShapeGround == true && plan.Ground != null
                     ? TerraformRaster.FromNodes(plan.Ground.Origin, plan.Ground.Cell, plan.Ground.Columns, plan.Ground.Rows, plan.Ground.Target) : null;
-                if (raster == null) { AfterGround(null); return; }
                 var terrain = World.GetOrCreateSystemManaged<TerrainBuildSystem>();
-                // The ground as it is now, wherever the plan changes it: what Remove puts back.
-                run.Undo = raster.Undo(terrain.LiveGround());
-                LogGround(raster, run.Undo);
+                // The ground as it is now wherever the plan changes it or a road of it lies on the ground: what Remove puts back.
+                run.Undo = Footprint(plan, raster).Undo(terrain.LiveGround());
+                if (raster == null) { AfterGround(null); return; }
+                LogGround(raster, raster.Undo(terrain.LiveGround()));
                 State.Summary = "Shaping the ground...";
                 Touch();
                 terrain.Begin(raster, AfterGround);
             }
             catch (Exception exception) { BuildFailed(exception, "The build could not start. Nothing was changed."); }
+        }
+
+        private static TerraformRaster Footprint(InterchangePlan plan, TerraformRaster ground)
+        {
+            float2 low = float.MaxValue, high = float.MinValue;
+            var roads = new List<(float3[] Line, float[] Elevation, float HalfWidth)>();
+            foreach (var piece in plan.Pieces)
+            {
+                var line = new float3[9];
+                var elevation = new float[9];
+                for (int step = 0; step <= 8; step++)
+                {
+                    line[step] = BuildChecks.Bezier(piece.Start, piece.StartControl, piece.EndControl, piece.End, step / 8f);
+                    elevation[step] = math.lerp(piece.StartElevation, piece.EndElevation, step / 8f);
+                    low = math.min(low, line[step].xz);
+                    high = math.max(high, line[step].xz);
+                }
+                // The road, its shoulders and the slope the game flattens beside it.
+                roads.Add((line, elevation, piece.Width * 0.5f + 6f));
+            }
+            if (ground != null)
+            {
+                low = math.min(low, ground.Origin);
+                high = math.max(high, ground.Origin + new float2(ground.Width, ground.Height) * ground.Cell);
+            }
+            return TerraformRaster.Footprint(roads, 4f, low - 20f, high + 20f, ground == null ? (Func<float2, bool>)null : ground.Changes);
         }
 
         /// <summary>How much ground the build moves, and the biggest change and where: a target far off the ground is a planning slip.</summary>
