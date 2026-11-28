@@ -179,6 +179,9 @@ namespace InterchangeArchitect.Core.Design
         public string Failure;
         public int Placements;
 
+        /// <summary>Each road's cut at each of its nodes (GameShapes.Cut), once the layout is done; keyed by strand and node.</summary>
+        internal readonly Dictionary<long, float> Cuts = new Dictionary<long, float>();
+
         /// <summary>Nodes of the shared base (main lines, crossroad), before any ramp.</summary>
         public int BaseNodes;
 
@@ -262,8 +265,15 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Takes over another layout's roads and nodes (a fresh search made for the same design).</summary>
         public void Adopt(Layout other)
         {
+            lock (Cuts) Cuts.Clear();
             Nodes.Clear(); Nodes.AddRange(other.Nodes);
             Strands.Clear(); Strands.AddRange(other.Strands);
+            // The spatial index follows the roads: a stale one names strands and segments the adopted roads don't have
+            // (an IndexOutOfRangeException in Clear when a network placed links on an adopted four-leg layout).
+            index.Clear();
+            foreach (var strand in Strands)
+                for (int segment = 0; segment + 1 < strand.Points.Length; segment++)
+                    index.Add(math.min(strand.Points[segment], strand.Points[segment + 1]), math.max(strand.Points[segment], strand.Points[segment + 1]), (strand.Id, segment));
             Log.Clear(); Log.AddRange(other.Log);
             ShareNodes.Clear();
             foreach (var pair in other.ShareNodes) ShareNodes[pair.Key] = pair.Value;
@@ -336,6 +346,7 @@ namespace InterchangeArchitect.Core.Design
             };
             Strands.Add(strand);
             Index(strand);
+            lock (Cuts) Cuts.Clear();
             return strand;
         }
 
@@ -907,6 +918,9 @@ namespace InterchangeArchitect.Core.Design
             // Nothing joins the host beside a slip road's lead: the host would break there, and the lead would lie over a piece
             // it shares no node with.
             float piece = Strands[host].Role == Role.Crossroad ? 8f : Standards.MinimumPiece(Strands[host].Width);
+            // A junction needs its room on the host both ways (GameShapes): never hard against the host's own ends (a 12 m
+            // crossroad piece between a terminal and the open end was refused in game).
+            if (station < TerminalEndGap || station > Strands[host].Path.Length - TerminalEndGap) return false;
             foreach (var (other, node, _) in Strands[host].Attachments)
             {
                 if (math.abs(other - station) < TerminalGap) return false;
@@ -941,7 +955,10 @@ namespace InterchangeArchitect.Core.Design
             return false;
         }
 
-        public float TerminalGap => math.lerp(30f, 60f, Standards.Size);
+        public float TerminalGap => math.lerp(45f, 70f, Standards.Size);
+
+        /// <summary>How far a terminal keeps from its host's ends: two junction cuts' worth (GameShapes) and a little more.</summary>
+        public const float TerminalEndGap = 40f;
 
         /// <summary>A road's role in the player's words, for messages.</summary>
         public static string Words(Role role)

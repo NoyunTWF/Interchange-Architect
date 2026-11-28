@@ -774,7 +774,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var loop = Spec(standards, "the loop onto the highway", Role.Loop, RampForm.Loop);
                     // A loop only one direction uses slips off the crossroad (parclo A4); one both directions use meets it skewed (A2).
-                    float approach = design.On[d] == ServiceForm.Both ? 5f : 60f;
+                    float approach = design.On[d] == ServiceForm.Both ? SlipApproach : 60f;
                     loop.Start = Anchor.Terminal(crossroad.Id, loopFrom, loopTo, upstreamSide, loopPair ? loopShare : -1, outward, approach);
                     loop.End = Anchor.Entry(main.Id, 0f, before);
                     specs.Add(loop);
@@ -783,7 +783,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var loop = Spec(standards, "the loop off the highway", Role.Loop, RampForm.Loop);
                     loop.Start = Anchor.Exit(main.Id, after, main.Path.Length);
-                    float approach = design.Off[d] == ServiceForm.Both ? 5f : 60f;
+                    float approach = design.Off[d] == ServiceForm.Both ? SlipApproach : 60f;
                     loop.End = loopPair ? Shared(layout, crossroad, loopShare, -upstreamSide, false, loopFrom, loopTo, outward, approach)
                         : Anchor.Terminal(crossroad.Id, loopFrom, loopTo, -upstreamSide, -1, outward, approach);
                     specs.Add(loop);
@@ -812,6 +812,12 @@ namespace InterchangeArchitect.Core.Design
             }
             return true;
         }
+
+        /// <summary>
+        /// How a loop only one direction uses meets the crossroad: skewed like a slip, but at a junction angle the game can
+        /// shape (GameShapes; a 5° slip off a street makes a node longer than any piece beside it).
+        /// </summary>
+        internal const float SlipApproach = 50f;
 
         private static RampSpec Spec(Standards standards, string name, Role role, RampForm form) =>
             new RampSpec { Name = name, Role = role, Form = form, Radius = standards.Radius(role) };

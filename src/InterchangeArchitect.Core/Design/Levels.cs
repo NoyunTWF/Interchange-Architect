@@ -28,14 +28,16 @@ namespace InterchangeArchitect.Core.Design
             (underHalfWidth + 0.5f) / Sine + (over.HalfWidth + 0.5f) * math.sqrt(math.max(0f, 1f - Sine * Sine)) / Sine;
 
         /// <summary>Half the length along the upper road where no node may stand: its pillar would be on the road below (GAME-FACTS 5).</summary>
-        public float PillarSpan(float underHalfWidth) => Standards.PillarClear(underHalfWidth) / Sine;
+        public float PillarSpan(float underHalfWidth, float overWidth = 0f) =>
+            // The lower deck as the rule sees it (half a metre wider when raised), so the two never disagree by a hair.
+            (GameShapes.PillarNeed(underHalfWidth + 0.5f, overWidth + 1f, new float2(1f, 0f), new float2(math.sqrt(math.max(0f, 1f - Sine * Sine)), Sine)) + 1f) / Sine;
 
         /// <summary>
         /// Half the stretch held at the crossing's height: the deck over the road and the no-node zone round it. The piece over
         /// the crossing ends at its edges, both ends at full height, so the straight line the game draws between them clears
         /// the road too (GAME-FACTS 3).
         /// </summary>
-        public float Span(Strand over, float underHalfWidth) => math.max(HalfSpan(over, underHalfWidth), PillarSpan(underHalfWidth) + 1f);
+        public float Span(Strand over, float underHalfWidth) => math.max(HalfSpan(over, underHalfWidth), PillarSpan(underHalfWidth, over.Width));
     }
 
     /// <summary>
@@ -417,21 +419,24 @@ namespace InterchangeArchitect.Core.Design
         /// leaving or joining it, slip roads included), over a two-way road's split, and over a road below (a node there would
         /// stand its pillar on it). Merged and in station order.
         /// </summary>
-        public static List<(float From, float To)> NoCutZones(Layout layout, Strand strand, List<Crossing> crossings)
+        public static List<(float From, float To)> NoCutZones(Layout layout, Strand strand, List<Crossing> crossings, bool pieces = false)
         {
             var zones = new List<(float From, float To)>();
             float length = strand.Path.Length;
+            // Past a lead's end by the road's own node offset too: the node there takes that much road with it, and the two
+            // roads must have parted before it (GameShapes).
+            float offset = pieces ? GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width) + 1f : 0f;
             foreach (var other in layout.Strands)
             {
                 var start = layout.Nodes[other.StartNode];
                 var end = layout.Nodes[other.EndNode];
-                if (start.Host == strand.Id && start.Kind == NodeKind.Diverge) zones.Add((start.HostStation, start.HostStation + other.LeadStart));
-                if (end.Host == strand.Id && end.Kind == NodeKind.Merge) zones.Add((end.HostStation - other.LeadEnd, end.HostStation));
+                if (start.Host == strand.Id && start.Kind == NodeKind.Diverge) zones.Add((start.HostStation, start.HostStation + other.LeadStart + offset));
+                if (end.Host == strand.Id && end.Kind == NodeKind.Merge) zones.Add((end.HostStation - other.LeadEnd - offset, end.HostStation));
             }
             foreach (var attachment in strand.Attachments)
                 if (layout.SlipZone(attachment.Node, out float from, out float to)) zones.Add((from, to));
-            if (strand.LeadStart > 0f) zones.Add((0f, strand.LeadStart));
-            if (strand.LeadEnd > 0f) zones.Add((length - strand.LeadEnd, length));
+            if (strand.LeadStart > 0f) zones.Add((0f, strand.LeadStart + offset));
+            if (strand.LeadEnd > 0f) zones.Add((length - strand.LeadEnd - offset, length));
             if (strand.SplitStart > 0f) zones.Add((0f, strand.SplitStart));
             if (strand.SplitEnd > 0f) zones.Add((length - strand.SplitEnd, length));
             foreach (var crossing in crossings)
@@ -510,7 +515,7 @@ namespace InterchangeArchitect.Core.Design
             }
             // Nodes and the leads beside them: a ramp's lead runs beside this road from its node, and no piece may end there, so
             // a stretch that reaches into a lead carries on to the lead's node.
-            var nodes = new List<(float Station, float Before, float After)> { (0f, 0f, 0f), (strand.Path.Length, 0f, 0f) };
+            var nodes = new List<(float Station, float Before, float After, int Node)> { (0f, 0f, 0f, strand.StartNode), (strand.Path.Length, 0f, 0f, strand.EndNode) };
             foreach (var attachment in strand.Attachments)
             {
                 float before = 0f, after = 0f;
@@ -519,15 +524,25 @@ namespace InterchangeArchitect.Core.Design
                     if (other.StartNode == attachment.Node && other.Id != strand.Id) after = math.max(after, other.LeadStart);
                     if (other.EndNode == attachment.Node && other.Id != strand.Id) before = math.max(before, other.LeadEnd);
                 }
-                nodes.Add((attachment.Station, before, after));
+                nodes.Add((attachment.Station, before, after, attachment.Node));
             }
+            // A lead's zone reaches past its end by the road's node offset (no piece end until the roads have parted, GameShapes).
+            float offset = GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width) + 1f;
             for (int i = 0; i < merged.Count; i++)
             {
                 var (from, to, required) = merged[i];
-                foreach (var (node, before, after) in nodes)
+                foreach (var (node, lead, trail, id) in nodes)
                 {
-                    if (node > to && node - before - to < minimum) to = node;
-                    if (node < from && from - (node + after) < minimum) from = node;
+                    float before = lead > 0f ? lead + offset : 0f, after = trail > 0f ? trail + offset : 0f;
+                    // No piece can end within the node's room (its cut and this road's offset, GameShapes): carried on to it.
+                    float room = math.max(minimum, GameShapes.Cut(layout, strand, id) + offset);
+                    // Carried on to a node, the stretch also reaches a room's length back from it, so its other end can be a piece end.
+                    bool junction = room > minimum + 0.01f;
+                    if (node > to && node - before - to < room) { to = node; if (junction) from = math.min(from, node - room); }
+                    if (node < from && from - (node + after) < room) { from = node; if (junction) to = math.max(to, node + room); }
+                    // A stretch ending inside the zone after a node (or starting inside the one before it) carries on through it.
+                    if (after > 0f && node <= to && to < node + after) to = node + after;
+                    if (before > 0f && node >= from && from > node - before) from = node - before;
                 }
                 merged[i] = (math.max(0f, from), math.min(strand.Path.Length, to), required);
             }
