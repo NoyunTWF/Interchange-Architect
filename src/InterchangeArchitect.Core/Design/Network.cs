@@ -29,7 +29,7 @@ namespace InterchangeArchitect.Core.Design
         private const int CoreDesigns = 2;
 
         /// <summary>Links dropped before a network gives up on a design.</summary>
-        private const int MostDrops = 12;
+        private const int MostDrops = 10;
 
         /// <summary>A crossing in a link's way costs about this much more road (a bridge or a junction).</summary>
         private const float CrossingCost = 60f;
@@ -343,7 +343,7 @@ namespace InterchangeArchitect.Core.Design
             foreach (var result in core.Solved)
             {
                 if (!kinds.Add(Label.Name(result.Layout, result.Design, (int)result.Metrics[(int)Term.Levels]))) continue;
-                foreach (var style in new[] { FanStyle.Tight, FanStyle.Sweep, FanStyle.Loops }) variants.Add(new Variant { Core = result, Style = style });
+                foreach (var style in new[] { FanStyle.Sweep, FanStyle.Loops }) variants.Add(new Variant { Core = result, Style = style });
                 if (kinds.Count >= FanCores) break;
             }
             tried = variants.Count;
@@ -419,7 +419,12 @@ namespace InterchangeArchitect.Core.Design
             for (int round = 0; round <= MostDrops; round++)
             {
                 cancel.ThrowIfCancellationRequested();
+                // Late rounds leave a ramp out at once rather than trying it again elsewhere.
+                if (round == MostDrops / 2) retries.Clear();
+                if (round >= MostDrops / 2) retries[(-1, -1)] = 0;
+                var layTimer = System.Diagnostics.Stopwatch.StartNew();
                 var attempt = Lay(site, core, variant, dropped, retries, out why);
+                Note($"   lay {layTimer.ElapsedMilliseconds} ms");
                 if (attempt == null) return null;
                 // Levels for everything at once, steeper where the land needs it (as for one interchange).
                 var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -438,7 +443,7 @@ namespace InterchangeArchitect.Core.Design
                 if (steeper == 3)
                 {
                     // Leave out the link whose road can't fit (else the latest that crosses anything), and try again.
-                    var link = Latest(attempt, null, new HashSet<int> { Levels.FailedStrand }) ?? Latest(attempt, attempt.Crossings, null);
+                    var link = Latest(attempt, null, new HashSet<int> { Levels.FailedStrand }) ?? Crossing(attempt, Levels.FailedStrand) ?? Latest(attempt, attempt.Crossings, null);
                     Note($"   levels failed on {attempt.Layout.Strands[Levels.FailedStrand].Role} {Levels.FailedStrand}");
                     if (link == null) { why = levels; return null; }
                     Drop(attempt, link, dropped, "its levels don't fit (" + levels + ")", retries);
@@ -460,7 +465,9 @@ namespace InterchangeArchitect.Core.Design
                 if (variant.Hub) built.Score = HubCost(attempt, stacked, site.Request.Priority);
                 else if (variant.Style != FanStyle.None) built.Score = FanCost(attempt, design, weights, stacked);
                 var culprits = new HashSet<int>();
+                timer.Restart();
                 var broken = Rules.Check(site.Request, built, culprits);
+                Note($"   rules {timer.ElapsedMilliseconds} ms, {built.Pieces.Count} pieces");
                 if (broken.Count == 0) return built;
                 var guilty = Latest(attempt, null, culprits);
                 if (guilty == null) { why = broken[0]; return null; }
@@ -847,6 +854,16 @@ namespace InterchangeArchitect.Core.Design
             return false;
         }
 
+        /// <summary>The latest-placed link that crosses a given road (one of the core's that can't fit its levels any more).</summary>
+        private static Link Crossing(Attempt attempt, int strand)
+        {
+            for (int i = attempt.Links.Count - 1; i >= 0; i--)
+                foreach (int own in attempt.Links[i].Strands)
+                    foreach (var crossing in attempt.Crossings)
+                        if ((crossing.A == own && crossing.B == strand) || (crossing.B == own && crossing.A == strand)) return attempt.Links[i];
+            return null;
+        }
+
         /// <summary>The latest-placed link among those crossing something (levels) or named by the rules.</summary>
         private static Link Latest(Attempt attempt, List<Crossing> crossings, HashSet<int> strands)
         {
@@ -871,7 +888,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 var key = (link.From.In.End, link.To.In.End);
                 retries.TryGetValue(key, out int tried);
-                if (tried < FanRetries) { retries[key] = tried + 1; Note($"retry {tried + 1} for {link.Words}: {reason}"); return; }
+                if (tried < FanRetries && !retries.ContainsKey((-1, -1))) { retries[key] = tried + 1; Note($"retry {tried + 1} for {link.Words}: {reason}"); return; }
             }
             dropped[link.To != null ? (link.From.In.End, link.To.In.End) : (link.From.In.End, link.Key)] = reason;
             Note($"dropped {link.From.Class} {link.From.Mouth}: {reason}");

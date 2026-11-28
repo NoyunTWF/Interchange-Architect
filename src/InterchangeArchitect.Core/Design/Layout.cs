@@ -158,6 +158,16 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>What each road it crosses costs, in metres of road (a bridge, and a level more to look at).</summary>
         public float CrossingCost = 90f;
+
+        /// <summary>Candidates that pass the checks compared on their crossings before the best is kept.</summary>
+        public int Candidates = 3;
+
+        /// <summary>
+        /// Metres a ramp needs from its own ends before it can be up over another road (0: not checked). A crossing nearer
+        /// than this to its ends is refused where the other road can't be the one above there (a main line, or a ramp near
+        /// its own end): no order of levels would fit.
+        /// </summary>
+        public float Climb;
     }
 
     /// <summary>
@@ -637,7 +647,7 @@ namespace InterchangeArchitect.Core.Design
             var failed = new HashSet<long>();
             long Neighbourhood(Candidate candidate) => ((long)(candidate.Start / 3) << 40) ^ ((long)(candidate.End / 3) << 16) ^ ((long)candidate.Kind << 8) ^ (long)(candidate.Radius * 4f);
             int checkedCount = 0;
-            for (int c = 0; c < candidates.Count && checkedCount < 250 && passed < 3; c++)
+            for (int c = 0; c < candidates.Count && checkedCount < 250 && passed < spec.Candidates; c++)
             {
                 var candidate = candidates[c];
                 if (candidate.Cost > bestCost) break;
@@ -749,14 +759,18 @@ namespace InterchangeArchitect.Core.Design
             if (spec.End.Kind == AnchorKind.Entry && !Spacing(spec.End.Host, end.Station, false, isLoop, end.Lead)) return "too close to another ramp";
             if (spec.Start.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.Start.Host, start)) return "too close to another junction";
             if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end)) return "too close to another junction";
-            return Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings);
+            // Room to climb from each end: past its lead (no piece ends there) and a piece, then the climb itself.
+            float piece = Standards.MinimumPiece(2f * halfWidth) + Step;
+            return Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings,
+                spec.Climb > 0f ? start.Lead + piece + spec.Climb : 0f, spec.Climb > 0f ? end.Lead + piece + spec.Climb : 0f);
         }
 
         /// <summary>
         /// Why a road along this path can't be built among the roads already placed, or null; counts the roads it crosses.
         /// Within the leads at either end it may lie beside the roads sharing its nodes (or hosting them).
         /// </summary>
-        public string Clear(Path path, float halfWidth, int startNode, int startHost, float startLead, int endNode, int endHost, float endLead, out int crossings)
+        public string Clear(Path path, float halfWidth, int startNode, int startHost, float startLead, int endNode, int endHost, float endLead, out int crossings,
+            float climbStart = 0f, float climbEnd = 0f)
         {
             crossings = 0;
             var points = path.Sample(Step, out var stations);
@@ -799,6 +813,14 @@ namespace InterchangeArchitect.Core.Design
                         if (sine < math.sin(math.radians(Standards.MinimumCrossingDegrees))) return "it would cross " + Words(strand.Role) + " too shallowly";
                         float station = math.lerp(stations[i], stations[i + 1], along);
                         crossingsAt.Add((station, (halfWidth + strand.HalfWidth + 1f) / sine + Step));
+                        if ((climbStart > 0f && station < climbStart) || (climbEnd > 0f && station > length - climbEnd))
+                        {
+                            // Low here, so the other road must be the one above: not a main line, nor a ramp near its own ends.
+                            bool under = strand.Role == Role.Mainline || strand.Role == Role.Collector || strand.Role == Role.Trunk || strand.Role == Role.Split;
+                            float room = math.max(climbStart, climbEnd), there = strand.Stations[segment];
+                            if (under || there < room || there > strand.Path.Length - room)
+                                return "it would cross " + Words(strand.Role) + " before it can climb over it";
+                        }
                     }
                 }
                 if (isClose) { close.Add(i); closeRole.Add(role); }

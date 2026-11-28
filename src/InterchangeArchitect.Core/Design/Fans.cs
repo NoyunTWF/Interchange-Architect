@@ -88,7 +88,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>A fan's ramp is placed again after the levels or rules turned it down: its other options first.</summary>
-        private const int FanRetries = 3;
+        private const int FanRetries = 2;
 
         private static int Tries(Dictionary<(int, int), int> retries, Leg from, Leg to) =>
             retries.TryGetValue((from.In.End, to.In.End), out int tried) ? tried : 0;
@@ -150,7 +150,10 @@ namespace InterchangeArchitect.Core.Design
                 var spec = new RampSpec
                 {
                     Name = name, Form = f, Role = role, Radius = standards.Radius(role) * (f == RampForm.Sweep ? Grammar.SweepScale : 1f),
-                    Lanes = lanes, CrossingCost = FanCrossingCost, Start = starts[s], End = ends[e],
+                    // Turned down before: weigh crossings more and look further, so it finds a way over fewer roads.
+                    Lanes = lanes, CrossingCost = FanCrossingCost * (1 + retry), Candidates = 4 + 4 * retry, Start = starts[s], End = ends[e],
+                    // It starts and ends low: room to climb a level at 1.5 times its grade before it crosses anything.
+                    Climb = Standards.CrossingGap / (standards.Grade(role) * 1.5f),
                 };
                 var placed = layout.Place(spec);
                 if (placed == null) { why = why ?? layout.Failure; layout.Failure = null; continue; }

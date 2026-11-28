@@ -176,7 +176,7 @@ namespace InterchangeArchitect.Core.Design
                 if (best == null)
                 {
                     var flips = new int[count];
-                    for (int step = 0; step < 3 * count && best == null; step++)
+                    for (int step = 0; step < 2 * count && best == null; step++)
                     {
                         int failed = FailedStrand, pick = -1;
                         foreach (var crossing in crossings)
@@ -192,7 +192,8 @@ namespace InterchangeArchitect.Core.Design
                     }
                     if (best != null) choice = (bool[])best.Clone();
                 }
-                for (int pass = 0; pass < 2; pass++)
+                // ponytail: one pass of improving flips for many decisions (each flip solves every profile again).
+                for (int pass = 0; pass < (count > 16 ? 1 : 2); pass++)
                     for (int bit = 0; bit < count; bit++)
                     {
                         choice[bit] = !choice[bit];
