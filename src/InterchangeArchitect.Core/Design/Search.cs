@@ -59,18 +59,31 @@ namespace InterchangeArchitect.Core.Design
             solved.Sort(Compare);
             plan.DesignsPassed = solved.Count;
 
+            // The best that passes every rule; then the next ones, each a different kind where there are enough kinds (Next
+            // design should show something new), filled up with the next best of any kind.
             InterchangePlan best = null;
             var refused = new List<string>();
+            var spare = new List<InterchangePlan>();
+            var labels = new HashSet<string>();
+            int looked = 0;
             foreach (var result in solved)
             {
                 cancel.ThrowIfCancellationRequested();
+                if (best != null && (best.Alternatives.Count >= Alternatives || looked >= 12)) break;
+                string label = Label.Name(result.Layout, result.Design, (int)result.Metrics[(int)Term.Levels]);
+                if (best != null && labels.Contains(label) && spare.Count >= Alternatives) continue;
                 var built = Materialise(site, result, plan.Movements);
                 var broken = Rules.Check(request, built);
                 if (broken.Count > 0) { refused.Add(result.Design.Key + ": " + broken[0]); continue; }
+                if (best != null) looked++;
                 if (best == null) best = built;
+                else if (labels.Contains(label)) spare.Add(built);
                 else best.Alternatives.Add(built);
-                if (best.Alternatives.Count >= Alternatives) break;
+                labels.Add(label);
             }
+            if (best != null)
+                for (int i = 0; i < spare.Count && best.Alternatives.Count < Alternatives; i++) best.Alternatives.Add(spare[i]);
+            if (best != null) best.Alternatives.Sort((a, b) => a.Score.CompareTo(b.Score));
             if (best == null)
             {
                 plan.SummaryLine = ends + ": no design fits.";
@@ -85,7 +98,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>The movements a plan serves: every way from one leg to another, U-turns back down the same road left out.</summary>
-        private static List<Movement> Served(Site site)
+        internal static List<Movement> Served(Site site)
         {
             var served = new List<Movement>();
             var ends = site.Request.Ends;

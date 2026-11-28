@@ -81,7 +81,9 @@ namespace InterchangeArchitect.Core.Design
                     metrics[(int)Term.Height] = math.max(metrics[(int)Term.Height], rise);
                     deviation += math.abs(rise);
                     samples++;
-                    if (k % 3 == 0) hull.Add(strand.Points[k]);
+                    // The land an interchange takes is what its ramps enclose; the through roads would be there anyway.
+                    bool ramp = strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Crossroad && strand.Role != Role.Split;
+                    if (ramp && k % 3 == 0) hull.Add(strand.Points[k]);
                     if (k == 0) continue;
                     float step = strand.Stations[k] - strand.Stations[k - 1];
                     // The game's price: bridges by their height, ground by lanes; upkeep counted ten times (guess).
@@ -121,9 +123,11 @@ namespace InterchangeArchitect.Core.Design
             // Travel: how much longer than the straight line between the ends each movement drives.
             float detour = 0f;
             int movements = 0;
-            foreach (var movement in design.Movements)
+            foreach (var source in site.Legs)
+                foreach (var destination in site.Legs)
             {
-                int from = layout.EndNode(site.Legs[movement.From].In), to = layout.EndNode(site.Legs[movement.To].Out);
+                if (source == destination) continue;
+                int from = layout.EndNode(source.In), to = layout.EndNode(destination.Out);
                 float straight = math.distance(layout.Nodes[from].Position, layout.Nodes[to].Position);
                 float travel = layout.Travel(from, to);
                 if (float.IsInfinity(travel) || straight < 1f) continue;

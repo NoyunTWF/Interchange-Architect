@@ -219,6 +219,8 @@ namespace InterchangeArchitect.Core.Design
             float spacing = standards.LaneChangeSpacing, step = math.lerp(40f, 100f, standards.Size);
             float minimum = Standards.MinimumPiece(Standards.OneWayWidth(math.max(leg.In.Lanes, leg.Out.Lanes))) + 2f;
             // Inbound.
+            // ponytail: every ramp is one lane, so a wide stem drops lanes before its fork (scored as lane changes); multi-lane
+            // connectors with auxiliary lanes are the upgrade when wide highways need the capacity.
             int drops = math.max(0, leg.In.Lanes - 2);
             float reach = math.max(minimum, drops * spacing + 20f) + extension * step;
             var inPath = (leg.In.Approach != null ? Path.From(leg.In.Node, leg.In.Approach.StartAngle).Then(leg.In.Approach) : Path.From(leg.In.Point, leg.In.Angle)).Line(reach);
