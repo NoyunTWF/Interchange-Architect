@@ -42,6 +42,9 @@ namespace InterchangeArchitect.Core.Design
         public ServiceForm[] Off = new ServiceForm[2], On = new ServiceForm[2];
         public bool Spread, SinglePoint;
 
+        /// <summary>4 legs: collector-distributor roads beside each main line that has a loop's entry and exit (Caltrans F-4).</summary>
+        public bool Collectors;
+
         public string Key;
 
         public string MakeKey()
@@ -54,7 +57,8 @@ namespace InterchangeArchitect.Core.Design
             }
             else
             {
-                text.Append(Kind == SiteKind.Service3 ? "Service3" : "System3");
+                text.Append(Kind == SiteKind.Service3 ? "Service3" : Kind == SiteKind.System4 ? "System4" : "System3");
+                if (Collectors) text.Append(" collectors");
                 text.Append(MainA < 0 ? " Y" : string.Format(CultureInfo.InvariantCulture, " main {0}-{1} stem {2}", MainA, MainB, Stem));
                 foreach (var movement in Movements)
                     if (!movement.Through) text.Append(" | ").Append(movement.From).Append('>').Append(movement.To).Append(' ').Append(movement.Form);
@@ -76,6 +80,13 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Through roads may bend this much at most: more and the pair isn't a through route. Guess.</summary>
         private const float ThroughDegrees = 60f;
 
+        /// <summary>A sweeping (turbine-style) flyover's radius against a tight (stack-style) one's: real turbines run 121–141 m
+        /// where stacks' tightest connectors run 60 m and up (OSM samples, Lummen and Prins Clausplein).</summary>
+        public const float SweepScale = 1.7f;
+
+        /// <summary>An all-fork Y only where every pair of legs turns at least this much. Guess.</summary>
+        private const float YStraightDegrees = 25f;
+
         /// <summary>A left turn this sharp or gentler can't be a loop (a loop would turn 195°–315°).</summary>
         private const float LoopMinimumDegrees = 45f, LoopMaximumDegrees = 165f;
 
@@ -92,6 +103,9 @@ namespace InterchangeArchitect.Core.Design
                     break;
                 case SiteKind.Service4:
                     Service(designs);
+                    break;
+                case SiteKind.System4:
+                    FourLegs(site, designs);
                     break;
             }
             foreach (var design in designs) design.MakeKey();
@@ -114,8 +128,8 @@ namespace InterchangeArchitect.Core.Design
                     {
                         float turn = Turn(legs[from], legs[to]);
                         if (turn <= 0f) options.Add(new[] { RampForm.Direct });
-                        else if (turn >= LoopMinimumDegrees && turn <= LoopMaximumDegrees) options.Add(new[] { RampForm.Loop, RampForm.SemiDirect });
-                        else options.Add(new[] { RampForm.SemiDirect });
+                        else if (turn >= LoopMinimumDegrees && turn <= LoopMaximumDegrees) options.Add(new[] { RampForm.Loop, RampForm.SemiDirect, RampForm.Sweep });
+                        else options.Add(new[] { RampForm.SemiDirect, RampForm.Sweep });
                     }
                     // Every combination of the turning movements' forms.
                     int combinations = 1;
@@ -135,7 +149,12 @@ namespace InterchangeArchitect.Core.Design
                         designs.Add(design);
                     }
                 }
-            if (site.Kind == SiteKind.System3)
+            // The all-fork Y only where no pair of legs carries nearly straight on (a T's through road would fork for nothing).
+            float straightest = 180f;
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++)
+                    if (a != b) straightest = math.min(straightest, math.abs(Turn(legs[a], legs[b])));
+            if (site.Kind == SiteKind.System3 && straightest >= YStraightDegrees)
             {
                 // The all-fork Y: every leg's road splits in two and every leg's road is two merged; each turn is a direct connector.
                 var y = new Design { Kind = site.Kind };
@@ -174,7 +193,9 @@ namespace InterchangeArchitect.Core.Design
             for (int extension = 0; extension < 3; extension++)
             {
                 var layout = new Layout(site);
-                bool done = design.Kind == SiteKind.Service4 ? BuildService(layout, design) : design.MainA < 0 ? BuildY(layout, design, extension) : BuildThreeLegs(layout, design, extension);
+                bool done = design.Kind == SiteKind.Service4 ? BuildService(layout, design)
+                    : design.Kind == SiteKind.System4 ? BuildFourLegs(layout, design, extension)
+                    : design.MainA < 0 ? BuildY(layout, design, extension) : BuildThreeLegs(layout, design, extension);
                 if (done) return layout;
                 last = layout;
                 if (design.Kind == SiteKind.Service4 || layout.Failure == null || layout.Failure.StartsWith("main")) break;
@@ -212,17 +233,17 @@ namespace InterchangeArchitect.Core.Design
         /// A stem's trunks: the inbound road runs on from the gap to its fork (narrowing to two lanes, one lane at a time, so
         /// the fork splits cleanly into two one-lane ramps), and the outbound road starts at the merge of two ramps.
         /// </summary>
-        private static bool Trunks(Layout layout, Leg leg, int extension, int corridor, out LayoutNode fork, out LayoutNode join)
+        private static bool Trunks(Layout layout, Leg leg, float toward, int corridor, out LayoutNode fork, out LayoutNode join)
         {
             var standards = layout.Standards;
             fork = join = null;
-            float spacing = standards.LaneChangeSpacing, step = math.lerp(40f, 100f, standards.Size);
+            float spacing = standards.LaneChangeSpacing;
             float minimum = Standards.MinimumPiece(Standards.OneWayWidth(math.max(leg.In.Lanes, leg.Out.Lanes))) + 2f;
             // Inbound.
             // ponytail: every ramp is one lane, so a wide stem drops lanes before its fork (scored as lane changes); multi-lane
             // connectors with auxiliary lanes are the upgrade when wide highways need the capacity.
             int drops = math.max(0, leg.In.Lanes - 2);
-            float reach = math.max(minimum, drops * spacing + 20f) + extension * step;
+            float reach = math.max(math.max(minimum, drops * spacing + 20f), toward);
             var inPath = (leg.In.Approach != null ? Path.From(leg.In.Node, leg.In.Approach.StartAngle).Then(leg.In.Approach) : Path.From(leg.In.Point, leg.In.Angle)).Line(reach);
             fork = layout.AddNode(NodeKind.Fork, inPath.EndPoint);
             var trunkIn = layout.AddStrand(Role.Trunk, inPath, layout.EndNode(leg.In), fork.Id, leg.In.Lanes, OneWayWidth(leg.In), CarriagePrefab(leg.In), corridor);
@@ -236,7 +257,7 @@ namespace InterchangeArchitect.Core.Design
             }
             // Outbound.
             int adds = math.max(0, leg.Out.Lanes - 2);
-            reach = math.max(minimum, adds * spacing + 20f) + extension * step;
+            reach = math.max(math.max(minimum, adds * spacing + 20f), toward);
             float2 joinPoint = leg.Out.Point - Plan.Direction(leg.Out.Angle) * reach;
             var outPath = Path.From(joinPoint, leg.Out.Angle).Line(reach);
             if (leg.Out.Approach != null) outPath.Then(leg.Out.Approach);
@@ -260,7 +281,10 @@ namespace InterchangeArchitect.Core.Design
             var ab = Mainline(layout, a.In, b.Out, 0);
             var ba = Mainline(layout, b.In, a.Out, 0);
             if (ab == null || ba == null) { layout.Failure = "main line: the two roads don't line up for a through road"; return false; }
-            if (!Trunks(layout, c, extension, 1, out var fork, out var join)) return false;
+            // The stem runs in towards the through road and forks a ramp's turn short of it (closer first, further on retries).
+            float toMain = AlongTo(c, a.Mouth, b.Mouth) - Standards.CarriagewayGap(math.max(ab.Width, ba.Width)) * 0.5f - ab.Width * 0.5f;
+            float offset = standards.ForkLead + standards.ConnectorRadius * (0.5f + 0.6f * extension);
+            if (!Trunks(layout, c, toMain - offset, 1, out var fork, out var join)) return false;
             Strand Main(int from) => from == design.MainA ? ab : ba;
             Strand MainInto(int to) => to == design.MainB ? ab : ba;
 
@@ -271,8 +295,8 @@ namespace InterchangeArchitect.Core.Design
             {
                 if (movement.Through) continue;
                 var spec = new RampSpec { Form = movement.Form, Movement = design.Movements.IndexOf(movement), Name = Name(site, movement) };
-                spec.Role = movement.Form == RampForm.Loop ? Role.Loop : movement.Form == RampForm.SemiDirect ? Role.SemiDirect : Role.Direct;
-                spec.Radius = standards.Radius(spec.Role);
+                spec.Role = movement.Form == RampForm.Loop ? Role.Loop : movement.Form == RampForm.SemiDirect || movement.Form == RampForm.Sweep ? Role.SemiDirect : Role.Direct;
+                spec.Radius = standards.Radius(spec.Role) * (movement.Form == RampForm.Sweep ? SweepScale : 1f);
                 if (movement.To == c.Index)
                 {
                     var main = Main(movement.From);
@@ -289,6 +313,19 @@ namespace InterchangeArchitect.Core.Design
             }
             return PlaceAll(layout, specs);
         }
+
+        /// <summary>How far along a leg's heading (from its carriageway starts) the line through two points lies.</summary>
+        private static float AlongTo(Leg leg, float2 a, float2 b)
+        {
+            float2 direction = math.normalizesafe(b - a), normal = Plan.Left(direction);
+            float denominator = math.dot(leg.Heading, normal);
+            if (math.abs(denominator) < 0.2f) return 0f;
+            float2 start = (leg.In.Point + leg.Out.Point) * 0.5f;
+            return math.dot(a - start, normal) / denominator;
+        }
+
+        /// <summary>How far along a leg's heading (from its carriageway starts) a point lies.</summary>
+        private static float AlongTo(Leg leg, float2 point) => math.dot(point - (leg.In.Point + leg.Out.Point) * 0.5f, leg.Heading);
 
         /// <summary>
         /// Which side each branch takes at a stem's fork (+1 left, by how far left it turns) or merge (+1 left, by which side
@@ -319,8 +356,9 @@ namespace InterchangeArchitect.Core.Design
             var standards = layout.Standards;
             var forks = new LayoutNode[3];
             var joins = new LayoutNode[3];
+            float2 centre = site.Centre;
             for (int leg = 0; leg < 3; leg++)
-                if (!Trunks(layout, site.Legs[leg], extension, 1 + leg, out forks[leg], out joins[leg])) return false;
+                if (!Trunks(layout, site.Legs[leg], AlongTo(site.Legs[leg], centre) - (standards.ForkLead + standards.ConnectorRadius * (0.8f + 0.5f * extension)), 1 + leg, out forks[leg], out joins[leg])) return false;
             var specs = new List<RampSpec>();
             for (int leg = 0; leg < 3; leg++)
             {
@@ -345,7 +383,8 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Places ramps right turns first, then loops, then flyovers: flyovers find their way round what is already there.</summary>
         private static bool PlaceAll(Layout layout, List<RampSpec> specs)
         {
-            int Order(RampSpec spec) => spec.Form == RampForm.Loop ? 1 : spec.Form == RampForm.SemiDirect || (spec.Start.Kind == AnchorKind.Branch && spec.Start.Straight) ? 2 : 0;
+            int Order(RampSpec spec) => spec.Form == RampForm.Collector ? -1 : spec.Form == RampForm.Loop ? 1
+                : spec.Form == RampForm.SemiDirect || spec.Form == RampForm.Sweep || (spec.Start.Kind == AnchorKind.Branch && spec.Start.Straight) ? 2 : 0;
             var ordered = new List<(int Order, int Index, RampSpec Spec)>();
             for (int i = 0; i < specs.Count; i++) ordered.Add((Order(specs[i]), i, specs[i]));
             ordered.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Index.CompareTo(y.Index));
@@ -356,6 +395,245 @@ namespace InterchangeArchitect.Core.Design
 
         private static string Name(Site site, DesignMovement movement) =>
             string.Format(CultureInfo.InvariantCulture, "the ramp from road {0} to road {1}", movement.From + 1, movement.To + 1);
+
+
+        // ── four legs: two highways crossing ──
+
+        /// <summary>
+        /// Two highways crossing: each carries straight on; each right turn is a direct ramp; each left turn a loop (after the
+        /// crossing, cloverleaf style), a tight flyover through the middle (stack) or a wide one round the outside (turbine).
+        /// With two or more loops, collector roads may take the loops' weaving off the main lines (Caltrans F-4). 3^4 forms,
+        /// plus the collector variants: 114 designs, the cloverleaf, cloverstack, clovermill, turbine and stack among them.
+        /// </summary>
+        private static void FourLegs(Site site, List<Design> designs)
+        {
+            var legs = site.Legs;
+            var lefts = new List<(int From, int To, float Turn)>();
+            var rights = new List<(int From, int To, float Turn)>();
+            for (int from = 0; from < 4; from++)
+                for (int to = 0; to < 4; to++)
+                {
+                    if (from == to || math.abs(Turn(legs[from], legs[to])) < 30f) continue;
+                    float turn = Turn(legs[from], legs[to]);
+                    if (turn > 0f) lefts.Add((from, to, turn)); else rights.Add((from, to, turn));
+                }
+            if (lefts.Count != 4 || rights.Count != 4) return;
+            var forms = new[] { RampForm.Loop, RampForm.SemiDirect, RampForm.Sweep };
+            for (int combination = 0; combination < 81; combination++)
+            {
+                var chosen = new RampForm[4];
+                int rest = combination, loops = 0;
+                for (int i = 0; i < 4; i++) { chosen[i] = forms[rest % 3]; rest /= 3; if (chosen[i] == RampForm.Loop) loops++; }
+                foreach (bool collectors in new[] { false, true })
+                {
+                    if (collectors && loops < 2) continue;
+                    var design = new Design { Kind = SiteKind.System4, Collectors = collectors };
+                    for (int from = 0; from < 4; from++)
+                        for (int to = 0; to < 4; to++)
+                            if (from != to && math.abs(Turn(legs[from], legs[to])) < 30f)
+                                design.Movements.Add(new DesignMovement { From = from, To = to, Turn = Turn(legs[from], legs[to]), Through = true });
+                    foreach (var (from, to, turn) in rights) design.Movements.Add(new DesignMovement { From = from, To = to, Turn = turn, Form = RampForm.Direct });
+                    for (int i = 0; i < 4; i++) design.Movements.Add(new DesignMovement { From = lefts[i].From, To = lefts[i].To, Turn = lefts[i].Turn, Form = chosen[i] });
+                    designs.Add(design);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 4-leg designs share their parts: the right turns are the same in every design and each left turn has three forms, so
+        /// the right turns are placed once (the base) and each left turn's form once on that base; a design takes its four. Two
+        /// left turns placed apart can clash: then that design is searched afresh, as designs with collector roads always are.
+        /// </summary>
+        internal static int FourLegFallbacks;
+
+        internal sealed class FourLegParts
+        {
+            public Layout Base;
+            public int MainNodes, BaseNodes, BaseLog;
+            public readonly Dictionary<(int Movement, RampForm Form), Layout> Lefts = new Dictionary<(int, RampForm), Layout>();
+        }
+
+        public static FourLegParts PrepareFourLegs(Site site, Design sample, System.Threading.CancellationToken cancel)
+        {
+            var parts = new FourLegParts();
+            var baseLayout = new Layout(site);
+            if (!FourLegMains(baseLayout, sample, 0, out var context)) { parts.Base = baseLayout; return parts; }
+            parts.MainNodes = baseLayout.Nodes.Count;
+            var rights = new List<RampSpec>();
+            foreach (var movement in sample.Movements)
+                if (!movement.Through && movement.Form == RampForm.Direct) rights.Add(FourLegSpec(baseLayout, sample, movement, context));
+            PlaceAll(baseLayout, rights);
+            parts.Base = baseLayout;
+            parts.BaseNodes = baseLayout.Nodes.Count;
+            parts.BaseLog = baseLayout.Log.Count;
+            if (baseLayout.Failure != null) return parts;
+            var keys = new List<(int, RampForm)>();
+            for (int index = 0; index < sample.Movements.Count; index++)
+                if (!sample.Movements[index].Through && sample.Movements[index].Turn > 0f)
+                    foreach (var form in new[] { RampForm.Loop, RampForm.SemiDirect, RampForm.Sweep }) keys.Add((index, form));
+            var solved = new Layout[keys.Count];
+            System.Threading.Tasks.Parallel.For(0, keys.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
+            {
+                var (index, form) = keys[i];
+                var layout = new Layout(site);
+                FourLegMains(layout, sample, 0, out var own);
+                layout.Replay(baseLayout, parts.MainNodes);
+                var movement = sample.Movements[index];
+                movement.Form = form;
+                var spec = FourLegSpec(layout, sample, movement, own);
+                spec.Movement = index;
+                if (layout.Place(spec) != null) layout.Log[layout.Log.Count - 1].Movement = index;
+                solved[i] = layout;
+            });
+            for (int i = 0; i < keys.Count; i++) parts.Lefts[keys[i]] = solved[i];
+            return parts;
+        }
+
+        private sealed class FourLegContext
+        {
+            public Strand[] MainIn = new Strand[4], MainOut = new Strand[4];
+            public readonly Dictionary<int, float> Middle = new Dictionary<int, float>();
+            public readonly Dictionary<int, Strand> Host = new Dictionary<int, Strand>();
+            public float Near, Width;
+        }
+
+        /// <summary>The two highways' carriageways, and where each crosses the other highway.</summary>
+        private static bool FourLegMains(Layout layout, Design design, int extension, out FourLegContext context)
+        {
+            var legs = layout.Site.Legs;
+            context = new FourLegContext();
+            foreach (var movement in design.Movements)
+            {
+                if (!movement.Through || context.MainIn[movement.From] != null) continue;
+                // Each highway's two carriageways cross the other highway's: corridors 0 and 2 decide which goes over.
+                int corridor = math.min(movement.From, movement.To) == 0 || math.max(movement.From, movement.To) == 0 ? 0 : 2;
+                var strand = Mainline(layout, legs[movement.From].In, legs[movement.To].Out, corridor);
+                if (strand == null) { layout.Failure = "main line: the highways don't line up"; return false; }
+                context.MainIn[movement.From] = strand;
+                context.MainOut[movement.To] = strand;
+            }
+            for (int i = 0; i < 4; i++) if (context.MainIn[i] == null || context.MainOut[i] == null) { layout.Failure = "main line: the highways don't pair up"; return false; }
+            foreach (var strand in context.MainIn) context.Width = math.max(context.Width, strand.Width);
+            context.Near = Standards.CarriagewayGap(context.Width) * 0.5f + context.Width * 0.5f + 10f + extension * 20f;
+            // Where each carriageway crosses the other highway: before it, ramps leave for right turns and flyovers; after it,
+            // for loops (and the mirror for entries).
+            foreach (var strand in context.MainIn)
+            {
+                float best = float.NaN;
+                foreach (var other in context.MainIn)
+                    if (other.Corridor != strand.Corridor && Crossing(strand, other, out float at, out _) && (float.IsNaN(best) || at < best)) best = at;
+                if (float.IsNaN(best)) { layout.Failure = "main line: the highways don't cross inside the area"; return false; }
+                context.Middle[strand.Id] = best + Standards.CarriagewayGap(context.Width) * 0.5f;
+                context.Host[strand.Id] = strand;
+            }
+            return true;
+        }
+
+        private static RampSpec FourLegSpec(Layout layout, Design design, DesignMovement movement, FourLegContext context)
+        {
+            var standards = layout.Standards;
+            var from = context.Host[context.MainIn[movement.From].Id];
+            var to = context.Host[context.MainOut[movement.To].Id];
+            float fromMiddle = context.Middle[from.Id], toMiddle = context.Middle[to.Id], near = context.Near;
+            var spec = new RampSpec { Form = movement.Form, Movement = design.Movements.IndexOf(movement), Name = Name(layout.Site, movement) };
+            spec.Role = movement.Form == RampForm.Loop ? Role.Loop : movement.Form == RampForm.Direct ? Role.Direct : Role.SemiDirect;
+            spec.Radius = standards.Radius(spec.Role) * (movement.Form == RampForm.Sweep ? SweepScale : 1f);
+            // Ramps that leave before the crossing (or join after it) have their leads towards it: they keep a lead's length
+            // further off, so no lead runs into the bridge over the other highway.
+            float leads = standards.ExitLead + Standards.MinimumPiece(context.Width);
+            if (movement.Form == RampForm.Loop)
+            {
+                spec.Start = Anchor.Exit(from.Id, fromMiddle + near, from.Path.Length);
+                spec.End = Anchor.Entry(to.Id, 0f, toMiddle - near);
+            }
+            else
+            {
+                spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - near - leads);
+                spec.End = Anchor.Entry(to.Id, toMiddle + near + leads, to.Path.Length);
+            }
+            return spec;
+        }
+
+        private static bool BuildFourLegs(Layout layout, Design design, int extension)
+        {
+            var site = layout.Site;
+            var parts = site.FourLegs;
+            if (parts != null && !design.Collectors && extension == 0 && parts.Base.Failure == null && FourLegMains(layout, design, 0, out _))
+            {
+                // Take the shared parts; fall back to a fresh search if the left turns' parts are missing or clash.
+                layout.Replay(parts.Base, parts.MainNodes);
+                var lefts = new List<Strand>();
+                bool whole = true;
+                for (int index = 0; index < design.Movements.Count && whole; index++)
+                {
+                    var movement = design.Movements[index];
+                    if (movement.Through || movement.Turn <= 0f) continue;
+                    if (!parts.Lefts.TryGetValue((index, movement.Form), out var part) || part.Failure != null)
+                    {
+                        if (part != null) { layout.Failure = part.Failure; return false; }
+                        whole = false;
+                        break;
+                    }
+                    int before = layout.Strands.Count;
+                    layout.Replay(part, parts.BaseNodes, parts.BaseLog);
+                    for (int s = before; s < layout.Strands.Count; s++) lefts.Add(layout.Strands[s]);
+                }
+                for (int a = 0; a < lefts.Count && whole; a++)
+                    for (int b = a + 1; b < lefts.Count && whole; b++)
+                        if (layout.Clash(lefts[a], lefts[b])) whole = false;
+                if (whole) return true;
+                System.Threading.Interlocked.Increment(ref FourLegFallbacks);
+                // A fresh layout for the search.
+                var fresh = new Layout(site);
+                bool done = BuildFourLegsSearched(fresh, design, extension);
+                layout.Adopt(fresh);
+                return done;
+            }
+            return BuildFourLegsSearched(layout, design, extension);
+        }
+
+        private static bool BuildFourLegsSearched(Layout layout, Design design, int extension)
+        {
+            var standards = layout.Standards;
+            if (!FourLegMains(layout, design, extension, out var context)) return false;
+            var mainIn = context.MainIn;
+            var mainOut = context.MainOut;
+            float near = context.Near, width = context.Width;
+            // Collector roads: beside a carriageway that a loop leaves after the crossing and another loop joins before it.
+            if (design.Collectors)
+            {
+                foreach (var strand in mainIn)
+                {
+                    bool loopOff = false, loopOn = false;
+                    foreach (var movement in design.Movements)
+                    {
+                        if (movement.Form != RampForm.Loop) continue;
+                        if (mainIn[movement.From] == strand) loopOff = true;
+                        if (mainOut[movement.To] == strand) loopOn = true;
+                    }
+                    if (!(loopOff && loopOn)) continue;
+                    float at = context.Middle[strand.Id], reach = near + 2.5f * standards.LoopRadius + standards.ExitLead;
+                    var collector = new RampSpec
+                    {
+                        Name = "a collector road", Form = RampForm.Collector, Role = Role.Collector, Radius = standards.ConnectorRadius * 2f,
+                        Start = Anchor.Exit(strand.Id, 0f, at - reach), End = Anchor.Entry(strand.Id, at + reach, strand.Path.Length),
+                    };
+                    var placed = layout.Place(collector);
+                    if (placed == null) return false;
+                    placed.Corridor = strand.Corridor;
+                    float crossing = float.NaN;
+                    foreach (var other in mainIn)
+                        if (other.Corridor != strand.Corridor && Crossing(placed, other, out float c, out _) && (float.IsNaN(crossing) || c < crossing)) crossing = c;
+                    if (float.IsNaN(crossing)) continue;
+                    context.Middle[placed.Id] = crossing + Standards.CarriagewayGap(width) * 0.5f;
+                    context.Host[strand.Id] = placed;
+                }
+            }
+            var specs = new List<RampSpec>();
+            foreach (var movement in design.Movements)
+                if (!movement.Through) specs.Add(FourLegSpec(layout, design, movement, context));
+            return PlaceAll(layout, specs);
+        }
 
         // ── service ──
 
@@ -478,12 +756,15 @@ namespace InterchangeArchitect.Core.Design
                 }
                 int diagonalShare = d * 2, loopShare = d * 2 + 1;
                 bool diagonalPair = design.Off[d] != ServiceForm.Loop && design.On[d] != ServiceForm.Loop;
-                bool loopPair = design.Off[d] != ServiceForm.Diagonal && design.On[d] != ServiceForm.Diagonal;
+                // Two loops share a terminal only when both meet the crossroad skewed (parclo AB); slip loops keep their own.
+                bool loopPair = design.Off[d] == ServiceForm.Loop && design.On[d] == ServiceForm.Loop;
                 // Loops first: they sit in the corners next to the highway, the diagonals outside them.
                 if (design.On[d] != ServiceForm.Diagonal)
                 {
                     var loop = Spec(standards, "the loop onto the highway", Role.Loop, RampForm.Loop);
-                    loop.Start = Anchor.Terminal(crossroad.Id, loopFrom, loopTo, upstreamSide, loopPair ? loopShare : -1);
+                    // A loop only one direction uses slips off the crossroad (parclo A4); one both directions use meets it skewed (A2).
+                    float approach = design.On[d] == ServiceForm.Both ? 5f : 60f;
+                    loop.Start = Anchor.Terminal(crossroad.Id, loopFrom, loopTo, upstreamSide, loopPair ? loopShare : -1, outward, approach);
                     loop.End = Anchor.Entry(main.Id, 0f, before);
                     specs.Add(loop);
                 }
@@ -491,20 +772,22 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var loop = Spec(standards, "the loop off the highway", Role.Loop, RampForm.Loop);
                     loop.Start = Anchor.Exit(main.Id, after, main.Path.Length);
-                    loop.End = loopPair ? Shared(layout, crossroad, loopShare, -upstreamSide, false, loopFrom, loopTo) : Anchor.Terminal(crossroad.Id, loopFrom, loopTo, -upstreamSide);
+                    float approach = design.Off[d] == ServiceForm.Both ? 5f : 60f;
+                    loop.End = loopPair ? Shared(layout, crossroad, loopShare, -upstreamSide, false, loopFrom, loopTo, outward, approach)
+                        : Anchor.Terminal(crossroad.Id, loopFrom, loopTo, -upstreamSide, -1, outward, approach);
                     specs.Add(loop);
                 }
                 if (design.Off[d] != ServiceForm.Loop)
                 {
                     var off = Spec(standards, "the exit", Role.Diagonal, RampForm.Diagonal);
                     off.Start = Anchor.Exit(main.Id, 0f, before);
-                    off.End = Anchor.Terminal(crossroad.Id, from, to, upstreamSide, diagonalPair ? diagonalShare : -1);
+                    off.End = Anchor.Terminal(crossroad.Id, from, to, upstreamSide, diagonalPair ? diagonalShare : -1, outward);
                     specs.Add(off);
                 }
                 if (design.On[d] != ServiceForm.Loop)
                 {
                     var on = Spec(standards, "the entry", Role.Diagonal, RampForm.Diagonal);
-                    on.Start = diagonalPair ? Shared(layout, crossroad, diagonalShare, -upstreamSide, true, from, to) : Anchor.Terminal(crossroad.Id, from, to, -upstreamSide);
+                    on.Start = diagonalPair ? Shared(layout, crossroad, diagonalShare, -upstreamSide, true, from, to, outward) : Anchor.Terminal(crossroad.Id, from, to, -upstreamSide, -1, outward);
                     on.End = Anchor.Entry(main.Id, after, main.Path.Length);
                     specs.Add(on);
                 }
@@ -523,19 +806,21 @@ namespace InterchangeArchitect.Core.Design
             new RampSpec { Name = name, Role = role, Form = form, Radius = standards.Radius(role) };
 
         /// <summary>A terminal that a ramp on the other side of the crossroad already made, or a new one if it isn't there yet.</summary>
-        private static Anchor Shared(Layout layout, Strand crossroad, int share, int side, bool leaving, float from, float to)
+        private static Anchor Shared(Layout layout, Strand crossroad, int share, int side, bool leaving, float from, float to, int outward, float approach = 90f)
         {
-            return Anchor.Terminal(crossroad.Id, from, to, side, share);
+            return Anchor.Terminal(crossroad.Id, from, to, side, share, outward, approach);
         }
 
         /// <summary>Turns a shared-terminal anchor into its node once the first ramp has placed it.</summary>
         private static void Resolve(Layout layout, Strand crossroad, Anchor anchor, bool start)
         {
             if (anchor.Kind != AnchorKind.Terminal || anchor.Share < 0 || !layout.ShareNodes.TryGetValue(anchor.Share, out int node)) return;
-            float heading = crossroad.Path.AngleAt(layout.Nodes[node].HostStation);
+            float2 road = Plan.Direction(crossroad.Path.AngleAt(layout.Nodes[node].HostStation));
+            float2 outward = road * anchor.Outward, side = Plan.Left(road) * anchor.Side;
+            float theta = math.radians(anchor.Approach);
             anchor.Kind = AnchorKind.Node;
             anchor.Node = node;
-            anchor.Angle = start ? heading + anchor.Side * math.PI * 0.5f : heading - anchor.Side * math.PI * 0.5f;
+            anchor.Angle = Plan.Angle(start ? outward * math.cos(theta) + side * math.sin(theta) : -outward * math.cos(theta) - side * math.sin(theta));
         }
 
         /// <summary>Where one road's path crosses another's: stations on each.</summary>

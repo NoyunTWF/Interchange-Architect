@@ -18,6 +18,9 @@ namespace InterchangeArchitect.Core.Design
     {
         public const int Alternatives = 3;
 
+        /// <summary>Time spent building layouts and solving levels, summed over threads (for the tests' timing report).</summary>
+        internal static long BuildTicks, LevelTicks;
+
         internal sealed class Result
         {
             public Design Design;
@@ -43,13 +46,9 @@ namespace InterchangeArchitect.Core.Design
                     plan.SummaryLine = ends + ": nothing to join.";
                     plan.Messages.Add("Draw the area over the open ends of at least two roads.");
                     return;
-                case SiteKind.System4:
-                    plan.SummaryLine = ends + ": four highways.";
-                    plan.Messages.Add("Interchanges of four highways (cloverleaf, stack, turbine) come in a later version.");
-                    return;
                 case SiteKind.Unsupported:
                     plan.SummaryLine = ends + ": " + site.Description + ".";
-                    plan.Messages.Add("This version joins three highways, or a highway crossing a two-way road. Draw the area over those ends.");
+                    plan.Messages.Add("This version joins three highways, two highways crossing, or a highway crossing a two-way road. Draw the area over those ends.");
                     return;
             }
             var results = Evaluate(site, cancel);
@@ -116,6 +115,7 @@ namespace InterchangeArchitect.Core.Design
             var designs = Grammar.Enumerate(site);
             var weights = Weights.For(site.Request.Priority);
             if (site.Kind == SiteKind.Service4 && site.Parts == null) site.Parts = Grammar.PrepareService(site, cancel);
+            if (site.Kind == SiteKind.System4 && site.FourLegs == null && designs.Count > 0) site.FourLegs = Grammar.PrepareFourLegs(site, designs[0], cancel);
             var results = new Result[designs.Count];
             var options = new ParallelOptions { CancellationToken = cancel };
             Parallel.For(0, designs.Count, options, index => results[index] = Solve(site, designs[index], weights, cancel));
@@ -129,7 +129,9 @@ namespace InterchangeArchitect.Core.Design
             if (cancel.IsCancellationRequested) { result.Failure = "cancelled"; return result; }
             try
             {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 var layout = Grammar.Build(site, design);
+                System.Threading.Interlocked.Add(ref BuildTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
                 result.Layout = layout;
                 if (layout.Failure != null) { result.Failure = layout.Failure; return result; }
                 var crossings = Levels.Find(layout);
@@ -147,6 +149,7 @@ namespace InterchangeArchitect.Core.Design
                             strand.Grade = steeper == 1 ? math.min(Standards.SteepestGrade, strand.Grade * 1.5f) : Standards.SteepestGrade;
                     if (Levels.Solve(layout, crossings, weights, out why)) break;
                 }
+                System.Threading.Interlocked.Add(ref LevelTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
                 if (steeper == 3) { result.Failure = why; return result; }
                 Levels.MarkBridges(layout, crossings);
                 result.Crossings = crossings;
@@ -197,6 +200,7 @@ namespace InterchangeArchitect.Core.Design
             built.Score = result.Score;
             built.DesignKey = result.Design.Key;
             built.Label = Label.Name(layout, result.Design, (int)metrics[(int)Term.Levels]);
+            built.Description = Label.Describe(layout, (int)metrics[(int)Term.Levels]);
             built.DesignsTried = 1;
             return built;
         }
@@ -212,6 +216,7 @@ namespace InterchangeArchitect.Core.Design
             to.Score = from.Score;
             to.DesignKey = from.DesignKey;
             to.Label = from.Label;
+            to.Description = from.Description;
             to.Alternatives.AddRange(from.Alternatives);
         }
 
@@ -241,7 +246,9 @@ namespace InterchangeArchitect.Core.Design
                 why = bestTerm >= 0 ? Phrase((Term)bestTerm) + " of the " + solved.Count + " designs that fit" : "the best balance of the " + solved.Count + " designs that fit";
             }
             int bridges = (int)chosen.Metrics["bridges"], levels = (int)chosen.Metrics["levels"];
-            return string.Format(CultureInfo.InvariantCulture, "{0}: {1} ({2}). {3}, {4}.", chosen.Label, why, Words(priority),
+            // A design no name fits says what it is.
+            string name = chosen.Label == Label.Custom ? chosen.Label + " (" + chosen.Description + ")" : chosen.Label;
+            return string.Format(CultureInfo.InvariantCulture, "{0}: {1} ({2}). {3}, {4}.", name, why, Words(priority),
                 Planner.Count(bridges, "bridge"), Planner.Count(levels, "level"));
         }
 

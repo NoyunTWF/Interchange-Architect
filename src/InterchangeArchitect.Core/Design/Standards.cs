@@ -168,7 +168,7 @@ namespace InterchangeArchitect.Core.Design
             switch (role)
             {
                 case Role.Mainline: case Role.Split: case Role.Trunk: return Scale(0.06f, 0.04f);
-                case Role.Direct: case Role.SemiDirect: return Scale(0.10f, 0.06f);
+                case Role.Direct: case Role.SemiDirect: case Role.Collector: return Scale(0.10f, 0.06f);
                 case Role.Loop: return Scale(0.10f, 0.07f);
                 default: return Scale(0.10f, 0.08f);
             }
@@ -180,7 +180,7 @@ namespace InterchangeArchitect.Core.Design
             switch (role)
             {
                 case Role.Loop: return LoopRadius;
-                case Role.Direct: case Role.SemiDirect: return ConnectorRadius;
+                case Role.Direct: case Role.SemiDirect: case Role.Collector: return ConnectorRadius;
                 case Role.Diagonal: return ServiceRampRadius;
                 case Role.Crossroad: return CrossroadRadius;
                 default: return MainlineRadius;

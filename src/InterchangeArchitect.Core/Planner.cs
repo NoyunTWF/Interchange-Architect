@@ -30,6 +30,8 @@ namespace InterchangeArchitect.Core
         Diagonal,
         /// <summary>The ordinary road a service interchange joins.</summary>
         Crossroad,
+        /// <summary>A collector-distributor road: beside a main line, it takes the ramps' exits and entries off it (Caltrans F-4).</summary>
+        Collector,
     }
 
     public enum ObstacleKind { Road, Rail, Building, Water }
@@ -182,6 +184,9 @@ namespace InterchangeArchitect.Core
 
         /// <summary>One line of plain English: why this design.</summary>
         public string Reason = "";
+
+        /// <summary>What the design is made of, in words, e.g. "one loop and two sweeping flyovers, 3 levels".</summary>
+        public string Description = "";
 
         /// <summary>The design's parts: stable text, for comparing plans.</summary>
         public string DesignKey = "";

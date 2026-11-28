@@ -69,6 +69,18 @@ namespace InterchangeArchitect.Core.Design
                 if (strand.SplitStart > 0f) zones.Add((0f, strand.SplitStart));
                 if (strand.SplitEnd > 0f) zones.Add((length - strand.SplitEnd, length));
                 var spans = new List<float>();
+                // No node over a road below (its pillar would stand on it); the held stretch's ends are where pieces should end.
+                foreach (var crossing in crossings)
+                    if (crossing.Over == strand.Id)
+                    {
+                        float half = crossing.Span(strand, Levels.UnderHalfWidth(layout, crossing));
+                        zones.Add((crossing.OverStation - half, crossing.OverStation + half));
+                    }
+                foreach (var (from, to, _) in Levels.HeldStretches(layout, strand, crossings, false))
+                {
+                    spans.Add(from);
+                    spans.Add(to);
+                }
                 // Where the plan changes from line to arc or turns the other way: one cubic follows one segment well, not two.
                 var bends = new List<float>();
                 {
@@ -80,14 +92,7 @@ namespace InterchangeArchitect.Core.Design
                         if (math.abs(segments[s].Curvature - segments[s + 1].Curvature) > 1e-5f) bends.Add(travelled);
                     }
                 }
-                foreach (var crossing in crossings)
-                {
-                    if (crossing.Over != strand.Id) continue;
-                    float half = crossing.Span(strand, Levels.UnderHalfWidth(layout, crossing));
-                    zones.Add((crossing.OverStation - half, crossing.OverStation + half));
-                    spans.Add(crossing.OverStation - half);
-                    spans.Add(crossing.OverStation + half);
-                }
+
                 bool InZone(float station)
                 {
                     foreach (var (from, to) in zones) if (station > from + 0.01f && station < to - 0.01f) return true;

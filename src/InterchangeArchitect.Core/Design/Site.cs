@@ -76,8 +76,14 @@ namespace InterchangeArchitect.Core.Design
         public SiteKind Kind;
         public string Description = "";
 
+        /// <summary>The junction's middle: the point nearest every leg's line.</summary>
+        public float2 Centre;
+
         /// <summary>A service site's solved parts, shared by its designs (set by the search before designs are solved).</summary>
         internal Grammar.ServiceParts Parts;
+
+        /// <summary>A 4-leg site's shared parts (set by the search before designs are solved).</summary>
+        internal Grammar.FourLegParts FourLegs;
         private readonly float flatGround;
         public readonly float2 BoundaryMinimum, BoundaryMaximum;
 
@@ -175,6 +181,7 @@ namespace InterchangeArchitect.Core.Design
             Legs.Sort((x, y) => Plan.Angle(x.Mouth - middle).CompareTo(Plan.Angle(y.Mouth - middle)));
             for (int index = 0; index < Legs.Count; index++) Legs[index].Index = index;
             Classify();
+            Centre = FindCentre();
             foreach (var leg in Legs)
                 if (leg.TwoWay && !leg.KeptTwoWay) SplitTwoWay(leg);
         }
@@ -260,7 +267,34 @@ namespace InterchangeArchitect.Core.Design
                 if (!facing || !r0.TwoWay || !r1.TwoWay) Kind = SiteKind.Unsupported;
                 else { r0.KeptTwoWay = r1.KeptTwoWay = true; }
             }
+            if (Kind == SiteKind.System4)
+            {
+                // Two highways crossing: the legs in order round the middle face each other two by two.
+                var ordered = new List<Leg>(Legs);
+                float2 middle = float2.zero;
+                foreach (var leg in Legs) middle += leg.Mouth;
+                middle /= Legs.Count;
+                ordered.Sort((x, y) => Plan.Angle(x.Mouth - middle).CompareTo(Plan.Angle(y.Mouth - middle)));
+                if (!(math.dot(ordered[0].Heading, ordered[2].Heading) < -0.6f && math.dot(ordered[1].Heading, ordered[3].Heading) < -0.6f)) Kind = SiteKind.Unsupported;
+            }
             Description = string.Format(CultureInfo.InvariantCulture, "{0} roads: {1} highway{2}", count, highways, highways == 1 ? "" : "s");
+        }
+
+        private float2 FindCentre()
+        {
+            // Least squares: the point with the smallest sum of squared distances to each leg's line.
+            float a11 = 0f, a12 = 0f, a22 = 0f, b1 = 0f, b2 = 0f;
+            float2 mean = float2.zero;
+            foreach (var leg in Legs)
+            {
+                float2 n = Plan.Left(leg.Heading);
+                float c = math.dot(n, leg.Mouth);
+                a11 += n.x * n.x; a12 += n.x * n.y; a22 += n.y * n.y; b1 += n.x * c; b2 += n.y * c;
+                mean += leg.Mouth;
+            }
+            if (Legs.Count > 0) mean /= Legs.Count;
+            float determinant = a11 * a22 - a12 * a12;
+            return math.abs(determinant) < 1e-4f ? mean : new float2((a22 * b1 - a12 * b2) / determinant, (a11 * b2 - a12 * b1) / determinant);
         }
 
         /// <summary>The smallest angle between two legs' roads, in degrees.</summary>

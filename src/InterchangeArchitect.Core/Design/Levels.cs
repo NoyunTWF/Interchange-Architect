@@ -134,7 +134,7 @@ namespace InterchangeArchitect.Core.Design
             var decisions = new Dictionary<long, int>();
             foreach (var crossing in crossings)
             {
-                if (crossing.Fixed != null) continue;
+                if (crossing.Fixed != null || Settled(strands[crossing.A], strands[crossing.B], out _)) continue;
                 int p = strands[crossing.A].Corridor, q = strands[crossing.B].Corridor;
                 long key = ((long)math.min(p, q) << 32) | (uint)math.max(p, q);
                 if (!decisions.TryGetValue(key, out int decision)) decisions[key] = decision = decisions.Count;
@@ -182,11 +182,25 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Applies a choice: decision false puts the higher corridor id over (ramps over trunks over main lines).</summary>
+        /// <summary>
+        /// A through highway keeps its level (Tevin, 27 November 2026: ramps fly over the main line, the main line doesn't lift
+        /// onto bridges for them); only two through roads, or a highway and its crossroad, choose which goes over.
+        /// </summary>
+        private static bool Settled(Strand a, Strand b, out bool aOver)
+        {
+            // A collector road runs beside its main line, at its level.
+            bool aThrough = a.Role == Role.Mainline || a.Role == Role.Crossroad || a.Role == Role.Collector;
+            bool bThrough = b.Role == Role.Mainline || b.Role == Role.Crossroad || b.Role == Role.Collector;
+            aOver = !aThrough;
+            return aThrough != bThrough && (a.Role == Role.Mainline || b.Role == Role.Mainline || a.Role == Role.Collector || b.Role == Role.Collector);
+        }
+
         private static void Orient(Layout layout, List<Crossing> crossings, bool[] choice)
         {
             foreach (var crossing in crossings)
             {
                 if (crossing.Fixed != null) continue;
+                if (Settled(layout.Strands[crossing.A], layout.Strands[crossing.B], out bool aOver)) { crossing.AOver = aOver; continue; }
                 int p = layout.Strands[crossing.A].Corridor, q = layout.Strands[crossing.B].Corridor;
                 bool flip = choice[crossing.Decision];
                 if (p == q) crossing.AOver = (crossing.StationA > crossing.StationB) != flip;
@@ -210,7 +224,9 @@ namespace InterchangeArchitect.Core.Design
                 for (int pass = 0; pass < 2; pass++)
                     foreach (var strand in strands)
                     {
-                        bool owner = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Crossroad || strand.Role == Role.Split;
+                        // A collector road hangs off its main line and carries ramps itself: it is solved with the main lines (it was
+                        // made after them, so after them in the list), before the ramps.
+                        bool owner = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Crossroad || strand.Role == Role.Split || strand.Role == Role.Collector;
                         if (owner != (pass == 0)) continue;
                         if (!Profile(layout, strand, crossings, out float change)) { failure = "a road can't climb or drop to where it has to be within its grade"; return false; }
                         moved = math.max(moved, change);
@@ -284,16 +300,10 @@ namespace InterchangeArchitect.Core.Design
             var lower = new float[count];
             var upper = new float[count];
             for (int k = 0; k < count; k++) { lower[k] = float.MinValue; upper[k] = float.MaxValue; }
-            foreach (var crossing in crossings)
-            {
-                if (crossing.Over != strand.Id) continue;
-                float required = Required(layout, crossing);
+            foreach (var (from, to, required) in HeldStretches(layout, strand, crossings, true))
                 // One sample further each way, so the stretch's exact edges (between samples) are at full height too.
-                float half = crossing.Span(strand, UnderHalfWidth(layout, crossing)) + Layout.Step;
-                float at = crossing.OverStation;
                 for (int k = 0; k < count; k++)
-                    if (math.abs(stations[k] - at) <= half) lower[k] = math.max(lower[k], required);
-            }
+                    if (stations[k] >= from - Layout.Step && stations[k] <= to + Layout.Step) lower[k] = math.max(lower[k], required);
             // Cones: no lower bound may need a climb steeper than the grade.
             for (int k = 1; k < count; k++) lower[k] = math.max(lower[k], lower[k - 1] - grade * (stations[k] - stations[k - 1]));
             for (int k = count - 2; k >= 0; k--) lower[k] = math.max(lower[k], lower[k + 1] - grade * (stations[k + 1] - stations[k]));
@@ -343,13 +353,60 @@ namespace InterchangeArchitect.Core.Design
                 strand.Bridge = new bool[strand.Points.Length];
                 for (int k = 0; k < strand.Points.Length; k++) strand.Bridge[k] = strand.Heights[k] - strand.Original[k] > Standards.FillLimit;
             }
+            foreach (var over in layout.Strands)
+                foreach (var (from, to, _) in HeldStretches(layout, over, crossings, false))
+                    for (int k = 0; k < over.Points.Length; k++)
+                        if (over.Stations[k] >= from && over.Stations[k] <= to) over.Bridge[k] = true;
+        }
+
+        /// <summary>
+        /// The stretches of a road held at crossing height, each ending where a piece can end: a crossing's span, spans closer
+        /// than a piece merged into one, and a span ending just short of a node carried on to it (a piece can't end between
+        /// them, and the straight deck from a lower node would dip over the road).
+        /// </summary>
+        public static List<(float From, float To, float Required)> HeldStretches(Layout layout, Strand strand, List<Crossing> crossings, bool heights)
+        {
+            var stretches = new List<(float From, float To, float Required)>();
             foreach (var crossing in crossings)
             {
-                var over = layout.Strands[crossing.Over];
-                float half = crossing.Span(over, UnderHalfWidth(layout, crossing));
-                for (int k = 0; k < over.Points.Length; k++)
-                    if (math.abs(over.Stations[k] - crossing.OverStation) <= half) over.Bridge[k] = true;
+                if (crossing.Over != strand.Id) continue;
+                float half = crossing.Span(strand, UnderHalfWidth(layout, crossing));
+                stretches.Add((crossing.OverStation - half, crossing.OverStation + half, heights ? Required(layout, crossing) : 0f));
             }
+            if (stretches.Count == 0) return stretches;
+            stretches.Sort((x, y) => x.From.CompareTo(y.From));
+            float minimum = Standards.MinimumPiece(strand.Width) + Layout.Step;
+            var merged = new List<(float From, float To, float Required)> { stretches[0] };
+            for (int i = 1; i < stretches.Count; i++)
+            {
+                var last = merged[merged.Count - 1];
+                if (stretches[i].From - last.To < minimum) merged[merged.Count - 1] = (last.From, math.max(last.To, stretches[i].To), math.max(last.Required, stretches[i].Required));
+                else merged.Add(stretches[i]);
+            }
+            // Nodes and the leads beside them: a ramp's lead runs beside this road from its node, and no piece may end there, so
+            // a stretch that reaches into a lead carries on to the lead's node.
+            var nodes = new List<(float Station, float Before, float After)> { (0f, 0f, 0f), (strand.Path.Length, 0f, 0f) };
+            foreach (var attachment in strand.Attachments)
+            {
+                float before = 0f, after = 0f;
+                foreach (var other in layout.Strands)
+                {
+                    if (other.StartNode == attachment.Node && other.Id != strand.Id) after = math.max(after, other.LeadStart);
+                    if (other.EndNode == attachment.Node && other.Id != strand.Id) before = math.max(before, other.LeadEnd);
+                }
+                nodes.Add((attachment.Station, before, after));
+            }
+            for (int i = 0; i < merged.Count; i++)
+            {
+                var (from, to, required) = merged[i];
+                foreach (var (node, before, after) in nodes)
+                {
+                    if (node > to && node - before - to < minimum) to = node;
+                    if (node < from && from - (node + after) < minimum) from = node;
+                }
+                merged[i] = (math.max(0f, from), math.min(strand.Path.Length, to), required);
+            }
+            return merged;
         }
 
         /// <summary>The cost of a vertical choice: bridge deck, height, earth moved, levels, weighted by the Priority.</summary>

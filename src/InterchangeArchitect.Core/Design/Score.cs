@@ -10,6 +10,8 @@ namespace InterchangeArchitect.Core.Design
         BridgeArea, Bridges, Earthwork, Land, Levels, Height, Travel, RampSpeed, Weaving, LaneChanges, Safety, Noise, Looks, Room, Fit, Conflicts,
         /// <summary>The game's own build price plus ten times its upkeep (GAME-FACTS 1; how much upkeep counts is a guess).</summary>
         Cost,
+        /// <summary>How far the design is from real interchanges: radii, straights, curvature jumps, compactness, levels.</summary>
+        Realism,
     }
 
     /// <summary>A weight per term, from the player's Priority.</summary>
@@ -21,19 +23,19 @@ namespace InterchangeArchitect.Core.Design
 
         public float this[Term term] => values[(int)term];
 
-        // Columns in Term order:  deck  bridges earth land levels height travel speed weave lanes safety noise looks room  fit  conflicts cost
+        // Columns in Term order:  deck  bridges earth land levels height travel speed weave lanes safety noise looks room  fit  conflicts cost real
         private static readonly float[][] Table =
         {
-            /* Balanced    */ new[] { 1.0f, 1.0f, 1.0f, 1.0f, 0.6f, 0.6f, 1.0f, 1.0f, 1.0f, 0.5f, 1.0f, 0.3f, 0.8f, 0.3f, 0.6f, 0.8f, 1.0f },
-            /* TrafficFlow */ new[] { 0.3f, 0.3f, 0.3f, 0.2f, 0.2f, 0.2f, 2.5f, 4.0f, 4.0f, 2.0f, 1.5f, 0.1f, 0.3f, 0.3f, 0.2f, 3.0f, 0.2f },
-            /* Looks       */ new[] { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.8f, 0.5f, 0.5f, 0.5f, 0.1f, 4.0f, 0.3f, 0.5f, 0.3f, 0.3f },
-            /* Compact     */ new[] { 0.5f, 0.3f, 0.3f, 5.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.3f, 0.5f, 0.1f, 0.3f, 0.0f, 0.3f, 0.3f, 0.3f },
-            /* Cheapest    */ new[] { 1.0f, 1.0f, 2.0f, 1.0f, 0.5f, 0.5f, 0.2f, 0.2f, 0.3f, 0.3f, 0.3f, 0.1f, 0.2f, 0.0f, 0.3f, 0.2f, 5.0f },
-            /* LowProfile  */ new[] { 1.5f, 1.0f, 0.5f, 0.3f, 4.0f, 4.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.3f, 0.3f, 0.0f, 0.5f, 0.3f, 0.5f },
-            /* Quiet       */ new[] { 1.0f, 0.5f, 0.5f, 0.3f, 1.0f, 2.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 4.0f, 0.3f, 0.0f, 0.5f, 0.3f, 0.3f },
-            /* FitsTheLand */ new[] { 0.5f, 0.5f, 3.0f, 1.0f, 0.5f, 0.5f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.5f, 0.5f, 0.0f, 4.0f, 0.3f, 0.3f },
-            /* RoomToGrow  */ new[] { 0.5f, 0.5f, 0.5f, 0.2f, 0.5f, 0.5f, 0.5f, 0.8f, 1.0f, 0.5f, 0.5f, 0.1f, 0.5f, 4.0f, 0.3f, 0.5f, 0.3f },
-            /* Safety      */ new[] { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 2.0f, 3.0f, 1.0f, 4.0f, 0.1f, 0.3f, 0.3f, 0.2f, 2.0f, 0.2f },
+            /* Balanced    */ new[] { 1.0f, 1.0f, 1.0f, 1.0f, 0.6f, 0.6f, 1.0f, 1.0f, 1.0f, 0.5f, 1.0f, 0.3f, 0.8f, 0.3f, 0.6f, 0.8f, 1.0f, 2.0f },
+            /* TrafficFlow */ new[] { 0.3f, 0.3f, 0.3f, 0.2f, 0.2f, 0.2f, 2.5f, 4.0f, 4.0f, 2.0f, 1.5f, 0.1f, 0.3f, 0.3f, 0.2f, 3.0f, 0.2f, 1.0f },
+            /* Looks       */ new[] { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.8f, 0.5f, 0.5f, 0.5f, 0.1f, 4.0f, 0.3f, 0.5f, 0.3f, 0.3f, 5.0f },
+            /* Compact     */ new[] { 0.5f, 0.3f, 0.3f, 5.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.3f, 0.5f, 0.1f, 0.3f, 0.0f, 0.3f, 0.3f, 0.3f, 1.5f },
+            /* Cheapest    */ new[] { 1.0f, 1.0f, 2.0f, 1.0f, 0.5f, 0.5f, 0.2f, 0.2f, 0.3f, 0.3f, 0.3f, 0.1f, 0.2f, 0.0f, 0.3f, 0.2f, 5.0f, 1.0f },
+            /* LowProfile  */ new[] { 1.5f, 1.0f, 0.5f, 0.3f, 4.0f, 4.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.3f, 0.3f, 0.0f, 0.5f, 0.3f, 0.5f, 1.0f },
+            /* Quiet       */ new[] { 1.0f, 0.5f, 0.5f, 0.3f, 1.0f, 2.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 4.0f, 0.3f, 0.0f, 0.5f, 0.3f, 0.3f, 1.0f },
+            /* FitsTheLand */ new[] { 0.5f, 0.5f, 3.0f, 1.0f, 0.5f, 0.5f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.5f, 0.5f, 0.0f, 4.0f, 0.3f, 0.3f, 1.0f },
+            /* RoomToGrow  */ new[] { 0.5f, 0.5f, 0.5f, 0.2f, 0.5f, 0.5f, 0.5f, 0.8f, 1.0f, 0.5f, 0.5f, 0.1f, 0.5f, 4.0f, 0.3f, 0.5f, 0.3f, 1.0f },
+            /* Safety      */ new[] { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 2.0f, 3.0f, 1.0f, 4.0f, 0.1f, 0.3f, 0.3f, 0.2f, 2.0f, 0.2f, 1.0f },
         };
 
         public static Weights For(Priority priority) => new Weights(Table[(int)priority]);
@@ -59,6 +61,7 @@ namespace InterchangeArchitect.Core.Design
                 case Term.Noise: return 2f;
                 case Term.Fit: return 2f;
                 case Term.Cost: return 20000f;
+                case Term.Realism: return 1f;
                 default: return 1f;
             }
         }
@@ -67,7 +70,7 @@ namespace InterchangeArchitect.Core.Design
         {
             var site = layout.Site;
             var standards = layout.Standards;
-            var metrics = new float[17];
+            var metrics = new float[18];
             bool system = site.Kind == SiteKind.System3;
             var hull = new List<float2>();
             float deviation = 0f, samples = 0f;
@@ -182,6 +185,7 @@ namespace InterchangeArchitect.Core.Design
                 }
             }
             metrics[(int)Term.Looks] = Looks(layout, site);
+            metrics[(int)Term.Realism] = Realism(layout, site, metrics[(int)Term.Levels]);
             return metrics;
         }
 
@@ -224,6 +228,59 @@ namespace InterchangeArchitect.Core.Design
             return penalty;
         }
 
+        /// <summary>
+        /// How unlike a real interchange the design is (0 is as real ones are; every point is one clear flaw). Real ranges come
+        /// from OpenStreetMap samples (© OpenStreetMap contributors, ODbL; reference/osm: Kamener Kreuz, Prins Clausplein, a
+        /// trumpet in Ottawa, the Lummen turbine, a parclo A4 at Derry Road, a single point in Nuremberg, the US 131/M-6
+        /// cloverleaf), measured 27 November 2026: loops 42–76 m radius, turning connectors 53–320 m, the straight part of a ramp
+        /// a median 14–66 % of it, 2–4 levels. Real ramps also keep close to the junction: they curve round it rather than
+        /// cross the countryside, and change curvature gently.
+        /// </summary>
+        private static float Realism(Layout layout, Site site, float levels)
+        {
+            var standards = layout.Standards;
+            // Real radii, scaled to the Size: a Compact design is a real one shrunk, so its ranges shrink with it.
+            float shrink = standards.LoopRadius / new Standards(1f).LoopRadius;
+            float penalty = 0f;
+            float2 centre = site.Centre;
+            float reach = 2.2f * standards.ConnectorRadius + 60f;
+            foreach (var strand in layout.Strands)
+            {
+                bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Diagonal;
+                if (!ramp) continue;
+                float radius = strand.Path.MinimumRadius;
+                if (strand.Role == Role.Loop)
+                {
+                    if (radius < 42f * shrink * 0.85f) penalty += (42f * shrink * 0.85f - radius) / 10f;
+                    if (radius > 76f * shrink * 1.3f) penalty += (radius - 76f * shrink * 1.3f) / 20f;
+                }
+                else if (strand.Role != Role.Diagonal && radius < 53f * shrink * 0.85f) penalty += (53f * shrink * 0.85f - radius) / 20f;
+                // Straights inside the ramp (its leads aside): real ramps are mostly curve.
+                float straight = 0f, longest = 0f, jumps = 0f, travelled = 0f, curved = 0f;
+                var segments = strand.Path.Segments;
+                for (int i = 0; i < segments.Count; i++)
+                {
+                    var segment = segments[i];
+                    bool lead = travelled < strand.LeadStart - 1f || travelled + segment.Length > strand.Path.Length - strand.LeadEnd + 1f;
+                    if (segment.Curvature == 0f && !lead) { straight += segment.Length; longest = math.max(longest, segment.Length); }
+                    if (segment.Curvature != 0f) curved += segment.Length;
+                    if (i > 0) jumps += math.abs(segment.Curvature - segments[i - 1].Curvature) * standards.ConnectorRadius;
+                    travelled += segment.Length;
+                }
+                float share = straight / math.max(1f, strand.Path.Length);
+                if (share > 0.6f) penalty += (share - 0.6f) * 3f;
+                if (longest > 1.6f * standards.ConnectorRadius) penalty += (longest - 1.6f * standards.ConnectorRadius) / standards.ConnectorRadius;
+                // Sudden changes of curvature (a road goes from straight into a tight arc where real ones ease in on a spiral).
+                penalty += math.max(0f, jumps - 3f) * 0.15f;
+                // Compactness: the ramp's far side from the junction's centre, against what its turn needs.
+                float far = 0f;
+                for (int k = 0; k < strand.Points.Length; k += 4) far = math.max(far, math.distance(strand.Points[k], centre));
+                if (far > reach) penalty += (far - reach) / reach * 2f;
+            }
+            if (levels > 4f) penalty += (levels - 4f) * 2f;
+            return penalty;
+        }
+
         public static float Total(float[] metrics, Weights weights)
         {
             float total = 0f;
@@ -234,7 +291,7 @@ namespace InterchangeArchitect.Core.Design
         public static readonly string[] Names =
         {
             "bridge deck m2", "bridges", "earthwork m3", "land m2", "levels", "height m", "detour", "slow ramps", "weaving",
-            "lane changes", "safety", "noise", "looks", "room", "fit", "at-grade conflicts", "cost",
+            "lane changes", "safety", "noise", "looks", "room", "fit", "at-grade conflicts", "cost", "realism",
         };
     }
 }

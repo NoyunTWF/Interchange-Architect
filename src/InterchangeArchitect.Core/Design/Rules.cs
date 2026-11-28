@@ -149,25 +149,30 @@ namespace InterchangeArchitect.Core.Design
             var byStrand = new SortedDictionary<int, List<int>>();
             for (int i = 0; i < pieces.Count; i++)
             {
-                if (pieces[i].Role != Role.Mainline && pieces[i].Role != Role.Split) continue;
+                if (pieces[i].Role != Role.Mainline && pieces[i].Role != Role.Split && pieces[i].Role != Role.Collector) continue;
                 if (!byStrand.TryGetValue(pieces[i].Strand, out var list)) byStrand[pieces[i].Strand] = list = new List<int>();
                 list.Add(i);
             }
+            // Loops at a joint: between two loops of a cloverleaf the weave is the turning roadway's, shorter (WSDOT Exh. 1360-3).
+            var loopAt = new bool[joints.Count];
+            foreach (var piece in pieces)
+                if (piece.Role == Role.Loop) { loopAt[piece.StartJoint] = true; loopAt[piece.EndJoint] = true; }
             foreach (var list in byStrand.Values)
             {
-                var noses = new List<(float Station, bool Exit)>();
+                var noses = new List<(float Station, bool Exit, bool Loop)>();
                 float station = 0f;
                 foreach (int i in list)
                 {
                     station += pieces[i].Length;
                     var kind = joints[pieces[i].EndJoint].Kind;
-                    if (kind == JointKind.Diverge || kind == JointKind.Merge) noses.Add((station, kind == JointKind.Diverge));
+                    if (kind == JointKind.Diverge || kind == JointKind.Merge) noses.Add((station, kind == JointKind.Diverge, loopAt[pieces[i].EndJoint]));
                 }
                 for (int a = 0; a < noses.Count; a++)
                     for (int b = a + 1; b < noses.Count; b++)
                     {
                         float gap = noses[b].Station - noses[a].Station;
-                        float need = noses[a].Exit == noses[b].Exit ? standards.SpacingSame : noses[a].Exit ? standards.SpacingExitEntry : standards.SpacingWeave(!service);
+                        float need = noses[a].Exit == noses[b].Exit ? standards.SpacingSame : noses[a].Exit ? standards.SpacingExitEntry
+                            : noses[a].Loop && noses[b].Loop ? standards.SpacingLoops(!service) : standards.SpacingWeave(!service);
                         if (gap < need - 1f) Mark(string.Format(CultureInfo.InvariantCulture, "two ramp noses only {0:0} m apart (least {1:0} m)", gap, need));
                     }
             }

@@ -115,11 +115,26 @@ namespace InterchangeArchitect.Core.Design
             new Anchor { Kind = AnchorKind.Branch, Node = node, Angle = trunkAngle, Straight = straight };
 
         public bool Straight;
-        public static Anchor Terminal(int host, float from, float to, int side, int share = -1) =>
-            new Anchor { Kind = AnchorKind.Terminal, Host = host, From = from, To = to, Side = side, Share = share };
+        public static Anchor Terminal(int host, float from, float to, int side, int share = -1, int outward = 1, float approach = 90f) =>
+            new Anchor { Kind = AnchorKind.Terminal, Host = host, From = from, To = to, Side = side, Share = share, Outward = outward, Approach = approach };
+
+        /// <summary>Terminal: which way along the crossroad's path leads away from the highway (+1 with it, −1 against).</summary>
+        public int Outward = 1;
+
+        /// <summary>
+        /// Terminal: the angle the ramp makes with the crossroad, from the direction away from the highway (leaving) or towards
+        /// it (arriving): 90° square on (a diagonal's T), 60° (a loop both turns use), small for a loop that only one direction
+        /// uses, which slips off or on like an exit or entry.
+        /// </summary>
+        public float Approach = 90f;
     }
 
-    internal enum RampForm { Direct, SemiDirect, Loop, Diagonal }
+    /// <summary>
+    /// How a ramp serves its turn: Direct turns the way it goes; SemiDirect leaves on the slow side and turns back across the
+    /// roads, tight through the middle (stack style); Sweep is the same at a wider radius round the outside (turbine style);
+    /// Loop turns three quarters of a circle; Diagonal runs to a crossroad terminal; Collector runs beside a main line.
+    /// </summary>
+    internal enum RampForm { Direct, SemiDirect, Loop, Diagonal, Sweep, Collector }
 
     internal sealed class RampSpec
     {
@@ -168,7 +183,7 @@ namespace InterchangeArchitect.Core.Design
         /// Adds another layout's placed ramps to this one. Both share the same base (the first <paramref name="baseNodes"/>
         /// nodes and the strands they hang off); nodes the other layout made are made again here.
         /// </summary>
-        public void Replay(Layout source, int baseNodes)
+        public void Replay(Layout source, int baseNodes, int firstPlacement = 0)
         {
             var map = new Dictionary<int, int>();
             int Map(int id)
@@ -181,8 +196,9 @@ namespace InterchangeArchitect.Core.Design
                 return added.Id;
             }
             float width = Standards.OneWayWidth(1);
-            foreach (var placed in source.Log)
+            for (int i = firstPlacement; i < source.Log.Count; i++)
             {
+                var placed = source.Log[i];
                 var strand = AddStrand(placed.Role, placed.Path, Map(placed.StartNode), Map(placed.EndNode), 1, width, OneWayPrefab(1), Strands.Count + 100);
                 strand.LeadStart = placed.LeadStart;
                 strand.LeadEnd = placed.LeadEnd;
@@ -190,6 +206,40 @@ namespace InterchangeArchitect.Core.Design
                 strand.DesignRadius = placed.Radius;
                 Log.Add(placed);
             }
+        }
+
+        /// <summary>
+        /// Whether two ramps placed apart from each other run too close where they don't cross (they were each placed knowing
+        /// only the roads before them; a design that combines them checks this, and searches afresh when they clash).
+        /// </summary>
+        public bool Clash(Strand a, Strand b)
+        {
+            float reach = a.HalfWidth + b.HalfWidth + 1f;
+            for (int i = 0; i < a.Points.Length; i += 2)
+                for (int j = 0; j + 1 < b.Points.Length; j++)
+                {
+                    if (Plan.DistanceToSegment(a.Points[i], b.Points[j], b.Points[j + 1], out _) >= reach) continue;
+                    // Close: fine only where they actually cross, squarely enough.
+                    bool crossing = false;
+                    for (int k = math.max(0, i - 8); k < math.min(a.Points.Length - 1, i + 8) && !crossing; k++)
+                        for (int m = math.max(0, j - 8); m < math.min(b.Points.Length - 1, j + 8) && !crossing; m++)
+                            if (Plan.Intersect(a.Points[k], a.Points[k + 1], b.Points[m], b.Points[m + 1], out _, out _)
+                                && math.abs(Plan.Cross(math.normalizesafe(a.Points[k + 1] - a.Points[k]), math.normalizesafe(b.Points[m + 1] - b.Points[m]))) >= math.sin(math.radians(Standards.MinimumCrossingDegrees)))
+                                crossing = true;
+                    if (!crossing) return true;
+                }
+            return false;
+        }
+
+        /// <summary>Takes over another layout's roads and nodes (a fresh search made for the same design).</summary>
+        public void Adopt(Layout other)
+        {
+            Nodes.Clear(); Nodes.AddRange(other.Nodes);
+            Strands.Clear(); Strands.AddRange(other.Strands);
+            Log.Clear(); Log.AddRange(other.Log);
+            ShareNodes.Clear();
+            foreach (var pair in other.ShareNodes) ShareNodes[pair.Key] = pair.Value;
+            Failure = other.Failure;
         }
 
         /// <summary>Tests' window into a failed placement: how often each reason turned a candidate down.</summary>
@@ -403,8 +453,8 @@ namespace InterchangeArchitect.Core.Design
                     float clear = host.HalfWidth + clearHalfWidth + 1.5f;
                     float margin = Standards.MinimumPiece(host.Width) + 2f;
                     float from = math.max(anchor.From, host.SplitStart + margin), to = math.min(anchor.To, host.Path.Length - host.SplitEnd - margin);
-                    // About forty places along the road at most, however long it is.
-                    float step = math.max(StationStep, (to - from) / 40f);
+                    // About twenty-five places along the road at most, however long it is.
+                    float step = math.max(StationStep, (to - from) / 26f);
                     for (float station = from; station <= to; station += step)
                     {
                         float2 point = host.Path.PointAt(station);
@@ -425,13 +475,32 @@ namespace InterchangeArchitect.Core.Design
                     var host = Strands[anchor.Host];
                     float lead = Standards.TerminalLead;
                     float from = math.max(anchor.From, 0f), to = math.min(anchor.To, host.Path.Length);
-                    for (float station = from; station <= to; station += math.max(StationStep * 0.5f, (to - from) / 30f))
+                    for (float station = from; station <= to; station += math.max(StationStep * 0.5f, (to - from) / 22f))
                     {
                         float2 point = host.Path.PointAt(station);
                         float heading = host.Path.AngleAt(station);
-                        // A ramp meets the crossroad square on from its side: leaving heads out to that side, arriving heads in from it.
-                        float rampAngle = start ? heading + anchor.Side * math.PI * 0.5f : heading - anchor.Side * math.PI * 0.5f;
-                        float2 direction = Plan.Direction(rampAngle);
+                        float2 road = Plan.Direction(heading), outward = road * anchor.Outward, side = Plan.Left(road) * anchor.Side;
+                        // The crossroad's traffic away from the highway (leaving) or towards it (arriving) passes the ramp on its right.
+                        float2 travel = start ? outward : -outward;
+                        bool slow = Plan.Cross(travel, side) < 0f;
+                        float approach = slow ? anchor.Approach : math.max(anchor.Approach, 60f);
+                        if (approach < 30f)
+                        {
+                            // A slip road: off or on the crossroad like an exit or entry, curving away on its slow side.
+                            float clear = host.HalfWidth + clearHalfWidth + 1.5f;
+                            float roadAngle = Plan.Angle(travel);
+                            var slip = start ? ExitLead(point, roadAngle, clear, lead, out float exempt) : EntryLead(point, roadAngle, clear, lead, out exempt);
+                            poses.Add(new Pose
+                            {
+                                NodePoint = point, Station = station, LeadPath = slip, Lead = exempt,
+                                Point = start ? slip.EndPoint : slip.StartPoint, Angle = start ? slip.EndAngle : slip.StartAngle,
+                            });
+                            continue;
+                        }
+                        // Square on (90°) or skewed: leaving heads out from the road towards its side, arriving comes in from it.
+                        float theta = math.radians(approach);
+                        float2 direction = start ? outward * math.cos(theta) + side * math.sin(theta) : -outward * math.cos(theta) - side * math.sin(theta);
+                        float rampAngle = Plan.Angle(direction);
                         float2 far = start ? point + direction * lead : point - direction * lead;
                         poses.Add(new Pose
                         {
@@ -483,6 +552,9 @@ namespace InterchangeArchitect.Core.Design
                             if (math.abs(turn - expected) > 0.05f) continue;
                             // A loop is one tight circle: its two arcs both turn right, with little straight between.
                             if (spec.Form == RampForm.Loop && (first > -0.3f || second > -0.3f)) continue;
+                            // Any other ramp turns the way it is going, with at most a gentle reverse: two arcs that nearly cancel
+                            // would swing it round a needless circle.
+                            if (spec.Form != RampForm.Loop && math.abs(first) + math.abs(second) > math.abs(turn) + math.PI * 0.5f) continue;
                             float cost = length + a.LeadPath.Length + b.LeadPath.Length + (r == 1 ? -20f : r == 2 ? 30f : 0f);
                             candidates.Add(new Candidate { Cost = cost, Start = s, End = e, Radius = radii[r], Kind = kind });
                         }
@@ -502,7 +574,7 @@ namespace InterchangeArchitect.Core.Design
             var failed = new HashSet<long>();
             long Neighbourhood(Candidate candidate) => ((long)(candidate.Start / 3) << 40) ^ ((long)(candidate.End / 3) << 16) ^ ((long)candidate.Kind << 8) ^ (long)(candidate.Radius * 4f);
             int checkedCount = 0;
-            for (int c = 0; c < candidates.Count && checkedCount < 400 && passed < 3; c++)
+            for (int c = 0; c < candidates.Count && checkedCount < 250 && passed < 3; c++)
             {
                 var candidate = candidates[c];
                 if (candidate.Cost > bestCost) break;
@@ -553,7 +625,7 @@ namespace InterchangeArchitect.Core.Design
             switch (form)
             {
                 case RampForm.Loop: return first < 0 && second < 0;
-                case RampForm.SemiDirect: return !(first < 0 && second < 0);
+                case RampForm.SemiDirect: case RampForm.Sweep: return !(first < 0 && second < 0);
                 default: return true;
             }
         }
