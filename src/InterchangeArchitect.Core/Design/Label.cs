@@ -48,7 +48,8 @@ namespace InterchangeArchitect.Core.Design
                 }
                 else if (strand.Role == Role.SemiDirect || (strand.Role == Role.Direct && turn > 0.6f && layout.Site.Kind == SiteKind.System3 && !counts.Main))
                 {
-                    if (strand.Path.MinimumRadius >= sweeping) counts.Sweeping++; else counts.Tight++;
+                    // The radius its turn was designed at, not its leads' gentle arcs.
+                    if (strand.DesignRadius >= sweeping) counts.Sweeping++; else counts.Tight++;
                 }
             }
             return counts;
@@ -105,8 +106,12 @@ namespace InterchangeArchitect.Core.Design
                 case 3: return "Cloverleaf with one flyover" + collectors;
                 case 2:
                     if (counts.Tight == 2) return "Cloverstack" + collectors;
-                    if (counts.Sweeping == 2) return "Clovermill" + collectors;
+                    // Half cloverleaf, half turbine (DE WP "Brezel").
+                    if (counts.Sweeping == 2) return "Pretzel" + collectors;
                     return Custom;
+                case 1:
+                    // A quarter cloverleaf with three quarters of a turbine (Knooppunt Amstel type).
+                    return counts.Sweeping == 3 ? "Quarter-clover turbine" : Custom;
                 case 0:
                     if (counts.Tight == 4) return levels >= 4 ? "Four-level stack" : "Stack";
                     if (counts.Sweeping == 4) return "Turbine";

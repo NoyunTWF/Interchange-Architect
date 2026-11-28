@@ -41,15 +41,6 @@ namespace InterchangeArchitect.Core.Design
                     End = node.End, Node = node.GameNode, Elevation = height - GroundAt(node.Position),
                 });
             }
-            // Where a ramp's lead runs beside its host, the host may not break either.
-            var hostZones = new Dictionary<int, List<(float From, float To)>>();
-            foreach (var strand in layout.Strands)
-            {
-                var start = layout.Nodes[strand.StartNode];
-                var end = layout.Nodes[strand.EndNode];
-                if (start.Host >= 0 && start.Kind == NodeKind.Diverge) Zone(hostZones, start.Host, start.HostStation, start.HostStation + strand.LeadStart);
-                if (end.Host >= 0 && end.Kind == NodeKind.Merge) Zone(hostZones, end.Host, end.HostStation - strand.LeadEnd, end.HostStation);
-            }
 
             foreach (var strand in layout.Strands)
             {
@@ -62,20 +53,9 @@ namespace InterchangeArchitect.Core.Design
                 var hard = new List<float> { 0f, length };
                 foreach (var attachment in strand.Attachments) hard.Add(attachment.Station);
                 hard.Sort();
-                var zones = new List<(float From, float To)>();
-                if (hostZones.TryGetValue(strand.Id, out var own)) zones.AddRange(own);
-                if (strand.LeadStart > 0f) zones.Add((0f, strand.LeadStart));
-                if (strand.LeadEnd > 0f) zones.Add((length - strand.LeadEnd, length));
-                if (strand.SplitStart > 0f) zones.Add((0f, strand.SplitStart));
-                if (strand.SplitEnd > 0f) zones.Add((length - strand.SplitEnd, length));
+                var zones = Levels.NoCutZones(layout, strand, crossings);
+                // The held stretch's ends are where pieces should end.
                 var spans = new List<float>();
-                // No node over a road below (its pillar would stand on it); the held stretch's ends are where pieces should end.
-                foreach (var crossing in crossings)
-                    if (crossing.Over == strand.Id)
-                    {
-                        float half = crossing.Span(strand, Levels.UnderHalfWidth(layout, crossing));
-                        zones.Add((crossing.OverStation - half, crossing.OverStation + half));
-                    }
                 foreach (var (from, to, _) in Levels.HeldStretches(layout, strand, crossings, false))
                 {
                     spans.Add(from);
@@ -167,12 +147,6 @@ namespace InterchangeArchitect.Core.Design
                     previousJoint = endJoint;
                 }
             }
-        }
-
-        private static void Zone(Dictionary<int, List<(float, float)>> zones, int host, float from, float to)
-        {
-            if (!zones.TryGetValue(host, out var list)) zones[host] = list = new List<(float, float)>();
-            list.Add((from, to));
         }
 
         private static int NodeAt(Strand strand, float station)

@@ -231,6 +231,20 @@ namespace InterchangeArchitect.Core.Design
             return false;
         }
 
+        /// <summary>
+        /// Whether a placed ramp's noses keep their spacing from every other nose on the roads it leaves and joins: ramps
+        /// replayed from parts were each placed without the others.
+        /// </summary>
+        public bool Spaced(Strand strand)
+        {
+            bool loop = strand.Role == Role.Loop;
+            var start = Nodes[strand.StartNode];
+            var end = Nodes[strand.EndNode];
+            if (start.Kind == NodeKind.Diverge && !Spacing(start.Host, start.HostStation, true, loop, strand.LeadStart, start.Id)) return false;
+            if (end.Kind == NodeKind.Merge && !Spacing(end.Host, end.HostStation, false, loop, strand.LeadEnd, end.Id)) return false;
+            return true;
+        }
+
         /// <summary>Takes over another layout's roads and nodes (a fresh search made for the same design).</summary>
         public void Adopt(Layout other)
         {
@@ -350,6 +364,9 @@ namespace InterchangeArchitect.Core.Design
 
             /// <summary>Length from the node within which the ramp may lie beside the roads sharing the node.</summary>
             public float Lead;
+
+            /// <summary>For a slip road off or onto a crossroad, the host stations its lead runs beside (else From == To).</summary>
+            public float SlipFrom, SlipTo;
         }
 
         /// <summary>
@@ -490,10 +507,13 @@ namespace InterchangeArchitect.Core.Design
                             float clear = host.HalfWidth + clearHalfWidth + 1.5f;
                             float roadAngle = Plan.Angle(travel);
                             var slip = start ? ExitLead(point, roadAngle, clear, lead, out float exempt) : EntryLead(point, roadAngle, clear, lead, out exempt);
+                            // Leaving runs on ahead of the node the way traffic goes; arriving ran beside the host before it.
+                            bool ahead = (math.dot(travel, road) > 0f) == start;
                             poses.Add(new Pose
                             {
                                 NodePoint = point, Station = station, LeadPath = slip, Lead = exempt,
                                 Point = start ? slip.EndPoint : slip.StartPoint, Angle = start ? slip.EndAngle : slip.StartAngle,
+                                SlipFrom = ahead ? station : station - exempt, SlipTo = ahead ? station + exempt : station,
                             });
                             continue;
                         }
@@ -683,8 +703,8 @@ namespace InterchangeArchitect.Core.Design
             bool isLoop = spec.Form == RampForm.Loop;
             if (spec.Start.Kind == AnchorKind.Exit && !Spacing(spec.Start.Host, start.Station, true, isLoop, start.Lead)) return "too close to another ramp";
             if (spec.End.Kind == AnchorKind.Entry && !Spacing(spec.End.Host, end.Station, false, isLoop, end.Lead)) return "too close to another ramp";
-            if (spec.Start.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.Start.Host, start.Station)) return "too close to another junction";
-            if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end.Station)) return "too close to another junction";
+            if (spec.Start.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.Start.Host, start)) return "too close to another junction";
+            if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end)) return "too close to another junction";
             var points = path.Sample(Step, out var stations);
             int count = points.Length;
             float length = path.Length;
@@ -776,12 +796,13 @@ namespace InterchangeArchitect.Core.Design
             return null;
         }
 
-        private bool Spacing(int host, float station, bool exit, bool loop, float lead)
+        private bool Spacing(int host, float station, bool exit, bool loop, float lead, int self = -1)
         {
             bool system = Site.Kind != SiteKind.Service4;
             float piece = Standards.MinimumPiece(Strands[host].Width);
             foreach (var (other, node, kind) in Strands[host].Attachments)
             {
+                if (node == self) continue;
                 float gap = math.abs(other - station);
                 if (kind == NodeKind.LaneChange) { if (gap < math.max(Standards.LaneChangeSpacing * 0.5f, lead + piece)) return false; continue; }
                 if (kind != NodeKind.Diverge && kind != NodeKind.Merge) continue;
@@ -819,11 +840,44 @@ namespace InterchangeArchitect.Core.Design
             return false;
         }
 
-        private bool TerminalSpacing(int host, float station)
+        private bool TerminalSpacing(int host, Pose pose)
         {
-            foreach (var (other, _, _) in Strands[host].Attachments)
+            float station = pose.Station;
+            // Nothing joins the host beside a slip road's lead: the host would break there, and the lead would lie over a piece
+            // it shares no node with.
+            float piece = Strands[host].Role == Role.Crossroad ? 8f : Standards.MinimumPiece(Strands[host].Width);
+            foreach (var (other, node, _) in Strands[host].Attachments)
+            {
                 if (math.abs(other - station) < TerminalGap) return false;
+                if (pose.SlipTo > pose.SlipFrom && other > pose.SlipFrom - piece && other < pose.SlipTo + piece) return false;
+                if (SlipZone(node, out float from, out float to) && station > from - piece && station < to + piece) return false;
+            }
             return true;
+        }
+
+        /// <summary>
+        /// Where a slip road at a terminal runs beside its host, in host stations; false for a ramp that meets its host at an
+        /// angle. Read from the placed roads, so replayed layouts know it too.
+        /// </summary>
+        internal bool SlipZone(int nodeId, out float from, out float to)
+        {
+            from = to = 0f;
+            var node = Nodes[nodeId];
+            if (node.Kind != NodeKind.Terminal || node.Host < 0) return false;
+            float2 road = Plan.Direction(Strands[node.Host].Path.AngleAt(node.HostStation));
+            foreach (var strand in Strands)
+            {
+                bool starts = strand.StartNode == nodeId, ends = strand.EndNode == nodeId;
+                if (strand.Id == node.Host || (!starts && !ends)) continue;
+                float along = math.dot(Plan.Direction(starts ? strand.Path.StartAngle : strand.Path.EndAngle), road);
+                if (math.abs(along) < 0.866f) continue;
+                float lead = starts ? strand.LeadStart : strand.LeadEnd;
+                bool ahead = (along > 0f) == starts;
+                from = ahead ? node.HostStation : node.HostStation - lead;
+                to = ahead ? node.HostStation + lead : node.HostStation;
+                return true;
+            }
+            return false;
         }
 
         public float TerminalGap => math.lerp(30f, 60f, Standards.Size);
