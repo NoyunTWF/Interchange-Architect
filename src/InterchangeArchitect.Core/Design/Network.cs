@@ -338,6 +338,19 @@ namespace InterchangeArchitect.Core.Design
                     continue;
                 }
                 core.Solved.Sort(Search.Compare);
+                // Solved isn't built: keep the best few that pass every rule built in full, as one interchange's search does.
+                var movements = Search.Served(coreSite);
+                var sound = new List<Search.Result>();
+                string broken = null;
+                for (int k = 0; k < core.Solved.Count && sound.Count < 6 && k < 16; k++)
+                {
+                    var rules = Rules.Check(site.Request, Search.Materialise(coreSite, core.Solved[k], movements));
+                    if (rules.Count == 0) sound.Add(core.Solved[k]); else broken = broken ?? rules[0];
+                }
+                Note($"core option {i}: {sound.Count} of the first designs pass the rules built in full");
+                if (sound.Count == 0) { failure = failure ?? "no design passes every rule (" + broken + ")"; continue; }
+                core.Solved.Clear();
+                core.Solved.AddRange(sound);
                 foreach (var leg in valid[i].Legs) { core.Ends.Add(leg.In.End); core.Ends.Add(leg.Out.End); }
                 return core;
             }
