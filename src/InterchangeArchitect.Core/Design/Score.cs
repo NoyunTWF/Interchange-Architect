@@ -1,0 +1,236 @@
+// Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
+using System.Collections.Generic;
+using Unity.Mathematics;
+
+namespace InterchangeArchitect.Core.Design
+{
+    /// <summary>The measured terms of PRD FR-12. Lower is better for every one.</summary>
+    internal enum Term
+    {
+        BridgeArea, Bridges, Earthwork, Land, Levels, Height, Travel, RampSpeed, Weaving, LaneChanges, Safety, Noise, Looks, Room, Fit, Conflicts,
+        /// <summary>The game's own build price plus ten times its upkeep (GAME-FACTS 1; how much upkeep counts is a guess).</summary>
+        Cost,
+    }
+
+    /// <summary>A weight per term, from the player's Priority.</summary>
+    internal sealed class Weights
+    {
+        private readonly float[] values;
+
+        private Weights(float[] values) { this.values = values; }
+
+        public float this[Term term] => values[(int)term];
+
+        // Columns in Term order:  deck  bridges earth land levels height travel speed weave lanes safety noise looks room  fit  conflicts cost
+        private static readonly float[][] Table =
+        {
+            /* Balanced    */ new[] { 1.0f, 1.0f, 1.0f, 1.0f, 0.6f, 0.6f, 1.0f, 1.0f, 1.0f, 0.5f, 1.0f, 0.3f, 0.8f, 0.3f, 0.6f, 0.8f, 1.0f },
+            /* TrafficFlow */ new[] { 0.3f, 0.3f, 0.3f, 0.2f, 0.2f, 0.2f, 2.5f, 4.0f, 4.0f, 2.0f, 1.5f, 0.1f, 0.3f, 0.3f, 0.2f, 3.0f, 0.2f },
+            /* Looks       */ new[] { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.8f, 0.5f, 0.5f, 0.5f, 0.1f, 4.0f, 0.3f, 0.5f, 0.3f, 0.3f },
+            /* Compact     */ new[] { 0.5f, 0.3f, 0.3f, 5.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.3f, 0.5f, 0.1f, 0.3f, 0.0f, 0.3f, 0.3f, 0.3f },
+            /* Cheapest    */ new[] { 1.0f, 1.0f, 2.0f, 1.0f, 0.5f, 0.5f, 0.2f, 0.2f, 0.3f, 0.3f, 0.3f, 0.1f, 0.2f, 0.0f, 0.3f, 0.2f, 5.0f },
+            /* LowProfile  */ new[] { 1.5f, 1.0f, 0.5f, 0.3f, 4.0f, 4.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.3f, 0.3f, 0.0f, 0.5f, 0.3f, 0.5f },
+            /* Quiet       */ new[] { 1.0f, 0.5f, 0.5f, 0.3f, 1.0f, 2.0f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 4.0f, 0.3f, 0.0f, 0.5f, 0.3f, 0.3f },
+            /* FitsTheLand */ new[] { 0.5f, 0.5f, 3.0f, 1.0f, 0.5f, 0.5f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 0.5f, 0.5f, 0.0f, 4.0f, 0.3f, 0.3f },
+            /* RoomToGrow  */ new[] { 0.5f, 0.5f, 0.5f, 0.2f, 0.5f, 0.5f, 0.5f, 0.8f, 1.0f, 0.5f, 0.5f, 0.1f, 0.5f, 4.0f, 0.3f, 0.5f, 0.3f },
+            /* Safety      */ new[] { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.5f, 2.0f, 3.0f, 1.0f, 4.0f, 0.1f, 0.3f, 0.3f, 0.2f, 2.0f, 0.2f },
+        };
+
+        public static Weights For(Priority priority) => new Weights(Table[(int)priority]);
+    }
+
+    /// <summary>
+    /// Measures a solved design. The weights are this planner's own choice (no manual gives numbers, catalogue 2.6); each
+    /// term is divided by a typical value so a weight of 1 means about the same for every term.
+    /// </summary>
+    internal static class Score
+    {
+        public static float Scale(Term term)
+        {
+            switch (term)
+            {
+                case Term.BridgeArea: return 2000f;
+                case Term.Bridges: return 2f;
+                case Term.Earthwork: return 40000f;
+                case Term.Land: return 60000f;
+                case Term.Levels: return 1f;
+                case Term.Height: return 10f;
+                case Term.Travel: return 0.3f;
+                case Term.Noise: return 2f;
+                case Term.Fit: return 2f;
+                case Term.Cost: return 20000f;
+                default: return 1f;
+            }
+        }
+
+        public static float[] Measure(Layout layout, List<Crossing> crossings, Design design)
+        {
+            var site = layout.Site;
+            var standards = layout.Standards;
+            var metrics = new float[17];
+            bool system = site.Kind == SiteKind.System3;
+            var hull = new List<float2>();
+            float deviation = 0f, samples = 0f;
+            foreach (var strand in layout.Strands)
+            {
+                bool inRun = false;
+                float run = 0f;
+                for (int k = 0; k < strand.Points.Length; k++)
+                {
+                    float rise = strand.Heights[k] - strand.Original[k];
+                    metrics[(int)Term.Height] = math.max(metrics[(int)Term.Height], rise);
+                    deviation += math.abs(rise);
+                    samples++;
+                    if (k % 3 == 0) hull.Add(strand.Points[k]);
+                    if (k == 0) continue;
+                    float step = strand.Stations[k] - strand.Stations[k - 1];
+                    // The game's price: bridges by their height, ground by lanes; upkeep counted ten times (guess).
+                    float price = strand.Role == Role.Crossroad ? 8f * strand.Lanes
+                        : Standards.PricePer8(strand.LanesAt(strand.Stations[k]), strand.Bridge[k], rise) + 10f * Standards.UpkeepPer8(strand.LanesAt(strand.Stations[k]), strand.Bridge[k]);
+                    metrics[(int)Term.Cost] += price * step / 8f;
+                    if (strand.Bridge[k])
+                    {
+                        metrics[(int)Term.BridgeArea] += step * strand.Width;
+                        run += step;
+                        if (!inRun) inRun = true;
+                    }
+                    else
+                    {
+                        if (inRun && run >= 10f) metrics[(int)Term.Bridges]++;
+                        inRun = false;
+                        run = 0f;
+                        metrics[(int)Term.Earthwork] += math.abs(rise) * (strand.Width + 2f * Standards.Shoulder + math.abs(rise) / Standards.BankGrade) * step;
+                    }
+                    // Homes within 100 m hear the road, more so when it is up in the air (roads make noise in CS2).
+                    foreach (var obstacle in site.Obstacles)
+                    {
+                        if (!obstacle.Homes || k % 4 != 0) continue;
+                        float nearest = float.MaxValue;
+                        for (int p = 0; p < obstacle.Points.Length; p++) nearest = math.min(nearest, math.distance(obstacle.Points[p], strand.Points[k]));
+                        if (nearest < 100f) metrics[(int)Term.Noise] += (100f - nearest) / 100f * (1f + math.max(0f, rise) / 10f) * step * 4f / 100f;
+                    }
+                }
+                if (inRun && run >= 10f) metrics[(int)Term.Bridges]++;
+                foreach (var change in strand.LaneChanges) metrics[(int)Term.LaneChanges]++;
+            }
+            var outline = Plan.Hull(hull);
+            metrics[(int)Term.Land] = outline.Count >= 3 ? Plan.PolygonArea(outline) : 0f;
+            metrics[(int)Term.Levels] = Levels.LevelCount(layout, crossings);
+            metrics[(int)Term.Fit] = (samples > 0f ? deviation / samples : 0f) + (site.BoundaryArea > 0f ? metrics[(int)Term.Land] / site.BoundaryArea : 0f);
+
+            // Travel: how much longer than the straight line between the ends each movement drives.
+            float detour = 0f;
+            int movements = 0;
+            foreach (var movement in design.Movements)
+            {
+                int from = layout.EndNode(site.Legs[movement.From].In), to = layout.EndNode(site.Legs[movement.To].Out);
+                float straight = math.distance(layout.Nodes[from].Position, layout.Nodes[to].Position);
+                float travel = layout.Travel(from, to);
+                if (float.IsInfinity(travel) || straight < 1f) continue;
+                detour += travel / straight - 1f;
+                movements++;
+            }
+            metrics[(int)Term.Travel] = movements > 0 ? detour / movements : 0f;
+
+            // Ramp speed against what the movement deserves (Caltrans: connectors 50 mph; WSDOT lower range 25 mph), safety and conflicts.
+            float target = system ? 80f : 50f;
+            int terminalRamps = 0;
+            foreach (var strand in layout.Strands)
+            {
+                if (strand.Role != Role.Direct && strand.Role != Role.SemiDirect && strand.Role != Role.Loop && strand.Role != Role.Diagonal) continue;
+                float speed = Standards.SpeedKph(strand.Path.MinimumRadius);
+                metrics[(int)Term.RampSpeed] += math.max(0f, 1f - speed / target);
+                if (strand.Role == Role.Loop) metrics[(int)Term.Safety] += system ? 1f : 0.4f;
+                if (strand.Path.MinimumRadius < 45f) metrics[(int)Term.Safety] += 0.5f;
+                bool startsAtTerminal = layout.Nodes[strand.StartNode].Kind == NodeKind.Terminal, endsAtTerminal = layout.Nodes[strand.EndNode].Kind == NodeKind.Terminal;
+                if (startsAtTerminal || endsAtTerminal) terminalRamps++;
+                // Room to grow: a ramp hard against the area's edge has nowhere to widen.
+                float edge = EdgeDistance(site, strand);
+                metrics[(int)Term.Room] += math.max(0f, (30f - edge) / 30f);
+            }
+            if (site.Kind == SiteKind.Service4)
+            {
+                // A terminal ramp that serves both turns makes one of them turn left across the crossroad's traffic.
+                metrics[(int)Term.Conflicts] = design.SinglePoint ? 2f : 0f;
+                if (!design.SinglePoint)
+                    for (int d = 0; d < 2; d++)
+                    {
+                        if (design.Off[d] != ServiceForm.Both) metrics[(int)Term.Conflicts] += 1f;
+                        if (design.On[d] != ServiceForm.Both) metrics[(int)Term.Conflicts] += 1f;
+                    }
+            }
+
+            // Weaving: an entry followed by an exit on the same road, the shorter the worse (WSDOT Exh. 1360-3).
+            float weave = new Standards(1f).SpacingWeave(system);
+            foreach (var strand in layout.Strands)
+            {
+                var attachments = strand.Attachments;
+                for (int i = 0; i < attachments.Count; i++)
+                {
+                    if (attachments[i].Kind != NodeKind.Merge) continue;
+                    for (int j = i + 1; j < attachments.Count; j++)
+                        if (attachments[j].Kind == NodeKind.Diverge)
+                        {
+                            float gap = attachments[j].Station - attachments[i].Station;
+                            if (gap < weave) { metrics[(int)Term.Weaving] += 1f + (1f - gap / weave); metrics[(int)Term.Safety] += 0.5f * (1f - gap / weave); }
+                            break;
+                        }
+                }
+            }
+            metrics[(int)Term.Looks] = Looks(layout, site);
+            return metrics;
+        }
+
+        private static float EdgeDistance(Site site, Strand strand)
+        {
+            if (site.Boundary.Length < 3) return 1000f;
+            float nearest = float.MaxValue;
+            for (int k = 0; k < strand.Points.Length; k += 3)
+                for (int i = 0, previous = site.Boundary.Length - 1; i < site.Boundary.Length; previous = i++)
+                    nearest = math.min(nearest, Plan.DistanceToSegment(strand.Points[k], site.Boundary[previous], site.Boundary[i], out _) - strand.HalfWidth);
+            return nearest;
+        }
+
+        /// <summary>
+        /// How engineered it looks: ramps that do the same job are the same size (symmetry), curves sit at the design radius
+        /// rather than squeezed below it, and nothing turns sharply after a long straight.
+        /// </summary>
+        private static float Looks(Layout layout, Site site)
+        {
+            float penalty = 0f;
+            var byRole = new Dictionary<Role, List<float>>();
+            foreach (var strand in layout.Strands)
+            {
+                if (strand.Movement < 0 && strand.Role != Role.Diagonal && strand.Role != Role.Loop) continue;
+                if (!byRole.TryGetValue(strand.Role, out var lengths)) byRole[strand.Role] = lengths = new List<float>();
+                lengths.Add(strand.Path.Length);
+                float radius = strand.Path.MinimumRadius, design = layout.Standards.Radius(strand.Role);
+                if (radius < design * 0.95f) penalty += (design - radius) / design;
+                var segments = strand.Path.Segments;
+                for (int i = 1; i < segments.Count; i++)
+                    if (segments[i - 1].Curvature == 0f && segments[i - 1].Length > 150f && math.abs(segments[i].Curvature) > 1f / 80f) penalty += 0.5f;
+            }
+            foreach (var lengths in byRole.Values)
+            {
+                if (lengths.Count < 2) continue;
+                float least = float.MaxValue, most = 0f;
+                foreach (float length in lengths) { least = math.min(least, length); most = math.max(most, length); }
+                penalty += (most - least) / (most + least);
+            }
+            return penalty;
+        }
+
+        public static float Total(float[] metrics, Weights weights)
+        {
+            float total = 0f;
+            for (int term = 0; term < metrics.Length; term++) total += weights[(Term)term] * metrics[term] / Scale((Term)term);
+            return total;
+        }
+
+        public static readonly string[] Names =
+        {
+            "bridge deck m2", "bridges", "earthwork m3", "land m2", "levels", "height m", "detour", "slow ramps", "weaving",
+            "lane changes", "safety", "noise", "looks", "room", "fit", "at-grade conflicts", "cost",
+        };
+    }
+}

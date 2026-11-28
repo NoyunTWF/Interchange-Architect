@@ -1,0 +1,810 @@
+// Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
+using System;
+using System.Collections.Generic;
+using Unity.Mathematics;
+
+namespace InterchangeArchitect.Core.Design
+{
+    internal enum NodeKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange }
+
+    internal sealed class LayoutNode
+    {
+        public int Id;
+        public NodeKind Kind;
+        public float2 Position;
+        public int End = -1;
+        public long GameNode;
+
+        /// <summary>An open end's height, fixed; NaN for nodes whose height the profiles decide.</summary>
+        public float FixedHeight = float.NaN;
+
+        /// <summary>The road the node sits on part-way along (diverge, merge, terminal, lane change), and where; −1 for road ends.</summary>
+        public int Host = -1;
+        public float HostStation;
+        public float Height;
+    }
+
+    /// <summary>One road of the plan from node to node: a main line, a trunk, a ramp or the crossroad.</summary>
+    internal sealed class Strand
+    {
+        public int Id;
+        public Role Role;
+        public Path Path;
+        public bool TwoWay;
+        public int Lanes;
+        public float Width;
+        public string Prefab = "", EndPrefab = "";
+        public int StartNode, EndNode;
+
+        /// <summary>Strands that go over or under as one: a main line's two carriageways, a stem's two trunks.</summary>
+        public int Corridor;
+
+        /// <summary>Lengths at each end that may lie beside the roads sharing that node (the taper of an exit, a fork's split).</summary>
+        public float LeadStart, LeadEnd;
+
+        /// <summary>Lengths at each end that are a two-way road's halves running apart (built as Split pieces).</summary>
+        public float SplitStart, SplitEnd;
+
+        /// <summary>Lanes change to the given count from each station on (one lane at a time).</summary>
+        public readonly List<(float Station, int Lanes)> LaneChanges = new List<(float, int)>();
+
+        /// <summary>Nodes part-way along this road, in station order: (station, node, true for an exit or false for an entry or other).</summary>
+        public readonly List<(float Station, int Node, NodeKind Kind)> Attachments = new List<(float, int, NodeKind)>();
+
+        public int Movement = -1;
+        public float Grade, DesignRadius;
+
+        // Sampled every few metres once the layout is done.
+        public float2[] Points;
+        public float[] Stations, Heights, Original;
+        public bool[] Bridge;
+
+        public float HalfWidth => Width * 0.5f;
+
+        public int LanesAt(float station)
+        {
+            int lanes = Lanes;
+            foreach (var change in LaneChanges) if (station >= change.Station) lanes = change.Lanes;
+            return lanes;
+        }
+
+        public bool Touches(int node)
+        {
+            if (StartNode == node || EndNode == node) return true;
+            foreach (var attachment in Attachments) if (attachment.Node == node) return true;
+            return false;
+        }
+
+        public float StationOf(int node)
+        {
+            if (StartNode == node) return 0f;
+            if (EndNode == node) return Path.Length;
+            foreach (var attachment in Attachments) if (attachment.Node == node) return attachment.Station;
+            return float.NaN;
+        }
+    }
+
+    internal enum AnchorKind { Exit, Entry, Node, Terminal, Branch }
+
+    /// <summary>Where a ramp may start or end: a stretch of a road to leave or join, a node already there, or a stretch of crossroad.</summary>
+    internal sealed class Anchor
+    {
+        public AnchorKind Kind;
+        public int Host = -1;
+        public float From, To;
+
+        /// <summary>Terminal: the side of the crossroad's direction the ramp lies on (+1 left, −1 right).</summary>
+        public int Side;
+
+        /// <summary>Node: an existing node and the ramp's heading there.</summary>
+        public int Node = -1;
+        public float Angle;
+
+        /// <summary>Terminal: the share group whose node a later ramp on the far side reuses (−1 none).</summary>
+        public int Share = -1;
+
+        public static Anchor Exit(int host, float from, float to) => new Anchor { Kind = AnchorKind.Exit, Host = host, From = from, To = to };
+        public static Anchor Entry(int host, float from, float to) => new Anchor { Kind = AnchorKind.Entry, Host = host, From = from, To = to };
+        public static Anchor At(int node, float angle) => new Anchor { Kind = AnchorKind.Node, Node = node, Angle = angle };
+
+        /// <summary>
+        /// A branch of a stem's fork (or merge): the movement that crosses the through road carries straight on, the other
+        /// peels off to the right like an exit (or joins from the right like an entry), as a stem's two halves cross on one bridge.
+        /// </summary>
+        public static Anchor Branch(int node, float trunkAngle, bool straight) =>
+            new Anchor { Kind = AnchorKind.Branch, Node = node, Angle = trunkAngle, Straight = straight };
+
+        public bool Straight;
+        public static Anchor Terminal(int host, float from, float to, int side, int share = -1) =>
+            new Anchor { Kind = AnchorKind.Terminal, Host = host, From = from, To = to, Side = side, Share = share };
+    }
+
+    internal enum RampForm { Direct, SemiDirect, Loop, Diagonal }
+
+    internal sealed class RampSpec
+    {
+        public string Name = "";
+        public RampForm Form;
+        public Role Role;
+        public int Movement = -1;
+        public Anchor Start, End;
+        public float Radius;
+    }
+
+    /// <summary>
+    /// One design's roads and nodes, built step by step. Ramps are placed in the order given, each by a search over its
+    /// anchors (stations every few metres along the roads it leaves and joins) and radii: every pairing gets a closed-form
+    /// circle–straight–circle connector, the cheapest few are checked against everything already placed, and the first
+    /// that passes is kept.
+    /// </summary>
+    internal sealed class Layout
+    {
+        public const float Step = 4f;
+        private const float StationStep = 12f;
+
+        public readonly Site Site;
+        public readonly Standards Standards;
+        public readonly List<LayoutNode> Nodes = new List<LayoutNode>();
+        public readonly List<Strand> Strands = new List<Strand>();
+        public readonly Dictionary<int, int> ShareNodes = new Dictionary<int, int>();
+        public string Failure;
+        public int Placements;
+
+        /// <summary>Nodes of the shared base (main lines, crossroad), before any ramp.</summary>
+        public int BaseNodes;
+
+        /// <summary>A placed ramp as a record, so another layout with the same base can take it without searching again.</summary>
+        internal sealed class Placement
+        {
+            public Role Role;
+            public Path Path;
+            public int StartNode, EndNode, Movement;
+            public float LeadStart, LeadEnd, Radius;
+        }
+
+        internal readonly List<Placement> Log = new List<Placement>();
+
+        /// <summary>
+        /// Adds another layout's placed ramps to this one. Both share the same base (the first <paramref name="baseNodes"/>
+        /// nodes and the strands they hang off); nodes the other layout made are made again here.
+        /// </summary>
+        public void Replay(Layout source, int baseNodes)
+        {
+            var map = new Dictionary<int, int>();
+            int Map(int id)
+            {
+                if (id < baseNodes) return id;
+                if (map.TryGetValue(id, out int mapped)) return mapped;
+                var node = source.Nodes[id];
+                var added = AddNode(node.Kind, node.Position, node.Host, node.HostStation);
+                map[id] = added.Id;
+                return added.Id;
+            }
+            float width = Standards.OneWayWidth(1);
+            foreach (var placed in source.Log)
+            {
+                var strand = AddStrand(placed.Role, placed.Path, Map(placed.StartNode), Map(placed.EndNode), 1, width, OneWayPrefab(1), Strands.Count + 100);
+                strand.LeadStart = placed.LeadStart;
+                strand.LeadEnd = placed.LeadEnd;
+                strand.Movement = placed.Movement;
+                strand.DesignRadius = placed.Radius;
+                Log.Add(placed);
+            }
+        }
+
+        /// <summary>Tests' window into a failed placement: how often each reason turned a candidate down.</summary>
+        internal static bool Diagnose;
+        internal readonly Dictionary<string, int> Reasons = new Dictionary<string, int>();
+
+        private readonly SpatialBuckets<(int Strand, int Segment)> index = new SpatialBuckets<(int, int)>(32f);
+        private readonly List<(int Strand, int Segment)> near = new List<(int, int)>();
+
+        public Layout(Site site)
+        {
+            Site = site;
+            Standards = site.Standards;
+            foreach (var obstacle in site.Obstacles)
+                if (obstacle.Kind == ObstacleKind.Road || obstacle.Kind == ObstacleKind.Rail) fixedRoads.Add(obstacle);
+        }
+
+        private readonly List<SiteObstacle> fixedRoads = new List<SiteObstacle>();
+
+        public LayoutNode AddNode(NodeKind kind, float2 position, int host = -1, float station = 0f)
+        {
+            var node = new LayoutNode { Id = Nodes.Count, Kind = kind, Position = position, Host = host, HostStation = station };
+            Nodes.Add(node);
+            if (host >= 0)
+            {
+                var attachments = Strands[host].Attachments;
+                int at = 0;
+                while (at < attachments.Count && attachments[at].Station < station) at++;
+                attachments.Insert(at, (station, node.Id, kind));
+            }
+            return node;
+        }
+
+        /// <summary>The open end's node for a carriageway, shared by both halves of a two-way end.</summary>
+        public int EndNode(Carriageway carriage)
+        {
+            foreach (var node in Nodes)
+                if (node.Kind == NodeKind.OpenEnd && node.End == carriage.End) return node.Id;
+            var added = AddNode(NodeKind.OpenEnd, carriage.Node);
+            added.End = carriage.End;
+            added.GameNode = carriage.GameNode;
+            added.FixedHeight = carriage.NodeHeight;
+            return added.Id;
+        }
+
+        public Strand AddStrand(Role role, Path path, int startNode, int endNode, int lanes, float width, string prefab, int corridor)
+        {
+            var strand = new Strand
+            {
+                Id = Strands.Count, Role = role, Path = path, StartNode = startNode, EndNode = endNode, Lanes = lanes, Width = width,
+                Prefab = prefab, EndPrefab = prefab, Corridor = corridor, Grade = Standards.Grade(role), DesignRadius = Standards.Radius(role),
+            };
+            Strands.Add(strand);
+            Index(strand);
+            return strand;
+        }
+
+        private void Index(Strand strand)
+        {
+            strand.Points = strand.Path.Sample(Step, out strand.Stations);
+            for (int segment = 0; segment + 1 < strand.Points.Length; segment++)
+            {
+                float2 a = strand.Points[segment], b = strand.Points[segment + 1];
+                index.Add(math.min(a, b), math.max(a, b), (strand.Id, segment));
+            }
+        }
+
+        /// <summary>The best through road between two carriageways: their approaches and a CSC at the largest radius that fits.</summary>
+        public Path Through(Carriageway from, Carriageway to, Role role, float radius, float minimumRadius)
+        {
+            for (float scale = 1f; radius * scale >= minimumRadius * 0.999f; scale *= 0.75f)
+            {
+                float r = math.max(minimumRadius, radius * scale);
+                float expected = Plan.Wrap(to.Angle - from.Angle);
+                Path best = null;
+                foreach (var (s0, s1) in AllKinds)
+                {
+                    var csc = Path.Csc(from.Point, from.Angle, to.Point, to.Angle, s0 * r, s1 * r);
+                    if (csc == null || math.abs(csc.Turn - expected) > 0.05f) continue;
+                    if (best == null || csc.Length < best.Length) best = csc;
+                }
+                if (best != null)
+                {
+                    var path = from.Approach != null ? Path.From(from.Node, from.Approach.StartAngle).Then(from.Approach) : Path.From(from.Point, from.Angle);
+                    path.Then(best);
+                    if (to.Approach != null) path.Then(to.Approach);
+                    return path;
+                }
+                if (r <= minimumRadius) break;
+            }
+            return null;
+        }
+
+        private static readonly (int, int)[] AllKinds = { (1, 1), (-1, -1), (1, -1), (-1, 1) };
+
+        // ── ramps ──
+
+        private struct Pose
+        {
+            /// <summary>Where the ramp's middle (its CSC) starts or ends, and its heading there.</summary>
+            public float2 Point;
+            public float Angle;
+            public float2 NodePoint;
+            public float Station;
+
+            /// <summary>The ramp's lead between its node and <see cref="Point"/>: from the node (start) or to it (end).</summary>
+            public Path LeadPath;
+
+            /// <summary>Length from the node within which the ramp may lie beside the roads sharing the node.</summary>
+            public float Lead;
+        }
+
+        /// <summary>
+        /// An exit's lead: it leaves the main road 5° to the right and curves away at 200 m radius until it is clear of it,
+        /// then runs straight out to the deceleration length (GAME-FACTS 6: a ramp curving away builds from a 3° departure).
+        /// An entry's lead is the same, mirrored, ending at the merge.
+        /// </summary>
+        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt)
+        {
+            float departure = math.radians(Standards.DepartureDegrees), radius = Standards.LeadRadius;
+            float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
+            exempt = arc + 2f;
+            return Path.From(node, angle - departure).Arc(-1f / radius, arc).Line(math.max(0f, total - arc));
+        }
+
+        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt)
+        {
+            // Built backwards from the merge as a left-curving path, then turned round.
+            float departure = math.radians(Standards.DepartureDegrees), radius = Standards.LeadRadius;
+            float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
+            exempt = arc + 2f;
+            float straight = math.max(0f, total - arc);
+            var back = Path.From(node, angle + departure + math.PI).Arc(1f / radius, arc).Line(straight);
+            return Path.From(back.EndPoint, back.EndAngle - math.PI).Line(straight).Arc(-1f / radius, arc);
+        }
+
+        /// <summary>Forks and merges of two ramps: straight branches 10° either side, 20° apart (GAME-FACTS 6: 12° is the least).</summary>
+        public const float BranchDegrees = 10f;
+
+        /// <summary>
+        /// A loop leaves (or joins) on a short straight 20° off the main road: a long, gentle lead would carry the loop so far
+        /// along that its own tail comes back across the lead.
+        /// </summary>
+        public const float LoopLeadDegrees = 20f;
+
+        private static Path StraightLead(float2 node, float angle, bool exit, float clear, out float exempt)
+        {
+            float departure = math.radians(LoopLeadDegrees);
+            float length = clear / math.sin(departure) + 2f;
+            exempt = length;
+            if (exit) return Path.From(node, angle - departure).Line(length);
+            float2 start = node - Plan.Direction(angle + departure) * length;
+            return Path.From(start, angle + departure).Line(length);
+        }
+
+        private List<Pose> Poses(Anchor anchor, bool start, float clearHalfWidth, bool loop)
+        {
+            var poses = new List<Pose>();
+            switch (anchor.Kind)
+            {
+                case AnchorKind.Branch:
+                {
+                    var node = Nodes[anchor.Node];
+                    float clear = 2f * clearHalfWidth + 1.5f;
+                    if (anchor.Straight)
+                    {
+                        // Straight on, as far as the ramp needs before it turns: across the through road, round a loop.
+                        float2 direction = Plan.Direction(anchor.Angle);
+                        // At least as long as the other branch takes to peel clear, so their second pieces never sit side by side.
+                        foreach (float extra in new[] { 0f, 80f, 170f, 280f })
+                        {
+                            float lead = math.max(Standards.ForkLead, 60f) + extra;
+                            float2 far = start ? node.Position + direction * lead : node.Position - direction * lead;
+                            poses.Add(new Pose
+                            {
+                                NodePoint = node.Position, Station = float.NaN, Angle = anchor.Angle, Point = far, Lead = math.min(lead, 60f),
+                                LeadPath = start ? Path.From(node.Position, anchor.Angle).Line(lead) : Path.From(far, anchor.Angle).Line(lead),
+                            });
+                        }
+                    }
+                    else
+                    {
+                        var lead = start ? ExitLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out float exempt)
+                            : EntryLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out exempt);
+                        poses.Add(new Pose
+                        {
+                            NodePoint = node.Position, Station = float.NaN, LeadPath = lead, Lead = exempt,
+                            Point = start ? lead.EndPoint : lead.StartPoint, Angle = start ? lead.EndAngle : lead.StartAngle,
+                        });
+                    }
+                    break;
+                }
+                case AnchorKind.Node:
+                {
+                    var node = Nodes[anchor.Node];
+                    bool terminal = node.Kind == NodeKind.Terminal;
+                    float lead = terminal ? Standards.TerminalLead : math.max(Standards.ForkLead, (2f * clearHalfWidth + 1f) / (2f * math.sin(math.radians(BranchDegrees))));
+                    float2 direction = Plan.Direction(anchor.Angle);
+                    var pose = new Pose { NodePoint = node.Position, Station = float.NaN, Angle = anchor.Angle, Lead = terminal ? lead : math.min(lead, 40f) };
+                    pose.Point = start ? node.Position + direction * lead : node.Position - direction * lead;
+                    pose.LeadPath = start ? Path.From(node.Position, anchor.Angle).Line(lead) : Path.From(pose.Point, anchor.Angle).Line(lead);
+                    poses.Add(pose);
+                    break;
+                }
+                case AnchorKind.Exit:
+                case AnchorKind.Entry:
+                {
+                    var host = Strands[anchor.Host];
+                    bool exit = anchor.Kind == AnchorKind.Exit;
+                    float total = exit ? Standards.ExitLead : Standards.EntryLead;
+                    float clear = host.HalfWidth + clearHalfWidth + 1.5f;
+                    float margin = Standards.MinimumPiece(host.Width) + 2f;
+                    float from = math.max(anchor.From, host.SplitStart + margin), to = math.min(anchor.To, host.Path.Length - host.SplitEnd - margin);
+                    // About forty places along the road at most, however long it is.
+                    float step = math.max(StationStep, (to - from) / 40f);
+                    for (float station = from; station <= to; station += step)
+                    {
+                        float2 point = host.Path.PointAt(station);
+                        float heading = host.Path.AngleAt(station);
+                        float exempt;
+                        var lead = loop ? StraightLead(point, heading, exit, clear, out exempt)
+                            : exit ? ExitLead(point, heading, clear, total, out exempt) : EntryLead(point, heading, clear, total, out exempt);
+                        poses.Add(new Pose
+                        {
+                            NodePoint = point, Station = station, LeadPath = lead, Lead = exempt,
+                            Point = exit ? lead.EndPoint : lead.StartPoint, Angle = exit ? lead.EndAngle : lead.StartAngle,
+                        });
+                    }
+                    break;
+                }
+                case AnchorKind.Terminal:
+                {
+                    var host = Strands[anchor.Host];
+                    float lead = Standards.TerminalLead;
+                    float from = math.max(anchor.From, 0f), to = math.min(anchor.To, host.Path.Length);
+                    for (float station = from; station <= to; station += math.max(StationStep * 0.5f, (to - from) / 30f))
+                    {
+                        float2 point = host.Path.PointAt(station);
+                        float heading = host.Path.AngleAt(station);
+                        // A ramp meets the crossroad square on from its side: leaving heads out to that side, arriving heads in from it.
+                        float rampAngle = start ? heading + anchor.Side * math.PI * 0.5f : heading - anchor.Side * math.PI * 0.5f;
+                        float2 direction = Plan.Direction(rampAngle);
+                        float2 far = start ? point + direction * lead : point - direction * lead;
+                        poses.Add(new Pose
+                        {
+                            NodePoint = point, Angle = rampAngle, Lead = lead, Station = station, Point = far,
+                            LeadPath = start ? Path.From(point, rampAngle).Line(lead) : Path.From(far, rampAngle).Line(lead),
+                        });
+                    }
+                    break;
+                }
+            }
+            return poses;
+        }
+
+        private struct Candidate
+        {
+            public float Cost;
+            public int Start, End;
+            public float Radius;
+            public int Kind;
+        }
+
+        /// <summary>Places a ramp; false (with <see cref="Failure"/> set) when no candidate passes.</summary>
+        public Strand Place(RampSpec spec)
+        {
+            float halfWidth = Standards.OneWayWidth(1) * 0.5f;
+            bool loop = spec.Form == RampForm.Loop;
+            var starts = Poses(spec.Start, true, halfWidth, loop);
+            var ends = Poses(spec.End, false, halfWidth, loop);
+            if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
+            float minimum = Standards.MinimumRadius(spec.Role);
+            var radii = new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f) };
+            var candidates = new List<Candidate>();
+            for (int s = 0; s < starts.Count; s++)
+                for (int e = 0; e < ends.Count; e++)
+                {
+                    var a = starts[s];
+                    var b = ends[e];
+                    float chord = math.distance(a.Point, b.Point);
+                    // A loop turns right whatever its heading change says: three quarters of a circle for a system left turn,
+                    // half of one between a highway and a crossroad terminal.
+                    float expected = Plan.Wrap(b.Angle - a.Angle);
+                    if (loop && expected > 0f) expected -= 2f * math.PI;
+                    for (int r = 0; r < radii.Length; r++)
+                        for (int kind = 0; kind < AllKinds.Length; kind++)
+                        {
+                            var (s0, s1) = AllKinds[kind];
+                            if (!KindAllowed(spec.Form, s0, s1)) continue;
+                            if (!CscLength(a.Point, a.Angle, b.Point, b.Angle, s0 * radii[r], s1 * radii[r], out float length, out float turn, out float first, out float second)) continue;
+                            if (math.abs(turn - expected) > 0.05f) continue;
+                            // A loop is one tight circle: its two arcs both turn right, with little straight between.
+                            if (spec.Form == RampForm.Loop && (first > -0.3f || second > -0.3f)) continue;
+                            float cost = length + a.LeadPath.Length + b.LeadPath.Length + (r == 1 ? -20f : r == 2 ? 30f : 0f);
+                            candidates.Add(new Candidate { Cost = cost, Start = s, End = e, Radius = radii[r], Kind = kind });
+                        }
+                }
+            if (candidates.Count == 0) { Failure = spec.Name + ": no curve fits between its ends"; return null; }
+            candidates.Sort((x, y) => x.Cost != y.Cost ? x.Cost.CompareTo(y.Cost) : x.Start != y.Start ? x.Start.CompareTo(y.Start)
+                : x.End != y.End ? x.End.CompareTo(y.End) : x.Kind != y.Kind ? x.Kind.CompareTo(y.Kind) : x.Radius.CompareTo(y.Radius));
+
+            // The cheapest few that pass, then the one with the fewest crossings (each crossing is a bridge).
+            Strand best = null;
+            Path bestPath = null;
+            float bestCost = float.MaxValue;
+            int bestCandidate = -1, passed = 0;
+            string reason = null;
+            // A candidate next to one that failed (start and end a step or two away, same curve kind and radius) almost always
+            // fails the same way: skip those, so the check reaches further down the list instead of repeating itself.
+            var failed = new HashSet<long>();
+            long Neighbourhood(Candidate candidate) => ((long)(candidate.Start / 3) << 40) ^ ((long)(candidate.End / 3) << 16) ^ ((long)candidate.Kind << 8) ^ (long)(candidate.Radius * 4f);
+            int checkedCount = 0;
+            for (int c = 0; c < candidates.Count && checkedCount < 400 && passed < 3; c++)
+            {
+                var candidate = candidates[c];
+                if (candidate.Cost > bestCost) break;
+                long neighbourhood = Neighbourhood(candidate);
+                if (failed.Contains(neighbourhood)) continue;
+                checkedCount++;
+                var a = starts[candidate.Start];
+                var b = ends[candidate.End];
+                var (s0, s1) = AllKinds[candidate.Kind];
+                var csc = Path.Csc(a.Point, a.Angle, b.Point, b.Angle, s0 * candidate.Radius, s1 * candidate.Radius);
+                if (csc == null) continue;
+                var path = Path.From(a.NodePoint, a.LeadPath.StartAngle).Then(a.LeadPath).Then(csc).Then(b.LeadPath);
+                string why = Check(path, halfWidth, spec, a, b, out int crossings);
+                if (why != null)
+                {
+                    failed.Add(neighbourhood);
+                    reason = reason ?? why;
+                    if (Diagnose) { Reasons.TryGetValue(why, out int seen); Reasons[why] = seen + 1; }
+                    continue;
+                }
+                passed++;
+                float cost = candidate.Cost + crossings * CrossingCost;
+                if (cost < bestCost) { bestCost = cost; bestPath = path; bestCandidate = c; }
+            }
+            Placements++;
+            if (bestPath == null) { Failure = spec.Name + ": " + (reason ?? "no curve fits between its ends"); return null; }
+            {
+                var candidate = candidates[bestCandidate];
+                var a = starts[candidate.Start];
+                var b = ends[candidate.End];
+                int startNode = NodeFor(spec.Start, a, true);
+                int endNode = NodeFor(spec.End, b, false);
+                best = AddStrand(spec.Role, bestPath, startNode, endNode, 1, halfWidth * 2f, OneWayPrefab(1), Strands.Count + 100);
+                best.LeadStart = a.Lead;
+                best.LeadEnd = b.Lead;
+                best.Movement = spec.Movement;
+                best.DesignRadius = candidate.Radius;
+                Log.Add(new Placement { Role = spec.Role, Path = bestPath, StartNode = startNode, EndNode = endNode, LeadStart = a.Lead, LeadEnd = b.Lead, Radius = candidate.Radius, Movement = spec.Movement });
+            }
+            return best;
+        }
+
+        /// <summary>A bridge costs about as much as this much more road (guess, to tune with the score).</summary>
+        private const float CrossingCost = 90f;
+
+        private static bool KindAllowed(RampForm form, int first, int second)
+        {
+            switch (form)
+            {
+                case RampForm.Loop: return first < 0 && second < 0;
+                case RampForm.SemiDirect: return !(first < 0 && second < 0);
+                default: return true;
+            }
+        }
+
+        /// <summary>CSC length and turns without building the path (the search tries thousands).</summary>
+        private static bool CscLength(float2 from, float fromAngle, float2 to, float toAngle, float radius0, float radius1,
+            out float length, out float turn, out float first, out float second)
+        {
+            length = turn = first = second = 0f;
+            float2 centre0 = from + Plan.Left(Plan.Direction(fromAngle)) * radius0;
+            float2 centre1 = to + Plan.Left(Plan.Direction(toAngle)) * radius1;
+            float2 between = centre1 - centre0;
+            float distance = math.length(between);
+            float difference = radius1 - radius0;
+            if (distance < 1e-3f || math.abs(difference) > distance) return false;
+            float alpha = math.atan2(between.y, between.x) - math.asin(difference / distance);
+            float straight = math.dot(between, Plan.Direction(alpha));
+            first = Sweep(fromAngle, alpha, radius0);
+            second = Sweep(alpha, toAngle, radius1);
+            turn = first + second;
+            length = math.abs(first * radius0) + straight + math.abs(second * radius1);
+            return true;
+        }
+
+        private static float Sweep(float from, float to, float radius)
+        {
+            float twoPi = 2f * math.PI;
+            float turn = radius > 0f ? to - from : from - to;
+            turn = turn - twoPi * math.floor(turn / twoPi);
+            if (turn > twoPi - 1e-4f) turn = 0f;
+            return radius > 0f ? turn : -turn;
+        }
+
+        private int NodeFor(Anchor anchor, Pose pose, bool start)
+        {
+            switch (anchor.Kind)
+            {
+                case AnchorKind.Node: case AnchorKind.Branch: return anchor.Node;
+                case AnchorKind.Exit: return AddNode(NodeKind.Diverge, pose.NodePoint, anchor.Host, pose.Station).Id;
+                case AnchorKind.Entry: return AddNode(NodeKind.Merge, pose.NodePoint, anchor.Host, pose.Station).Id;
+                default:
+                {
+                    var node = AddNode(NodeKind.Terminal, pose.NodePoint, anchor.Host, pose.Station);
+                    if (anchor.Share >= 0) ShareNodes[anchor.Share] = node.Id;
+                    return node.Id;
+                }
+            }
+        }
+
+        /// <summary>Why a ramp path can't be built here, or null; counts the roads it crosses.</summary>
+        private string Check(Path path, float halfWidth, RampSpec spec, Pose start, Pose end, out int crossings)
+        {
+            crossings = 0;
+            // Cheapest checks first: noses' spacing needs no geometry at all.
+            bool isLoop = spec.Form == RampForm.Loop;
+            if (spec.Start.Kind == AnchorKind.Exit && !Spacing(spec.Start.Host, start.Station, true, isLoop, start.Lead)) return "too close to another ramp";
+            if (spec.End.Kind == AnchorKind.Entry && !Spacing(spec.End.Host, end.Station, false, isLoop, end.Lead)) return "too close to another ramp";
+            if (spec.Start.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.Start.Host, start.Station)) return "too close to another junction";
+            if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end.Station)) return "too close to another junction";
+            var points = path.Sample(Step, out var stations);
+            int count = points.Length;
+            float length = path.Length;
+            for (int i = 0; i < count; i += 4)
+                if (!Site.Inside(points[i])) return "it would leave the area";
+            for (int i = 0; i < count; i++)
+                if (!Site.Inside(points[i])) return "it would leave the area";
+            foreach (var obstacle in Site.Obstacles)
+            {
+                if (obstacle.Kind != ObstacleKind.Building && obstacle.Kind != ObstacleKind.Water) continue;
+                for (int i = 0; i < count; i += 2)
+                    if (Plan.Contains(obstacle.Points, points[i])) return obstacle.Kind == ObstacleKind.Water ? "it would run through water" : "it would run through a building";
+            }
+
+            int startNode = spec.Start.Node, endNode = spec.End.Node;
+            int startHost = spec.Start.Host, endHost = spec.End.Host;
+            var crossingsAt = new List<(float Station, float Window)>();
+            var close = new List<int>();
+            var closeRole = new List<Role>();
+            float reach = halfWidth + 13f;
+            for (int i = 0; i + 1 < count; i++)
+            {
+                near.Clear();
+                index.Within((points[i] + points[i + 1]) * 0.5f, reach + Step, near);
+                bool exemptStart = stations[i] <= start.Lead + Step, exemptEnd = stations[i] >= length - end.Lead - Step;
+                bool isClose = false;
+                var role = Role.Mainline;
+                for (int n = 0; n < near.Count; n++)
+                {
+                    var (other, segment) = near[n];
+                    var strand = Strands[other];
+                    if ((exemptStart && (other == startHost || (startNode >= 0 && strand.Touches(startNode))))
+                        || (exemptEnd && (other == endHost || (endNode >= 0 && strand.Touches(endNode))))) continue;
+                    float2 b0 = strand.Points[segment], b1 = strand.Points[segment + 1];
+                    float distance = Plan.DistanceToSegment(points[i], b0, b1, out _);
+                    if (distance < halfWidth + strand.HalfWidth + 1f) { isClose = true; role = strand.Role; }
+                    if (Plan.Intersect(points[i], points[i + 1], b0, b1, out float along, out _))
+                    {
+                        float sine = math.abs(Plan.Cross(math.normalizesafe(points[i + 1] - points[i]), math.normalizesafe(b1 - b0)));
+                        if (sine < math.sin(math.radians(Standards.MinimumCrossingDegrees))) return "it would cross " + Words(strand.Role) + " too shallowly";
+                        float station = math.lerp(stations[i], stations[i + 1], along);
+                        crossingsAt.Add((station, (halfWidth + strand.HalfWidth + 1f) / sine + Step));
+                    }
+                }
+                if (isClose) { close.Add(i); closeRole.Add(role); }
+            }
+            // Fixed roads (existing ones nearby) may only be crossed, and squarely enough.
+            foreach (var road in fixedRoads)
+                for (int i = 0; i + 1 < count; i += 1)
+                    for (int j = 0; j + 1 < road.Points.Length; j++)
+                    {
+                        float distance = Plan.DistanceToSegment(points[i], road.Points[j], road.Points[j + 1], out _);
+                        if (distance > halfWidth + road.HalfWidth + 1f) continue;
+                        bool crossing = false;
+                        for (int k = math.max(0, i - 3); k < math.min(count - 1, i + 3); k++)
+                            if (Plan.Intersect(points[k], points[k + 1], road.Points[j], road.Points[j + 1], out _, out _)) crossing = true;
+                        if (!crossing) return "it would run along an existing road";
+                    }
+            foreach (int i in close)
+            {
+                bool explained = false;
+                foreach (var (station, window) in crossingsAt)
+                    if (math.abs(stations[i] - station) <= window) { explained = true; break; }
+                if (!explained) return "it would run too close to " + Words(closeRole[close.IndexOf(i)]);
+            }
+            crossings = crossingsAt.Count;
+            // A ramp never comes back across or beside itself (a bridge over its own lead is a costly, odd shape). Only a path
+            // whose arcs turn more than half a circle in all can come back, so only those are looked at, cell by cell.
+            float turning = 0f;
+            foreach (var segment in path.Segments) turning += math.abs(segment.Curvature) * segment.Length;
+            if (turning > math.PI * 0.9f)
+            {
+                float clearance = 2f * halfWidth + 2f;
+                var cells = new Dictionary<long, List<int>>();
+                long Key(int x, int y) => ((long)x << 32) ^ (uint)y;
+                for (int i = 0; i < count; i++)
+                {
+                    int x = (int)math.floor(points[i].x / clearance), y = (int)math.floor(points[i].y / clearance);
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                            if (cells.TryGetValue(Key(x + dx, y + dy), out var list))
+                                foreach (int j in list)
+                                    if (stations[i] - stations[j] >= 2f * clearance + 12f && math.distancesq(points[i], points[j]) < clearance * clearance)
+                                        return "it would come back across itself";
+                    if (!cells.TryGetValue(Key(x, y), out var own)) cells[Key(x, y)] = own = new List<int>();
+                    own.Add(i);
+                }
+            }
+            return null;
+        }
+
+        private bool Spacing(int host, float station, bool exit, bool loop, float lead)
+        {
+            bool system = Site.Kind != SiteKind.Service4;
+            float piece = Standards.MinimumPiece(Strands[host].Width);
+            foreach (var (other, node, kind) in Strands[host].Attachments)
+            {
+                float gap = math.abs(other - station);
+                if (kind == NodeKind.LaneChange) { if (gap < math.max(Standards.LaneChangeSpacing * 0.5f, lead + piece)) return false; continue; }
+                if (kind != NodeKind.Diverge && kind != NodeKind.Merge) continue;
+                bool otherExit = kind == NodeKind.Diverge;
+                float need;
+                if (exit == otherExit) need = Standards.SpacingSame;
+                else
+                {
+                    bool weave = exit ? other < station : other > station;
+                    // Between two loops of a cloverleaf the weave is the turning roadway's (WSDOT Exh. 1360-3: 800 ft system, 600 ft service).
+                    need = !weave ? Standards.SpacingExitEntry : loop && IsLoopAt(node) ? Standards.SpacingLoops(system) : Standards.SpacingWeave(system);
+                    // Between an exit and the entry after it, the main road runs beside both leads: their stretches may not
+                    // meet, so a piece can end between them (the game exempts only pieces that share a node).
+                    if (!weave) need = math.max(need, lead + LeadAt(node) + piece);
+                }
+                if (gap < need) return false;
+            }
+            return true;
+        }
+
+        private float LeadAt(int node)
+        {
+            foreach (var strand in Strands)
+            {
+                if (strand.StartNode == node && strand.Role != Role.Mainline && strand.Role != Role.Trunk) return strand.LeadStart;
+                if (strand.EndNode == node && strand.Role != Role.Mainline && strand.Role != Role.Trunk) return strand.LeadEnd;
+            }
+            return 0f;
+        }
+
+        private bool IsLoopAt(int node)
+        {
+            foreach (var strand in Strands)
+                if ((strand.StartNode == node || strand.EndNode == node) && strand.Role == Role.Loop) return true;
+            return false;
+        }
+
+        private bool TerminalSpacing(int host, float station)
+        {
+            foreach (var (other, _, _) in Strands[host].Attachments)
+                if (math.abs(other - station) < TerminalGap) return false;
+            return true;
+        }
+
+        public float TerminalGap => math.lerp(30f, 60f, Standards.Size);
+
+        /// <summary>A road's role in the player's words, for messages.</summary>
+        public static string Words(Role role)
+        {
+            switch (role)
+            {
+                case Role.Mainline: case Role.Split: return "the highway";
+                case Role.Trunk: return "a road's end";
+                case Role.Crossroad: return "the crossroad";
+                case Role.Loop: return "a loop";
+                default: return "another ramp";
+            }
+        }
+
+        public static string OneWayPrefab(int lanes) => lanes == 1 ? "Highway Oneway - 1 lane" : "Highway Oneway - " + lanes + " lanes";
+
+        // ── after the layout ──
+
+        /// <summary>Length of the shortest way through the roads from one open end to another (two-way roads both ways), or ∞.</summary>
+        public float Travel(int fromNode, int toNode)
+        {
+            // Sections between consecutive nodes along each strand, as a small directed graph.
+            var edges = new List<(int From, int To, float Length)>();
+            foreach (var strand in Strands)
+            {
+                var stops = new List<(float Station, int Node)> { (0f, strand.StartNode) };
+                foreach (var attachment in strand.Attachments) stops.Add((attachment.Station, attachment.Node));
+                stops.Add((strand.Path.Length, strand.EndNode));
+                for (int i = 0; i + 1 < stops.Count; i++)
+                {
+                    float length = stops[i + 1].Station - stops[i].Station;
+                    edges.Add((stops[i].Node, stops[i + 1].Node, length));
+                    if (strand.TwoWay) edges.Add((stops[i + 1].Node, stops[i].Node, length));
+                }
+            }
+            var distance = new float[Nodes.Count];
+            var done = new bool[Nodes.Count];
+            for (int i = 0; i < distance.Length; i++) distance[i] = float.PositiveInfinity;
+            distance[fromNode] = 0f;
+            for (int round = 0; round < Nodes.Count; round++)
+            {
+                int best = -1;
+                for (int i = 0; i < distance.Length; i++) if (!done[i] && (best < 0 || distance[i] < distance[best])) best = i;
+                if (best < 0 || float.IsPositiveInfinity(distance[best])) break;
+                if (best == toNode && round > 0) break;
+                done[best] = true;
+                foreach (var edge in edges)
+                    if (edge.From == best && distance[best] + edge.Length < distance[edge.To]) distance[edge.To] = distance[best] + edge.Length;
+            }
+            return distance[toNode];
+        }
+    }
+}
