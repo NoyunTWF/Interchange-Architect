@@ -116,7 +116,8 @@ namespace InterchangeArchitect.Core.Design
                     }
                 }
                 if (inRun && run >= 10f) metrics[(int)Term.Bridges]++;
-                foreach (var change in strand.LaneChanges) metrics[(int)Term.LaneChanges]++;
+                // A two-lane ramp's exit-only lane and added lane are its own, not a lane drop of the road's.
+                metrics[(int)Term.LaneChanges] += strand.LaneChanges.Count - strand.RampLaneChanges;
             }
             var outline = Plan.Hull(hull);
             metrics[(int)Term.Land] = outline.Count >= 3 ? Plan.PolygonArea(outline) : 0f;

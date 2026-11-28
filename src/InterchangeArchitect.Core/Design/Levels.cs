@@ -426,6 +426,10 @@ namespace InterchangeArchitect.Core.Design
                 }
                 if (!moved) break;
             }
+            // A road something passes over keeps its corners: a curve there is built as chords that can rise under the deck.
+            bool under = false;
+            foreach (var crossing in crossings) under |= crossing.Fixed == null && crossing.Under == strand.Id;
+            if (!under) Round(heights, lower, upper, pinnedStart, pinnedEnd);
             // Where the road can't break, the game builds one straight piece: plan it straight, so a road crossing over it is
             // set against the height it really has. Its ends stay where they were, inside every bound the grade allows.
             // Kept as it was where a straight line would break a bound (a zone running out of a held stretch).
@@ -445,6 +449,32 @@ namespace InterchangeArchitect.Core.Design
             }
             for (int k = 0; k < count; k++) change = math.max(change, math.abs(heights[k] - previous[k]));
             return true;
+        }
+
+        /// <summary>
+        /// Vertical curves: the profile's corners (a ramp meeting the hill at full grade, a sag between two slopes) are rounded
+        /// with a running mean about 40 m wide, three times over, inside the same bounds. A V where two grades meet reads as a
+        /// kink (beauty review, 28 November 2026: "V-shaped profile dips"); real crests and sags are curves.
+        /// </summary>
+        private static void Round(float[] heights, float[] lower, float[] upper, bool pinnedStart, bool pinnedEnd)
+        {
+            int count = heights.Length;
+            if (count < 5) return;
+            const int half = 5;
+            var sums = new float[count + 1];
+            for (int pass = 0; pass < 3; pass++)
+            {
+                sums[0] = 0f;
+                for (int k = 0; k < count; k++) sums[k + 1] = sums[k] + heights[k];
+                for (int k = 0; k < count; k++)
+                {
+                    if ((k == 0 && pinnedStart) || (k == count - 1 && pinnedEnd)) continue;
+                    // The window shrinks near the ends, so a pinned end stays where it is and its neighbours lean towards it.
+                    int reach = math.min(half, math.min(k, count - 1 - k));
+                    float mean = (sums[k + reach + 1] - sums[k - reach]) / (2 * reach + 1);
+                    heights[k] = math.clamp(mean, lower[k], math.max(lower[k], upper[k]));
+                }
+            }
         }
 
         /// <summary>
@@ -531,6 +561,12 @@ namespace InterchangeArchitect.Core.Design
             // A through road doesn't dip between bridges this close: its vertical curves need longer, and the dip reads as a
             // roller coaster.
             bool through = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Collector || strand.Role == Role.Ring;
+            // Nor does a flyover (or a crossroad) between two of its crossings unless it can come all the way down and run on the
+            // ground a while: a deck that dips and climbs again reads as two bridges with a sag (beauty review, 28 November 2026).
+            bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Crossroad;
+            // ponytail: not where two highways cross: there a held deck runs over the main lines beside it long enough that no
+            // pillar can stand under it (pieces over 80 m). Upgrade: hold the deck only where it is clear of the roads below.
+            bool held = layout.Site.Kind != SiteKind.System4;
             float gap = through ? math.max(minimum, ThroughDip) : minimum;
             // A highway ring (a network's hub) lifted anywhere is lifted all round: one level, as a rotary's deck is. A street
             // roundabout follows the land between the roads it crosses, as any road does.
@@ -545,6 +581,17 @@ namespace InterchangeArchitect.Core.Design
             {
                 var last = merged[merged.Count - 1];
                 if (stretches[i].From - last.To < gap) merged[merged.Count - 1] = (last.From, math.max(last.To, stretches[i].To), math.max(last.Required, stretches[i].Required));
+                // A flyover too close to come down between two crossings stays up between them, its deck running straight from
+                // one crossing's height to the other's (held in steps the grade smooths; each crossing keeps its own height, so
+                // neither end is held higher than it was).
+                else if (ramp && held && stretches[i].From - last.To < RampDip(strand) && !Passes(crossings, strand, last.To, stretches[i].From))
+                {
+                    const int steps = 4;
+                    for (int k = 0; k < steps; k++)
+                        merged.Add((math.lerp(last.To, stretches[i].From, k / (float)steps), math.lerp(last.To, stretches[i].From, (k + 1) / (float)steps),
+                            math.lerp(last.Required, stretches[i].Required, k / (float)(steps - 1))));
+                    merged.Add(stretches[i]);
+                }
                 else merged.Add(stretches[i]);
             }
             // Nodes and the leads beside them: a ramp's lead runs beside this road from its node, and no piece may end there, so
@@ -585,6 +632,17 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>The least run of a through road between two of its bridges for it to come down in between.</summary>
         private const float ThroughDip = 150f;
+
+        /// <summary>Whether a road passes under another between two of its stations (then it comes down between its bridges).</summary>
+        private static bool Passes(List<Crossing> crossings, Strand strand, float from, float to)
+        {
+            foreach (var crossing in crossings)
+                if (crossing.Under == strand.Id && crossing.Fixed == null && crossing.UnderStation > from && crossing.UnderStation < to) return true;
+            return false;
+        }
+
+        /// <summary>The least run of a ramp between two of its bridges for it to come down in between: down and up at its grade, and 60 m on the ground.</summary>
+        private static float RampDip(Strand strand) => 2f * (Standards.CrossingGap + PlanningMargin) / math.max(0.02f, strand.Grade) + 60f;
 
         /// <summary>The cost of a vertical choice: bridge deck, height, earth moved, levels, weighted by the Priority.</summary>
         private static float VerticalCost(Layout layout, List<Crossing> crossings, Weights weights)

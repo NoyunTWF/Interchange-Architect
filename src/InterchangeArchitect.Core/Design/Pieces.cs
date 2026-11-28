@@ -263,30 +263,45 @@ namespace InterchangeArchitect.Core.Design
             Simplify(strand, worst, last, into);
         }
 
-        /// <summary>Evenly cuts a stretch that is too long or turns too much, moving cuts out of no-break zones.</summary>
+        /// <summary>
+        /// Cuts a stretch that is too long or turns too much into even pieces: each cut goes to the free station nearest its even
+        /// place that keeps the piece before it short enough (out of no-break zones, a node's room from the last cut). A stretch
+        /// stays longer than the game builds in one only where no station within reach is free. (Moving an even cut to a zone's
+        /// edge, as before, could leave a piece of 85-130 m beside flyovers' leads and pillars.)
+        /// </summary>
         private static void Subdivide(Strand strand, float[] elevation, float a, float b, float minimum, float roomA, float roomB, List<(float From, float To)> zones, List<float> cuts)
         {
             bool elevated = false;
             for (int k = 0; k < strand.Points.Length; k++)
                 if (strand.Stations[k] >= a - 0.1f && strand.Stations[k] <= b + 0.1f && elevation[k] > 0.75f) elevated = true;
-            float longest = elevated ? Modes.LongestRaisedPiece(strand.Class) : Standards.MaximumGroundPiece;
-            float turn = math.abs(strand.Path.TurnBetween(a, b));
-            int pieces = math.max(1, (int)math.max(math.ceil((b - a) / (longest - 0.5f)), math.ceil(turn / MaximumTurn)));
-            float previous = a;
-            for (int p = 1; p < pieces; p++)
+            float limit = (elevated ? Modes.LongestRaisedPiece(strand.Class) : Standards.MaximumGroundPiece) - 0.5f;
+            bool Blocked(float station)
             {
-                float cut = a + (b - a) * p / pieces;
-                foreach (var (from, to) in zones)
+                foreach (var (from, to) in zones) if (station > from + 0.01f && station < to - 0.01f) return true;
+                return false;
+            }
+            float previous = a;
+            for (int guard = 0; guard < 64; guard++)
+            {
+                float rest = b - previous;
+                int left = (int)math.max(math.ceil(rest / limit), math.ceil(math.abs(strand.Path.TurnBetween(previous, b)) / MaximumTurn));
+                if (left <= 1) break;
+                float target = previous + rest / left;
+                float low = previous + (previous == a ? roomA : minimum), high = math.min(previous + limit, b - roomB);
+                // One cubic follows at most MaximumTurn of arc.
+                while (high > low && math.abs(strand.Path.TurnBetween(previous, high)) > MaximumTurn) high -= 1f;
+                float best = float.NaN;
+                for (float step = 0f; float.IsNaN(best) && step <= math.max(target - low, high - target) + 0.5f; step += 1f)
                 {
-                    if (cut <= from || cut >= to) continue;
-                    // The nearer edge that keeps the piece before it long enough and not too long.
-                    bool before = from - previous >= (previous == a ? roomA : minimum) && from > a;
-                    bool after = to - previous <= longest && to < b - roomB;
-                    cut = before && (!after || cut - from <= to - cut) ? from : after ? to : cut;
+                    if (target - step >= low && target - step <= high && !Blocked(target - step)) best = target - step;
+                    else if (target + step >= low && target + step <= high && !Blocked(target + step)) best = target + step;
                 }
-                if (cut - previous < (previous == a ? roomA : minimum) || b - cut < roomB) continue;
-                cuts.Add(cut);
-                previous = cut;
+                // Nothing free within reach: the first free station past it, so only that one piece runs long.
+                for (float station = math.max(low, high + 1f); float.IsNaN(best) && station <= b - roomB; station += 1f)
+                    if (!Blocked(station)) best = station;
+                if (float.IsNaN(best)) break;
+                cuts.Add(best);
+                previous = best;
             }
         }
 
