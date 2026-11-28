@@ -31,6 +31,8 @@ namespace InterchangeArchitect.Tool
             public string GroundLine = "";
             public readonly List<string> Report = new List<string>();
             public bool Removing;
+            public NetBuildOrder Order;
+            public string RoadBuilderStyle = "";
         }
 
         /// <summary>What the last build made, for Remove last interchange: kept until the next build or another city.</summary>
@@ -141,6 +143,7 @@ namespace InterchangeArchitect.Tool
                 for (int index = 0; index < run.Snapshot.Ends.Length; index++)
                     if (run.Snapshot.Ends[index].Prefab.Length > 0) order.Prefabs[run.Snapshot.Ends[index].Prefab] = run.Snapshot.EndPrefabs[index];
                 RoadBuilderStandIns(order);
+                run.Order = order;
                 World.GetOrCreateSystemManaged<NetBuildSystem>().Begin(order, AfterRoads);
             }
             catch (Exception exception) { BuildFailed(exception, "The roads could not be built."); }
@@ -168,18 +171,18 @@ namespace InterchangeArchitect.Tool
             var made = new List<string>();
             foreach (var piece in run.Plan.Pieces)
             {
-                if (!piece.Prefab.StartsWith("Highway Oneway - ", StringComparison.Ordinal) || order.Prefabs.ContainsKey(piece.Prefab)) continue;
-                var ramp = RoadBuilderRamps.Ramp(World, prefabs, style, piece.Lanes, out string why);
-                if (ramp == Entity.Null)
+                if (!piece.Prefab.StartsWith("Highway Oneway - ", StringComparison.Ordinal) || order.Prefabs.ContainsKey(piece.Prefab) || order.Pending.ContainsKey(piece.Prefab)) continue;
+                var ramp = RoadBuilderRamps.Ramp(World, style, piece.Lanes, out string why);
+                if (ramp == null)
                 {
                     run.Report.Add("Road Builder ramps: the game's own highways instead (" + why + ").");
                     Log("Road Builder ramp for '" + piece.Prefab + "' failed: " + why);
                     return;
                 }
-                order.Prefabs[piece.Prefab] = ramp;
+                order.Pending[piece.Prefab] = ramp;
                 made.Add(piece.Prefab);
             }
-            if (made.Count > 0) run.Report.Add($"Ramps made in the style of the Road Builder highway '{style.name}'.");
+            if (made.Count > 0) run.RoadBuilderStyle = style.name;
         }
 
         private void AfterRoads(NetBuildReport roads)
@@ -223,6 +226,9 @@ namespace InterchangeArchitect.Tool
                 run.Report.Insert(0, summary);
                 run.Report.AddRange(checks.Lines);
                 if (run.GroundLine.Length > 0) run.Report.Add(run.GroundLine);
+                if (run.RoadBuilderStyle.Length > 0)
+                    run.Report.Add(run.Order.FellBack.Count == 0 ? $"Ramps made in the style of the Road Builder highway '{run.RoadBuilderStyle}'."
+                        : "Road Builder's ramps weren't ready in time, so the ramps are the game's own highways.");
                 if (roads.Allowed.Count > 0) run.Report.Add($"{BuildChecks.Words(roads.Allowed.Count, "harmless mark")} of the game's let through (the log lists them).");
                 foreach (var line in checks.Lines) Log("check: " + line);
                 FinishBuild(true, summary);

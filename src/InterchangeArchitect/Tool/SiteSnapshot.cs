@@ -3,6 +3,7 @@
 // before a build) follows Stepped Streets' SiteSnapshot, itself adapted from Placemaker's SiteCapture.
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Colossal.Mathematics;
 using Game.City;
 using Game.Common;
@@ -32,6 +33,11 @@ namespace InterchangeArchitect.Tool
         private const int MostGroundSamples = 300000;
         private const float WaterCell = 16f;
 
+        // The planner's class of an end or an obstacle (LegClass), by reflection: tracks and paths go to the planner only once it
+        // has the field to tell them apart, and a plan made before then sees roads alone.
+        private static readonly FieldInfo EndClass = typeof(OpenEnd).GetField("Class");
+        private static readonly FieldInfo ObstacleClass = typeof(Obstacle).GetField("Class");
+
         public readonly OpenEnd[] Ends;
 
         /// <summary>Each end's road prefab entity, by index: what a build uses, since Road Builder renames its roads on edit.</summary>
@@ -60,13 +66,12 @@ namespace InterchangeArchitect.Tool
             var heights = world.GetOrCreateSystemManaged<TerrainSystem>().GetHeightData();
             LeftHandTraffic = world.GetOrCreateSystemManaged<CityConfigurationSystem>().leftHandTraffic;
             var ends = new List<(OpenEnd End, Entity Prefab, string Class)>();
-            var roads = new List<(Entity Edge, Bezier4x3 Curve)>();
+            var nets = new List<(Entity Edge, Bezier4x3 Curve, string Class)>();
             long fingerprint = 17;
-            // A building's own roads (an Owner) belong to the building, not to the network the player drew.
+            // A building's own roads (an Owner) belong to the building, not to the network the player drew. Roads, tracks and paths.
             using (var query = entities.CreateEntityQuery(new EntityQueryDesc
             {
-                All = new[] { ComponentType.ReadOnly<Road>(), ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>(),
-                    ComponentType.ReadOnly<Composition>(), ComponentType.ReadOnly<PrefabRef>() },
+                All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>(), ComponentType.ReadOnly<Composition>(), ComponentType.ReadOnly<PrefabRef>() },
                 None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Owner>() },
             }))
             using (var edges = query.ToEntityArray(Allocator.Temp))
@@ -75,19 +80,25 @@ namespace InterchangeArchitect.Tool
                     var curve = entities.GetComponentData<Curve>(edge).m_Bezier;
                     var box = MathUtils.Bounds(curve);
                     if (math.any(box.max.xz < low - Margin) || math.any(box.min.xz > high + Margin)) continue;
-                    roads.Add((edge, curve));
+                    var prefabRef = entities.GetComponentData<PrefabRef>(edge);
+                    if (!NetClasses.Readable(entities, edge, prefabRef.m_Prefab)) continue;
+                    string netClass = NetClasses.Of(entities, edge, prefabRef.m_Prefab);
+                    nets.Add((edge, curve, netClass));
                     if (math.any(box.max.xz < low) || math.any(box.min.xz > high)) continue;
                     RoadEdges++;
-                    var prefabRef = entities.GetComponentData<PrefabRef>(edge);
                     // A sum, so the order the game lists its edges in doesn't change it; the prefab, because Road Builder can
                     // swap a road's prefab under the same edge.
                     fingerprint += math.hash(new int4((int2)math.round(curve.a.xz), (int2)math.round(curve.d.xz)))
                         + (long)math.hash(new int2(edge.Index, edge.Version)) * 31 + (long)math.hash(new int2(prefabRef.m_Prefab.Index, prefabRef.m_Prefab.Version)) * 7;
+                    // Track and path ends only once the planner can tell them from roads.
+                    if (EndClass == null && !entities.HasComponent<Road>(edge)) continue;
                     var nodes = entities.GetComponentData<Edge>(edge);
                     foreach (bool atStart in new[] { true, false })
                     {
                         var end = OpenEndAt(entities, prefabs, ref heights, boundary, edge, curve, atStart ? nodes.m_Start : nodes.m_End, atStart);
-                        if (end != null) ends.Add((end, prefabRef.m_Prefab, NetClasses.Of(entities, edge, prefabRef.m_Prefab)));
+                        if (end == null) continue;
+                        SetClass(EndClass, end, netClass);
+                        ends.Add((end, prefabRef.m_Prefab, netClass));
                     }
                 }
             // By place, so the planner sees the same list whatever order the game keeps its entities in.
@@ -102,7 +113,7 @@ namespace InterchangeArchitect.Tool
 
             Terrain = Ground(ref heights, low - Margin, high + Margin);
             var obstacles = new List<Obstacle>();
-            RoadObstacles(entities, roads, obstacles);
+            RoadObstacles(entities, nets, obstacles);
             Buildings(entities, low - Margin, high + Margin, obstacles);
             Water(world, low - Margin, high + Margin, obstacles);
             Obstacles = obstacles.ToArray();
@@ -214,14 +225,14 @@ namespace InterchangeArchitect.Tool
         }
 
         /// <summary>
-        /// Every road and track round the area but the open ends' own roads (followed out from each end until they leave the box
+        /// Every road, track and path round the area but the open ends' own (followed out from each end until they leave the box
         /// or branch): the planner crosses the others only by bridge.
         /// </summary>
-        private void RoadObstacles(EntityManager entities, List<(Entity Edge, Bezier4x3 Curve)> roads, List<Obstacle> obstacles)
+        private void RoadObstacles(EntityManager entities, List<(Entity Edge, Bezier4x3 Curve, string Class)> nets, List<Obstacle> obstacles)
         {
             var own = new HashSet<Entity>();
             var inBox = new HashSet<Entity>();
-            foreach (var road in roads) inBox.Add(road.Edge);
+            foreach (var net in nets) inBox.Add(net.Edge);
             foreach (var end in Ends)
             {
                 var edge = Unpack(end.Edge);
@@ -238,24 +249,21 @@ namespace InterchangeArchitect.Tool
                     edge = others == 1 ? next : Entity.Null;
                 }
             }
-            foreach (var (edge, curve) in roads)
-                if (!own.Contains(edge)) obstacles.Add(Line(entities, edge, curve, ObstacleKind.Road));
-            // Tracks: anything the planner must bridge too.
-            float2 low = Terrain.Origin, high = Terrain.Origin + new float2(Terrain.Columns - 1, Terrain.Rows - 1) * Terrain.Cell;
-            using (var query = entities.CreateEntityQuery(new EntityQueryDesc
+            foreach (var (edge, curve, netClass) in nets)
             {
-                All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>(), ComponentType.ReadOnly<Composition>() },
-                Any = new[] { ComponentType.ReadOnly<TrainTrack>(), ComponentType.ReadOnly<TramTrack>(), ComponentType.ReadOnly<SubwayTrack>() },
-                None = new[] { ComponentType.ReadOnly<Road>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() },
-            }))
-            using (var tracks = query.ToEntityArray(Allocator.Temp))
-                foreach (var track in tracks)
-                {
-                    var curve = entities.GetComponentData<Curve>(track).m_Bezier;
-                    var box = MathUtils.Bounds(curve);
-                    if (math.any(box.max.xz < low) || math.any(box.min.xz > high)) continue;
-                    obstacles.Add(Line(entities, track, curve, ObstacleKind.Rail));
-                }
+                if (own.Contains(edge)) continue;
+                bool track = netClass == "Train" || netClass == "Tram" || netClass == "Subway";
+                var obstacle = Line(entities, edge, curve, track ? ObstacleKind.Rail : ObstacleKind.Road);
+                SetClass(ObstacleClass, obstacle, netClass);
+                obstacles.Add(obstacle);
+            }
+        }
+
+        private static void SetClass(FieldInfo field, object target, string name)
+        {
+            if (field == null || !field.FieldType.IsEnum) return;
+            try { field.SetValue(target, Enum.Parse(field.FieldType, name)); }
+            catch (ArgumentException) { }
         }
 
         private static Obstacle Line(EntityManager entities, Entity edge, Bezier4x3 curve, ObstacleKind kind)

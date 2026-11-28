@@ -35,6 +35,15 @@ namespace InterchangeArchitect.Build
         /// <summary>Prefab entities by the names the plan uses: the legs' own (Road Builder renames its roads) and any stand-ins.</summary>
         public Dictionary<string, Entity> Prefabs = new Dictionary<string, Entity>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// Stand-ins made moments ago (Road Builder ramps) by the plan's name: their entities come a few frames later. One that
+        /// never comes falls back to the plan's own prefab.
+        /// </summary>
+        public Dictionary<string, PrefabBase> Pending = new Dictionary<string, PrefabBase>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The stand-ins that never came, filled in by the builder.</summary>
+        public readonly List<string> FellBack = new List<string>();
+
         /// <summary>The plan's joints, for the allow list (where our branches part).</summary>
         public IReadOnlyList<PlanJoint> Joints = new PlanJoint[0];
     }
@@ -94,6 +103,8 @@ namespace InterchangeArchitect.Build
         private const int MostWaitFrames = 90;
         private const int VerifyFrames = 30;
         private const int MostPrefabWaitFrames = 60;
+        // Road Builder regenerates a new road once more on its next update before it is final (ROAD-BUILDER-NOTES 1.2).
+        private const int NewPrefabFrames = 10;
         // The game's own net tool forces nothing; a node this far up is clearly meant to stand in the air (Footbridge Builder).
         private const float RaisedElevation = 0.75f;
         // Round the pieces: the edges the game may renew at the joins, and the city roads a wrong join would cut.
@@ -154,13 +165,10 @@ namespace InterchangeArchitect.Build
                 var prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
                 foreach (var piece in _order.Pieces)
                 {
-                    if (!_order.Prefabs.TryGetValue(piece.Prefab, out var prefab))
-                    {
-                        prefab = RoadCatalog.FindNet(EntityManager, prefabs, piece.Prefab);
-                        if (prefab == Entity.Null) { Finish($"no net prefab named '{piece.Prefab}'"); return; }
-                        _order.Prefabs[piece.Prefab] = prefab;
-                    }
-                    _prefabOf[piece] = prefab;
+                    if (_order.Prefabs.ContainsKey(piece.Prefab) || _order.Pending.ContainsKey(piece.Prefab)) continue;
+                    var prefab = RoadCatalog.FindNet(EntityManager, prefabs, piece.Prefab);
+                    if (prefab == Entity.Null) { Finish($"no net prefab named '{piece.Prefab}'"); return; }
+                    _order.Prefabs[piece.Prefab] = prefab;
                 }
                 _tool.Activate();
                 _activationFrame = UnityEngine.Time.frameCount;
@@ -189,7 +197,7 @@ namespace InterchangeArchitect.Build
                 {
                     // A road prefab made moments ago (a Road Builder ramp) must have its entity data before anything uses it: placing
                     // one too early is a hard crash, not an error (Bridge Builder's notes, ROAD-BUILDER-NOTES 2b).
-                    bool prefabsReady = true;
+                    bool prefabsReady = ResolvePending(frame - _activationFrame >= MostPrefabWaitFrames);
                     foreach (var prefab in _order.Prefabs.Values)
                         prefabsReady &= EntityManager.Exists(prefab) && EntityManager.HasComponent<NetGeometryData>(prefab) && EntityManager.HasComponent<PrefabData>(prefab);
                     if (_tool.Ready && prefabsReady)
@@ -269,6 +277,27 @@ namespace InterchangeArchitect.Build
             }
         }
 
+        /// <summary>Takes up the stand-ins whose entities are ready; at the deadline the rest fall back to the plan's own prefabs.</summary>
+        private bool ResolvePending(bool deadline)
+        {
+            if (_order.Pending.Count == 0) return true;
+            var prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
+            foreach (var name in new List<string>(_order.Pending.Keys))
+            {
+                bool ready = prefabs.TryGetEntity(_order.Pending[name], out var entity) && EntityManager.HasComponent<NetGeometryData>(entity)
+                    && EntityManager.HasComponent<PrefabData>(entity) && UnityEngine.Time.frameCount - _activationFrame >= NewPrefabFrames;
+                if (ready) { _order.Prefabs[name] = entity; _order.Pending.Remove(name); continue; }
+                if (!deadline) continue;
+                var own = RoadCatalog.FindNet(EntityManager, prefabs, name);
+                if (own == Entity.Null) continue;
+                _order.Prefabs[name] = own;
+                _order.Pending.Remove(name);
+                _order.FellBack.Add(name);
+                Mod.Logger.Warn($"Interchange Architect roads: the stand-in for '{name}' never became ready; the game's own instead.");
+            }
+            return _order.Pending.Count == 0;
+        }
+
         private void Clear(int frame, string reason)
         {
             _tool.Requested = ApplyMode.Clear;
@@ -304,6 +333,8 @@ namespace InterchangeArchitect.Build
             _low -= RecordMargin;
             _high += RecordMargin;
             RecordBefore();
+            _prefabOf.Clear();
+            foreach (var piece in _order.Pieces) _prefabOf[piece] = _order.Prefabs[piece.Prefab];
             // Room in the terrain's road cull list before our nets come (TerrainCullGuard.cs: the CullForCascades crash).
             TerrainCullGuard.Reserve(_terrain, _order.Pieces.Count);
             var random = new Unity.Mathematics.Random(0x1A7E3C0Au);
@@ -537,8 +568,10 @@ namespace InterchangeArchitect.Build
             foreach (var open in _openEnds)
             {
                 if (EntityManager.Exists(open.Edge) && !EntityManager.HasComponent<Deleted>(open.Edge)) continue;
+                // The game fits one curve over the two it merges, so it passes near the old end rather than through it (a few
+                // metres off on a Road Builder leg in the second build run, 27 November 2026): the old edge's middle must lie on it.
                 float3 at = open.FarAtStart ? open.Curve.d : open.Curve.a;
-                if (MathUtils.Distance(curve.xz, at.xz, out _) > 1.5f) continue;
+                if (MathUtils.Distance(curve.xz, MathUtils.Position(open.Curve, 0.5f).xz, out _) > 3f || MathUtils.Distance(curve.xz, at.xz, out _) > 8f) continue;
                 var far = open.Far;
                 if (!EntityManager.Exists(far) || EntityManager.HasComponent<Deleted>(far)) far = Entity.Null;
                 return new MergedEnd

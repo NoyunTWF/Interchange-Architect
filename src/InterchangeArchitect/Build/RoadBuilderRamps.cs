@@ -40,46 +40,46 @@ namespace InterchangeArchitect.Build
         }
 
         /// <summary>
-        /// The prefab entity of a one-way Road Builder road like <paramref name="leg"/> with <paramref name="lanes"/> lanes, made
-        /// now if it doesn't exist yet; Null with the reason when it can't be. A new one has no entity data for a few frames: the
-        /// net builder waits for it before placing anything.
+        /// A one-way Road Builder road like <paramref name="leg"/> with <paramref name="lanes"/> lanes, made now if it doesn't
+        /// exist yet; null with the reason when it can't be. A new one has no entity for a few frames (in the first build run,
+        /// 27 November 2026, none straight after AddPrefab): the net builder waits for it before placing anything.
         /// </summary>
-        public static Entity Ramp(World world, PrefabSystem prefabs, PrefabBase leg, int lanes, out string why)
+        public static PrefabBase Ramp(World world, PrefabBase leg, int lanes, out string why)
         {
             why = "";
             try
             {
                 var assembly = Loaded();
-                if (assembly == null) { why = "Road Builder isn't loaded"; return Entity.Null; }
+                if (assembly == null) { why = "Road Builder isn't loaded"; return null; }
                 var systemType = assembly.GetType(SystemType, false);
                 var system = systemType == null ? null : world.GetExistingSystemManaged(systemType);
-                if (system == null) { why = "Road Builder's road system isn't running"; return Entity.Null; }
+                if (system == null) { why = "Road Builder's road system isn't running"; return null; }
                 var config = leg?.GetType().GetProperty("Config")?.GetValue(leg);
-                if (config == null) { why = "the leg's Road Builder configuration couldn't be read"; return Entity.Null; }
+                if (config == null) { why = "the leg's Road Builder configuration couldn't be read"; return null; }
 
                 string json = RampJson(config, lanes, out string id);
-                if (json == null) { why = "the leg has no car lanes to copy"; return Entity.Null; }
+                if (json == null) { why = "the leg has no car lanes to copy"; return null; }
                 var configurations = systemType.GetProperty("Configurations")?.GetValue(system) as IDictionary;
                 object made = configurations != null && configurations.Contains(id) ? configurations[id] : null;
                 if (made == null)
                 {
                     var load = assembly.GetType(SaveUtility, false)?.GetMethod("LoadFromJson", BindingFlags.Public | BindingFlags.Static);
                     var fresh = load?.Invoke(null, new object[] { json });
-                    if (fresh == null) { why = "Road Builder didn't read the ramp's configuration"; return Entity.Null; }
+                    if (fresh == null) { why = "Road Builder didn't read the ramp's configuration"; return null; }
                     var add = systemType.GetMethods(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(method => method.Name == "AddPrefab" && method.GetParameters().Length == 2);
                     made = add?.Invoke(system, new[] { fresh, (object)false });
-                    if (made == null) { why = "Road Builder didn't make the ramp road"; return Entity.Null; }
+                    if (made == null) { why = "Road Builder didn't make the ramp road"; return null; }
                     Mod.Logger.Info($"Interchange Architect: asked Road Builder for a {lanes}-lane ramp like '{leg.name}': {id}");
                 }
                 var prefab = made.GetType().GetProperty("Prefab")?.GetValue(made) as PrefabBase;
-                if (prefab == null || !prefabs.TryGetEntity(prefab, out var entity)) { why = "the ramp road has no prefab entity"; return Entity.Null; }
-                return entity;
+                if (prefab == null) why = "Road Builder made no prefab for the ramp";
+                return prefab;
             }
             catch (Exception exception)
             {
                 why = "Road Builder failed: " + (exception.GetBaseException()?.Message ?? exception.Message);
                 Mod.Logger.Warn("Interchange Architect: " + why);
-                return Entity.Null;
+                return null;
             }
         }
 

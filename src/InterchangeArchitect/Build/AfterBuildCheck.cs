@@ -25,8 +25,9 @@ namespace InterchangeArchitect.Build
     {
         // Where a lane is read to stand for an open end: back along its own road, past the new junction's node area.
         private const float BackFromEnd = 20f;
-        // A planned joint and the node the game made for it: the same point, give or take rounding.
-        private const float JointReach = 3f;
+        // A planned joint and the node the game made for it: the same point, give or take where the game settles a junction's
+        // node (4 m off a crossroad's open end in the second build run, 27 November 2026).
+        private const float JointReach = 8f;
 
         public sealed class Result
         {

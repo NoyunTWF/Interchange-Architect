@@ -142,8 +142,8 @@ namespace InterchangeArchitect.Build
                     DestroyTextures();
                 }
 
-                Mod.Logger.Info(string.Format(CultureInfo.InvariantCulture, "Interchange Architect terrain pass {0}: {1}/{2} texels off, worst {3:F2} m, rms {4:F2} m.",
-                    _passes, residual.InsideOff, residual.Inside, residual.MaxAbs, residual.Rms));
+                Mod.Logger.Info(string.Format(CultureInfo.InvariantCulture, "Interchange Architect terrain pass {0}: {1}/{2} texels off, worst {3:F2} m at ({5:0}, {6:0}), rms {4:F2} m.",
+                    _passes, residual.InsideOff, residual.Inside, residual.MaxAbs, residual.Rms, residual.WorstAt.x, residual.WorstAt.y));
                 if (residual.Inside == 0) { Finish("no texels to shape", preventSuccess: true); return; }
                 if (residual.Done(Tolerance, AllowedOffFraction)) { Finish("target measured"); return; }
                 if (_clock.Elapsed.TotalSeconds >= MaximumSeconds) { Finish("time limit"); return; }

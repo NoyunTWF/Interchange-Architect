@@ -35,7 +35,9 @@ namespace InterchangeArchitect.Build
             if (entities.HasBuffer<Game.Net.SubLane>(edge))
                 foreach (var subLane in entities.GetBuffer<Game.Net.SubLane>(edge, true))
                 {
-                    if ((subLane.m_PathMethods & PathMethod.Bicycle) != 0) bicycles = true;
+                    // Every road lets bicycles share its car lanes (Road and Bicycle on the same lane, the second build run, 27 November
+                    // 2026): only a lane for bicycles alone makes a bike road or a bike path.
+                    if ((subLane.m_PathMethods & PathMethod.Bicycle) != 0 && (subLane.m_PathMethods & PathMethod.Road) == 0) bicycles = true;
                     var lane = subLane.m_SubLane;
                     if (!entities.HasComponent<Game.Net.CarLane>(lane) || entities.HasComponent<MasterLane>(lane)) continue;
                     var flags = entities.GetComponentData<Game.Net.CarLane>(lane).m_Flags;
