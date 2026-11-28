@@ -242,7 +242,14 @@ namespace InterchangeArchitect.Core.Design
             float shrink = standards.LoopRadius / new Standards(1f).LoopRadius;
             float penalty = 0f;
             float2 centre = site.Centre;
-            float reach = real.ReachMax * standards.ConnectorRadius + 60f;
+            // Reach as OpenStreetMap measures it (docs/OSM-TUNING.md): in the median non-loop ramp's tightest radius, plus 60 m.
+            var radii = new List<float>();
+            foreach (var strand in layout.Strands)
+                if ((strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Diagonal) && !float.IsInfinity(strand.Path.MinimumRadius))
+                    radii.Add(strand.Path.MinimumRadius);
+            radii.Sort();
+            float median = radii.Count > 0 ? radii[radii.Count / 2] : standards.ConnectorRadius;
+            float reach = real.ReachMax * median + 60f;
             foreach (var strand in layout.Strands)
             {
                 bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Diagonal;
