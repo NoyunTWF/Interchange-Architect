@@ -58,9 +58,11 @@ namespace InterchangeArchitect.Build
         private const float EndReach = 1f;
 
         private readonly List<Entity> _definitions = new List<Entity>();
+        // What the build joins on purpose: the nodes and edges its pieces end on, and what touches them. The game may change these.
+        private readonly HashSet<Entity> _joined = new HashSet<Entity>();
         private BuildToolSystem _tool;
         private TerrainSystem _terrain;
-        private EntityQuery _temporaryEdges, _temporaries, _refused, _edges, _icons;
+        private EntityQuery _temporaryEdges, _temporaries, _edges;
         private List<PlannedPiece> _pieces;
         private Action<NetBuildReport> _whenDone;
         private int _activationFrame, _emitFrame = -1, _applyFrame = -1, _clearFrame = -1, _lastTemporaryCount = -1, _stableSince, _refusedCount;
@@ -76,8 +78,6 @@ namespace InterchangeArchitect.Build
             _terrain = World.GetOrCreateSystemManaged<TerrainSystem>();
             _temporaryEdges = GetEntityQuery(ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Temp>());
             _temporaries = GetEntityQuery(ComponentType.ReadOnly<Temp>());
-            _icons = GetEntityQuery(ComponentType.ReadOnly<Game.Notifications.Icon>(), ComponentType.ReadOnly<PrefabRef>());
-            _refused = GetEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Error>());
             _edges = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>(), ComponentType.ReadOnly<PrefabRef>() },
@@ -94,6 +94,7 @@ namespace InterchangeArchitect.Build
             _emitFrame = _applyFrame = _clearFrame = _lastTemporaryCount = -1;
             _refusedCount = 0;
             _refusals = _clearReason = "";
+            _joined.Clear();
             try
             {
                 if (_pieces.Count == 0) { Finish("nothing to build"); return; }
@@ -138,12 +139,25 @@ namespace InterchangeArchitect.Build
                     if (count != _lastTemporaryCount) { _lastTemporaryCount = count; _stableSince = frame; }
                     bool settled = frame - _emitFrame >= 2 && count > 0 && frame - _stableSince >= SettleFrames;
                     if (!settled && frame - _emitFrame < MostWaitFrames) return;
-                    _refusedCount = _refused.CalculateEntityCount();
-                    if (_refusedCount > 0)
+                    _refusedCount = TemporaryErrors.Read(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), out _refusals);
+                    bool? verdict = null;
+                    ReviewTemporaries(ref verdict);
+                    if (verdict == false) { Clear(frame, "cleared after review"); return; }
+                    if (_refusedCount > 0 && verdict != true)
                     {
-                        _refusals = ErrorNames();
                         Mod.Logger.Warn($"Interchange Architect roads: the game marked {_refusedCount} temporary pieces with an error ({_refusals}); clearing instead of Apply.");
                         Clear(frame, $"the game refused {_refusedCount} pieces, so nothing was built");
+                        return;
+                    }
+                    // No error, but the game would cut or rebuild a road the plan only passes: a crossing too close to it in height
+                    // becomes a junction, a piece laid along it replaces it.
+                    int changed = TemporaryErrors.Unplanned(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), _joined, out string changes);
+                    if (changed > 0 && verdict != true)
+                    {
+                        _refusedCount += changed;
+                        _refusals = (_refusals.Length > 0 ? _refusals + ", " : "") + "would change " + changes;
+                        Mod.Logger.Warn($"Interchange Architect roads: the game would change {changed} roads the build doesn't join ({changes}); clearing instead of Apply.");
+                        Clear(frame, $"the game would change {changed} roads the plan doesn't join, so nothing was built");
                         return;
                     }
                     // The game's Apply reads each temporary's original without checking it is still there: a road the build
@@ -178,23 +192,10 @@ namespace InterchangeArchitect.Build
             _clearReason = reason;
         }
 
-        /// <summary>The game's own names for the errors on our temporaries, read from its warning icons, with where they are.</summary>
-        private string ErrorNames()
-        {
-            var names = new SortedSet<string>(StringComparer.Ordinal);
-            using (var icons = _icons.ToEntityArray(Allocator.Temp))
-                foreach (var icon in icons)
-                {
-                    var prefab = EntityManager.GetComponentData<PrefabRef>(icon).m_Prefab;
-                    if (!EntityManager.HasComponent<ToolErrorData>(prefab)) continue;
-                    var owner = EntityManager.HasComponent<Owner>(icon) ? EntityManager.GetComponentData<Owner>(icon).m_Owner : Entity.Null;
-                    bool ours = EntityManager.HasComponent<Temp>(icon) || (owner != Entity.Null && EntityManager.Exists(owner) && EntityManager.HasComponent<Temp>(owner));
-                    if (!ours) continue;
-                    var at = EntityManager.GetComponentData<Game.Notifications.Icon>(icon).m_Location;
-                    names.Add($"{EntityManager.GetComponentData<ToolErrorData>(prefab).m_Error} at ({at.x:0}, {at.z:0})");
-                }
-            return string.Join(", ", names);
-        }
+        // Seams for the local test runner (its Dev folder): it reads the temporaries here and may say apply (true) or clear
+        // (false) whatever the game marked, and may change a course before it goes out. A release build has neither.
+        partial void ReviewTemporaries(ref bool? apply);
+        partial void ReviewCourse(ref NetCourse course);
 
         private Entity MissingOriginal()
         {
@@ -234,7 +235,7 @@ namespace InterchangeArchitect.Build
                     m_Flags = CreationFlags.SubElevation,
                 });
                 EntityManager.AddComponent<Updated>(definition);
-                EntityManager.AddComponentData(definition, new NetCourse
+                var course = new NetCourse
                 {
                     m_Curve = curve,
                     m_Length = MathUtils.Length(curve),
@@ -242,7 +243,9 @@ namespace InterchangeArchitect.Build
                     m_Elevation = float2.zero,
                     m_StartPosition = Position(piece.Start, MathUtils.StartTangent(curve), 0f, CoursePosFlags.IsFirst, piece.StartElevation, raised, piece.StartNode),
                     m_EndPosition = Position(piece.End, MathUtils.EndTangent(curve), 1f, CoursePosFlags.IsLast, piece.EndElevation, raised, piece.EndNode),
-                });
+                };
+                ReviewCourse(ref course);
+                EntityManager.AddComponentData(definition, course);
             }
             Mod.Logger.Info($"Interchange Architect roads: emitted {_pieces.Count} courses in one frame.");
             return null;
@@ -267,15 +270,50 @@ namespace InterchangeArchitect.Build
             };
             if (node == 0) return course;
             var target = SiteSnapshot.Unpack(node);
-            // A node gone since the plan: the piece ends beside it rather than on a stranger's node.
-            if (!EntityManager.Exists(target) || EntityManager.HasComponent<Deleted>(target) || !EntityManager.HasComponent<Node>(target))
+            // A node or edge gone since the plan: the piece ends beside it rather than on a stranger's road.
+            bool isNode = EntityManager.Exists(target) && EntityManager.HasComponent<Node>(target);
+            bool isEdge = EntityManager.Exists(target) && EntityManager.HasComponent<Edge>(target) && EntityManager.HasComponent<Curve>(target);
+            if (!(isNode || isEdge) || EntityManager.HasComponent<Deleted>(target))
             {
-                Mod.Logger.Warn("Interchange Architect roads: a road end the build joins has gone; that piece ends beside it instead.");
+                Mod.Logger.Warn("Interchange Architect roads: a road the build joins has gone; that piece ends beside it instead.");
                 return course;
             }
             course.m_Entity = target;
-            course.m_Position = EntityManager.GetComponentData<Node>(target).m_Position;
+            Joins(target);
+            if (isNode)
+            {
+                course.m_Position = EntityManager.GetComponentData<Node>(target).m_Position;
+                return course;
+            }
+            // An edge is split where it passes nearest the piece's end, the way the game's own net tool joins the middle of a road.
+            var road = EntityManager.GetComponentData<Curve>(target).m_Bezier;
+            MathUtils.Distance(road.xz, position.xz, out float along);
+            course.m_SplitPosition = along;
+            course.m_Position = MathUtils.Position(road, along);
             return course;
+        }
+
+        // The game rebuilds round a join: a same-prefab piece carrying straight on merges with the old edge and deletes it, and
+        // splitting an edge replaces the edges on either side too (test city, 27 November 2026). So the joined node or edge, its
+        // nodes and every edge at those nodes may change.
+        // ponytail: one ring round each join; a crossing planned within that ring would slip past the check.
+        private void Joins(Entity target)
+        {
+            var nodes = new List<Entity>();
+            if (EntityManager.HasComponent<Node>(target)) nodes.Add(target);
+            else
+            {
+                var ends = EntityManager.GetComponentData<Edge>(target);
+                nodes.Add(ends.m_Start);
+                nodes.Add(ends.m_End);
+            }
+            _joined.Add(target);
+            foreach (var node in nodes)
+            {
+                _joined.Add(node);
+                if (!EntityManager.HasBuffer<ConnectedEdge>(node)) continue;
+                foreach (var connected in EntityManager.GetBuffer<ConnectedEdge>(node, true)) _joined.Add(connected.m_Edge);
+            }
         }
 
         /// <summary>For each piece, an edge of its prefab with its two ends where the piece's are; the counts and the edges go in the report.</summary>
