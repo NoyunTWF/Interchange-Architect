@@ -37,6 +37,7 @@ namespace InterchangeArchitect
             // The builders hand their Apply to the build tool in the same frame, so they update just before it.
             Register("road builder", () => updateSystem.UpdateBefore<Build.NetBuildSystem, Build.BuildToolSystem>(SystemUpdatePhase.ToolUpdate));
             Register("removal", () => updateSystem.UpdateBefore<Build.RemoveBuildSystem, Build.BuildToolSystem>(SystemUpdatePhase.ToolUpdate));
+            Register("ground shaping", () => updateSystem.UpdateAt<Build.TerrainBuildSystem>(SystemUpdatePhase.ToolUpdate));
             Register("the interchange tool", () => updateSystem.UpdateAt<InterchangeToolSystem>(SystemUpdatePhase.ToolUpdate));
             Register("the tool hotkey", () => updateSystem.UpdateAt<ToolHotkeySystem>(SystemUpdatePhase.ToolUpdate));
             Register("the preview", () => updateSystem.UpdateAt<InterchangePreviewSystem>(SystemUpdatePhase.Rendering));

@@ -7,8 +7,7 @@
 
 A Cities: Skylines II mod that designs and builds a highway interchange for you.
 
-> **In development.** This version can draw an area and find the open road ends inside it. It doesn't design or build
-> interchanges yet, and it isn't on Paradox Mods.
+> **In development.** It designs, builds and removes interchanges in a test city, and isn't on Paradox Mods yet.
 
 ## The idea
 
@@ -27,13 +26,28 @@ ends with engineering rules and a score, shows it as a preview, and builds it wi
 Named types such as trumpet, parclo, cloverleaf, turbine and stack will only describe what the planner found; you don't pick
 one from a list.
 
-## What works now
+## How to use it
 
 1. Open the tool with **Ctrl+Shift+J** or its button in the toolbar.
-2. Click corners on the map, then click the first corner to close the area. Drag a corner or the middle of an edge to
-   reshape it, right-click a corner to remove it, **Ctrl+Z** to undo, **Esc** to clear the area and again to close the tool.
-3. The panel says how many open road ends are in the area, and the map marks each one: green where traffic comes in,
-   orange where it goes out, blue where it does both. The details of each end go to `InterchangeArchitect.log`.
+2. Click corners on the map round the open ends of the roads to join, then click the first corner to close the area. Drag a
+   corner or the middle of an edge to reshape it, right-click a corner to remove it, **Ctrl+Z** to undo, **Esc** to clear the
+   area and again to close the tool.
+3. The panel says what it found, for example "8 open ends: two highways crossing at 72°", and the map marks each end: green
+   where traffic comes in, orange where it goes out, blue where it does both.
+4. A moment later the design appears on the map, every piece at its planned height and coloured by level, with a ring where
+   two roads cross, a line under each pillar and the ground it will reshape. The panel names it ("Turbine", "Trumpet",
+   "Diamond") and says why it was chosen. **Next design** shows the next best.
+5. **Priority** says what matters most (Balanced, Traffic flow, Looks, Compact, Cheapest, Low profile, Quiet, Fits the land,
+   Room to grow, Safety), **Size** goes from compact to full real-world lengths, and **Shape the ground** cuts and fills so
+   ramps sit on the ground instead of tall bridges. Each change designs again.
+6. **Build**. The ground is shaped first, then every road goes in at once through the game's own road tools. If the game
+   refuses any part, nothing is built and the panel says what and where. Afterwards the panel reports what it checked:
+   every piece built, no ramp joined to a road it should cross, every crossing high enough, every way through drivable.
+7. **Remove last interchange** takes away exactly what the build made, puts your road ends back as they were, and puts the
+   ground back.
+
+If your highways are Road Builder roads and Road Builder is installed, the ramps are made in the same style. If you use the
+Traffic mod, the panel warns you when building would reset lane connections you set on those road ends.
 
 ## Found a bug?
 
@@ -69,7 +83,7 @@ installed under `D:\Steam`, point the build at it:
 | Folder | What's in it |
 |---|---|
 | `src/InterchangeArchitect.Core` | The planner: pure C#, no game types, so it runs and is tested outside the game |
-| `src/InterchangeArchitect` | The mod: the tool, the preview, the build plumbing and the settings |
+| `src/InterchangeArchitect` | The mod: the tool, the preview, the build and its checks, removal and the settings |
 | `src/InterchangeArchitect.UI` | The panel: React and TypeScript, bundled for the game's UI |
 | `tools` | The Paradox Mods publishing script |
 

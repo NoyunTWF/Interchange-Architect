@@ -41,6 +41,18 @@ namespace InterchangeArchitect.Settings
         [SettingsUIHidden] public float PanelY { get; set; }
         [SettingsUIHidden] public bool PanelCollapsed { get; set; }
 
+        // What the planner favours, how long its ramps run and whether it reshapes the ground: set from the panel, where the
+        // plan they change is on show, so not on the Options page.
+        [SettingsUIHidden] public Core.Priority Priority { get; set; }
+
+        /// <summary>0 Compact … 1 Realistic.</summary>
+        [SettingsUIHidden] public float Size { get; set; }
+
+        [SettingsUIHidden] public bool ShapeGround { get; set; }
+
+        /// <summary>The settings a plan depends on, as one string: a plan made under another one is stale.</summary>
+        public string PlanSignature() => Priority + "|" + Size.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + ShapeGround;
+
         [Exclude]
         [SettingsUIButton]
         [SettingsUISection(Section, HelpGroup)]
@@ -58,6 +70,9 @@ namespace InterchangeArchitect.Settings
         {
             PanelX = PanelY = -1f;
             PanelCollapsed = false;
+            Priority = Core.Priority.Balanced;
+            Size = 0.5f;
+            ShapeGround = true;
         }
 
         /// <summary>

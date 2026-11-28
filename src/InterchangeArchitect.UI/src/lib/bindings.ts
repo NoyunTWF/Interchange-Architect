@@ -20,15 +20,17 @@ export function useToolState() {
     return useMemo(() => readState(raw), [raw]);
 }
 
-export type Action = "toggleTool" | "close" | "clearArea" | "undo";
-export type TextTrigger = "openLink";
-export type ToggleTrigger = "setPanelCollapsed";
+export type Action = "toggleTool" | "close" | "clearArea" | "undo" | "build" | "removeLast" | "nextDesign";
+export type TextTrigger = "openLink" | "setPriority";
+export type ToggleTrigger = "setPanelCollapsed" | "setShapeGround";
+export type NumberTrigger = "setSize";
 export type PlaceTrigger = "setPanelPlace";
 export function act(name: Action): void;
 export function act(name: TextTrigger, value: string): void;
 export function act(name: ToggleTrigger, value: boolean): void;
+export function act(name: NumberTrigger, value: number): void;
 export function act(name: PlaceTrigger, x: number, y: number): void;
-export function act(name: Action | TextTrigger | ToggleTrigger | PlaceTrigger, value?: string | boolean | number, second?: number): void {
+export function act(name: Action | TextTrigger | ToggleTrigger | NumberTrigger | PlaceTrigger, value?: string | boolean | number, second?: number): void {
     try {
         if (value === undefined) trigger(GROUP, name);
         else if (second !== undefined) trigger(GROUP, name, value, second);
@@ -37,7 +39,7 @@ export function act(name: Action | TextTrigger | ToggleTrigger | PlaceTrigger, v
 }
 
 /** The game's own UI sounds, through its audio binding; silent when the binding is missing. */
-export function playSound(sound: "hover-item" | "select-item"): void {
+export function playSound(sound: "hover-item" | "select-item" | "toggle-on" | "toggle-off"): void {
     try { trigger("audio", "playSound", sound, 1); }
     catch { /* no audio binding */ }
 }
