@@ -102,6 +102,9 @@ namespace InterchangeArchitect.Core.Design
 
             /// <summary>How the fans of highway legs beyond the core turn left (None: no fans, spurs instead).</summary>
             public FanStyle Style;
+
+            /// <summary>The last resort: the core interchange alone, every highway leg beyond it reported.</summary>
+            public bool CoreOnly;
             public bool Hub => Through >= 0;
         }
 
@@ -221,6 +224,13 @@ namespace InterchangeArchitect.Core.Design
                 best = hubs[0];
                 for (int i = 1; i < hubs.Count && best.Alternatives.Count < CoreDesigns - 1; i++)
                     if (hubs[i].DesignKey != best.DesignKey) best.Alternatives.Add(hubs[i]);
+            }
+            // Nothing fitted round the core: the core alone, with the highways beyond it reported.
+            // (The core's designs are only solved, not built: the first few in score order, until one passes every rule.)
+            for (int i = 0; best == null && core != null && i < core.Solved.Count && i < 6; i++)
+            {
+                best = Build(site, core, new Variant { Core = core.Solved[i], CoreOnly = true }, weights, cancel, out string coreOnly);
+                failure = failure ?? coreOnly;
             }
             plan.DesignsTried = tried + (core?.Solved.Count ?? 0);
             plan.DesignsPassed = core?.Solved.Count ?? 0;
@@ -446,7 +456,8 @@ namespace InterchangeArchitect.Core.Design
             var design = variant.Core;
             var dropped = new Dictionary<(int, int), string>();
             var retries = new Dictionary<(int, int), int>();
-            for (int round = 0; round <= MostDrops; round++)
+            int rounds = MostDrops;
+            for (int round = 0; round <= rounds; round++)
             {
                 cancel.ThrowIfCancellationRequested();
                 // Late rounds leave a ramp out at once rather than trying it again elsewhere.
@@ -500,7 +511,7 @@ namespace InterchangeArchitect.Core.Design
                 Note($"   rules {timer.ElapsedMilliseconds} ms, {built.Pieces.Count} pieces");
                 if (broken.Count == 0) return built;
                 var guilty = Latest(attempt, null, culprits);
-                if (guilty == null) { why = broken[0]; return null; }
+                if (guilty == null) { why = broken[0]; Note("   core breaks: " + broken[0]); return null; }
                 Drop(attempt, guilty, dropped, broken[0], retries);
             }
             why = "too many links had to be left out";
@@ -531,6 +542,13 @@ namespace InterchangeArchitect.Core.Design
             // Highways the interchange doesn't take: a fan of ramps of their own (a fifth or sixth leg), else they join the
             // nearest highway's approach by spurs (the last resort).
             if (!attempt.Hub && design != null) Crowd(site, attempt, used);
+            if (variant.CoreOnly)
+                foreach (var leg in site.Legs)
+                    if (leg.Class == LegClass.Highway && !used.Contains(leg))
+                    {
+                        used.Add(leg);
+                        if (!attempt.Left.ContainsKey(leg)) attempt.Left[leg] = "its ramps don't fit beside the interchange's within five levels; draw a bigger area or a separate one for it";
+                    }
             if (!attempt.Hub && variant.Style != FanStyle.None) Fans(site, attempt, used, dropped, retries, variant.Style);
             if (!attempt.Hub) Spurs(site, attempt, used, dropped);
 
