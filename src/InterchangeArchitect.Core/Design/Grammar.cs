@@ -207,7 +207,13 @@ namespace InterchangeArchitect.Core.Design
         {
             var standards = layout.Standards;
             var path = layout.Through(from, to, Role.Mainline, standards.MainlineRadius, Standards.MinimumRadius(Role.Mainline) * 0.5f);
-            if (path == null) return null;
+            return path == null ? null : MainlineAlong(layout, from, to, path, corridor);
+        }
+
+        /// <summary>A main line between two carriageways along a path already found (a network's highway link).</summary>
+        internal static Strand MainlineAlong(Layout layout, Carriageway from, Carriageway to, Path path, int corridor)
+        {
+            var standards = layout.Standards;
             var strand = layout.AddStrand(Role.Mainline, path, layout.EndNode(from), layout.EndNode(to), from.Lanes, OneWayWidth(from), CarriagePrefab(from), corridor);
             strand.EndPrefab = CarriagePrefab(to);
             strand.SplitStart = from.Approach?.Length ?? 0f;
@@ -699,6 +705,7 @@ namespace InterchangeArchitect.Core.Design
                 r0.In.Lanes + r0.Out.Lanes, end0.Width > 0f ? end0.Width : 8f + 4f * (r0.In.Lanes + r0.Out.Lanes - 2), r0.Prefab, 1);
             crossroad.EndPrefab = r1.Prefab;
             crossroad.TwoWay = true;
+            crossroad.Class = Modes.Of(end0);
             crossroad.Grade = standards.Grade(Role.Crossroad);
 
             // Where the crossroad crosses each carriageway.

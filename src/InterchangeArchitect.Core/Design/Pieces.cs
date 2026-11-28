@@ -37,7 +37,7 @@ namespace InterchangeArchitect.Core.Design
                 nodeJoint[node.Id] = plan.Joints.Count;
                 plan.Joints.Add(new PlanJoint
                 {
-                    Position = site.ToWorld(new float3(node.Position.x, height, node.Position.y)), Kind = (JointKind)(int)node.Kind,
+                    Position = site.ToWorld(new float3(node.Position.x, height, node.Position.y)), Kind = node.Kind == NodeKind.Junction ? JointKind.Junction : (JointKind)(int)node.Kind,
                     End = node.End, Node = node.GameNode, Elevation = height - GroundAt(node.Position),
                 });
             }
@@ -186,7 +186,7 @@ namespace InterchangeArchitect.Core.Design
             bool elevated = false;
             for (int k = 0; k < strand.Points.Length; k++)
                 if (strand.Stations[k] >= a - 0.1f && strand.Stations[k] <= b + 0.1f && elevation[k] > 0.75f) elevated = true;
-            float longest = elevated ? Standards.MaximumElevatedPiece : Standards.MaximumGroundPiece;
+            float longest = elevated ? Modes.LongestRaisedPiece(strand.Class) : Standards.MaximumGroundPiece;
             float turn = math.abs(strand.Path.TurnBetween(a, b));
             int pieces = math.max(1, (int)math.max(math.ceil((b - a) / (longest - 0.5f)), math.ceil(turn / MaximumTurn)));
             float previous = a;
@@ -221,7 +221,9 @@ namespace InterchangeArchitect.Core.Design
             bool split = (strand.SplitStart > 0f && mid < strand.SplitStart) || (strand.SplitEnd > 0f && mid > strand.Path.Length - strand.SplitEnd);
             int lanes = strand.LanesAt(mid);
             string prefab;
-            if (strand.Role == Role.Crossroad) prefab = mid < strand.Path.Length * 0.5f ? strand.Prefab : strand.EndPrefab;
+            // A street, path or track keeps its ends' own prefab (bus and bike lanes run on through it), changing half way.
+            if (strand.Role == Role.Crossroad || strand.Role == Role.Street || strand.Role == Role.Path || strand.Role == Role.Track)
+                prefab = mid < strand.Path.Length * 0.5f ? strand.Prefab : strand.EndPrefab;
             else if (strand.Role == Role.Mainline || strand.Role == Role.Trunk)
                 prefab = lanes == strand.Lanes && mid < strand.Path.Length * 0.5f ? strand.Prefab
                     : lanes == strand.LanesAt(strand.Path.Length) && mid >= strand.Path.Length * 0.5f ? strand.EndPrefab : Layout.OneWayPrefab(lanes);
@@ -233,7 +235,7 @@ namespace InterchangeArchitect.Core.Design
                 StartControl = site.ToWorld(new float3(c0.x, math.lerp(y0, y1, 1f / 3f), c0.y)),
                 EndControl = site.ToWorld(new float3(c1.x, math.lerp(y0, y1, 2f / 3f), c1.y)),
                 StartElevation = math.max(0f, start.Elevation), EndElevation = math.max(0f, end.Elevation),
-                StartNode = start.Node, EndNode = end.Node,
+                StartNode = start.Node, EndNode = end.Node, Class = strand.Class,
             };
             // The build forces every end over 0.75 m elevated (NetBuildSystem), so that is what makes a piece a bridge.
             piece.Elevated = math.max(piece.StartElevation, piece.EndElevation) > 0.75f;

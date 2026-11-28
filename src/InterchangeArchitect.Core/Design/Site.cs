@@ -42,6 +42,7 @@ namespace InterchangeArchitect.Core.Design
         public float2 Heading;
         public bool Highway;
         public bool TwoWay;
+        public LegClass Class;
 
         /// <summary>A two-way road kept two-way through the interchange (a service interchange's crossroad).</summary>
         public bool KeptTwoWay;
@@ -84,6 +85,14 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>A 4-leg site's shared parts (set by the search before designs are solved).</summary>
         internal Grammar.FourLegParts FourLegs;
+        /// <summary>Ends to read (null: all): a network plans its interchange on the highway ends alone.</summary>
+        public bool[] Include;
+
+        /// <summary>
+        /// Reading a network: paths and tracks (no driving lanes) are two-way legs too, and every leg but a highway's stays
+        /// two-way (streets, paths and tracks are joined as they are, not split into one-way halves).
+        /// </summary>
+        public bool Network;
         private readonly float flatGround;
         public readonly float2 BoundaryMinimum, BoundaryMaximum;
 
@@ -142,12 +151,13 @@ namespace InterchangeArchitect.Core.Design
             var ends = Request.Ends;
             var used = new bool[ends.Length];
             var candidates = new List<(float Cost, int In, int Out)>();
+            bool Skip(int index) => ends[index] == null || (Include != null && (index >= Include.Length || !Include[index]));
             for (int a = 0; a < ends.Length; a++)
             {
-                if (ends[a] == null || !(ends[a].LanesIn > 0 && ends[a].LanesOut == 0)) continue;
+                if (Skip(a) || !(ends[a].LanesIn > 0 && ends[a].LanesOut == 0)) continue;
                 for (int b = 0; b < ends.Length; b++)
                 {
-                    if (ends[b] == null || !(ends[b].LanesOut > 0 && ends[b].LanesIn == 0)) continue;
+                    if (Skip(b) || !(ends[b].LanesOut > 0 && ends[b].LanesIn == 0) || Modes.Of(ends[a]) != Modes.Of(ends[b])) continue;
                     float2 headingA = math.normalizesafe(Canonical(ends[a].Direction.xz)), headingB = math.normalizesafe(Canonical(ends[b].Direction.xz));
                     float angle = math.degrees(math.acos(math.clamp(math.dot(headingA, headingB), -1f, 1f)));
                     float2 mean = math.normalizesafe(headingA + headingB);
@@ -167,9 +177,9 @@ namespace InterchangeArchitect.Core.Design
             }
             for (int index = 0; index < ends.Length; index++)
             {
-                if (used[index] || ends[index] == null) continue;
+                if (used[index] || Skip(index)) continue;
                 var end = ends[index];
-                if (end.LanesIn > 0 && end.LanesOut > 0) { used[index] = true; AddTwoWay(index); }
+                if ((end.LanesIn > 0 && end.LanesOut > 0) || (Network && Modes.FamilyOf(Modes.Of(end)) != Family.Motor)) { used[index] = true; AddTwoWay(index); }
                 else if (end.LanesIn + end.LanesOut > 0)
                     Messages.Add(string.Format(CultureInfo.InvariantCulture,
                         "The one-way road ending at ({0:0}, {1:0}) has no partner going the other way, so it is left out.", end.Position.x, end.Position.z));
@@ -183,7 +193,10 @@ namespace InterchangeArchitect.Core.Design
             Classify();
             Centre = FindCentre();
             foreach (var leg in Legs)
+            {
+                if (Network && leg.Class != LegClass.Highway) leg.KeptTwoWay = leg.TwoWay;
                 if (leg.TwoWay && !leg.KeptTwoWay) SplitTwoWay(leg);
+            }
         }
 
         private Carriageway Carriage(int index, bool inbound)
@@ -208,13 +221,14 @@ namespace InterchangeArchitect.Core.Design
             leg.Mouth = (leg.In.Node + leg.Out.Node) * 0.5f;
             leg.Heading = math.normalizesafe(leg.In.Heading - leg.Out.Heading);
             leg.Highway = Request.Ends[inbound].Highway && Request.Ends[outbound].Highway;
+            leg.Class = Modes.Of(Request.Ends[inbound]);
             Legs.Add(leg);
         }
 
         private void AddTwoWay(int index)
         {
             var end = Request.Ends[index];
-            var leg = new Leg { In = Carriage(index, true), Out = Carriage(index, false), TwoWay = true, Highway = end.Highway };
+            var leg = new Leg { In = Carriage(index, true), Out = Carriage(index, false), TwoWay = true, Highway = end.Highway, Class = Modes.Of(end) };
             leg.Mouth = leg.In.Node;
             leg.Heading = leg.In.Heading;
             // Each half is as wide as a one-way road of its lanes (the game's two-way highway is as wide as its one-way of all its lanes).

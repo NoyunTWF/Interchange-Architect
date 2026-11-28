@@ -4,6 +4,12 @@ using Unity.Mathematics;
 namespace InterchangeArchitect.Core
 {
     /// <summary>
+    /// What an open end carries. Each class keeps its own rules: highways meet only highways (and roads at a service
+    /// interchange), paths join paths, tracks join their own kind of track and are only ever crossed by anything else.
+    /// </summary>
+    public enum LegClass { Unknown, Highway, Arterial, Local, BusRoad, BikeRoad, Path, BikePath, Train, Tram, Subway }
+
+    /// <summary>
     /// The end of a road with nothing joined to it: where an interchange can connect. Plain data, copied from the game on the
     /// main thread, so the planner can read it on any thread.
     /// </summary>
@@ -42,5 +48,11 @@ namespace InterchangeArchitect.Core
         public int LanesOut;
 
         public bool OneWay => LanesIn == 0 || LanesOut == 0;
+
+        /// <summary>
+        /// What the end carries, as the game side reads it from the prefab (paths and tracks have no driving lanes, so their
+        /// lane counts stay 0). Unknown lets the planner tell from <see cref="Highway"/>, the prefab's name, lanes and width.
+        /// </summary>
+        public LegClass Class;
     }
 }

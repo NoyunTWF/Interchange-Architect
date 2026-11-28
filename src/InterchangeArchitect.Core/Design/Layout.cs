@@ -5,7 +5,7 @@ using Unity.Mathematics;
 
 namespace InterchangeArchitect.Core.Design
 {
-    internal enum NodeKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange }
+    internal enum NodeKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange, Junction }
 
     internal sealed class LayoutNode
     {
@@ -53,6 +53,9 @@ namespace InterchangeArchitect.Core.Design
 
         public int Movement = -1;
         public float Grade, DesignRadius;
+
+        /// <summary>What the road carries (its pieces' class).</summary>
+        public LegClass Class = LegClass.Highway;
 
         // Sampled every few metres once the layout is done.
         public float2[] Points;
@@ -287,6 +290,20 @@ namespace InterchangeArchitect.Core.Design
             return node;
         }
 
+        /// <summary>
+        /// An at-grade junction where two roads cross: one node, hosted by the first, that both break at (the game builds the
+        /// crossing there). Their profiles meet at its height.
+        /// </summary>
+        public LayoutNode Junction(Strand host, float hostStation, Strand other, float otherStation)
+        {
+            var node = AddNode(NodeKind.Junction, host.Path.PointAt(hostStation), host.Id, hostStation);
+            var attachments = other.Attachments;
+            int at = 0;
+            while (at < attachments.Count && attachments[at].Station < otherStation) at++;
+            attachments.Insert(at, (otherStation, node.Id, NodeKind.Junction));
+            return node;
+        }
+
         /// <summary>The open end's node for a carriageway, shared by both halves of a two-way end.</summary>
         public int EndNode(Carriageway carriage)
         {
@@ -347,7 +364,7 @@ namespace InterchangeArchitect.Core.Design
             return null;
         }
 
-        private static readonly (int, int)[] AllKinds = { (1, 1), (-1, -1), (1, -1), (-1, 1) };
+        internal static readonly (int, int)[] AllKinds = { (1, 1), (-1, -1), (1, -1), (-1, 1) };
 
         // ── ramps ──
 
@@ -705,6 +722,16 @@ namespace InterchangeArchitect.Core.Design
             if (spec.End.Kind == AnchorKind.Entry && !Spacing(spec.End.Host, end.Station, false, isLoop, end.Lead)) return "too close to another ramp";
             if (spec.Start.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.Start.Host, start)) return "too close to another junction";
             if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end)) return "too close to another junction";
+            return Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings);
+        }
+
+        /// <summary>
+        /// Why a road along this path can't be built among the roads already placed, or null; counts the roads it crosses.
+        /// Within the leads at either end it may lie beside the roads sharing its nodes (or hosting them).
+        /// </summary>
+        public string Clear(Path path, float halfWidth, int startNode, int startHost, float startLead, int endNode, int endHost, float endLead, out int crossings)
+        {
+            crossings = 0;
             var points = path.Sample(Step, out var stations);
             int count = points.Length;
             float length = path.Length;
@@ -719,8 +746,6 @@ namespace InterchangeArchitect.Core.Design
                     if (Plan.Contains(obstacle.Points, points[i])) return obstacle.Kind == ObstacleKind.Water ? "it would run through water" : "it would run through a building";
             }
 
-            int startNode = spec.Start.Node, endNode = spec.End.Node;
-            int startHost = spec.Start.Host, endHost = spec.End.Host;
             var crossingsAt = new List<(float Station, float Window)>();
             var close = new List<int>();
             var closeRole = new List<Role>();
@@ -729,7 +754,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 near.Clear();
                 index.Within((points[i] + points[i + 1]) * 0.5f, reach + Step, near);
-                bool exemptStart = stations[i] <= start.Lead + Step, exemptEnd = stations[i] >= length - end.Lead - Step;
+                bool exemptStart = stations[i] <= startLead + Step, exemptEnd = stations[i] >= length - endLead - Step;
                 bool isClose = false;
                 var role = Role.Mainline;
                 for (int n = 0; n < near.Count; n++)

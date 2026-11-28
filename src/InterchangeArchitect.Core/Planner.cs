@@ -32,6 +32,12 @@ namespace InterchangeArchitect.Core
         Crossroad,
         /// <summary>A collector-distributor road: beside a main line, it takes the ramps' exits and entries off it (Caltrans F-4).</summary>
         Collector,
+        /// <summary>An ordinary road joining road ends of a network at grade (junctions where it meets other streets).</summary>
+        Street,
+        /// <summary>A pedestrian or bike path; over a highway it is a footbridge.</summary>
+        Path,
+        /// <summary>A train, tram or subway track: joins only its own kind and is grade-separated from everything else.</summary>
+        Track,
     }
 
     public enum ObstacleKind { Road, Rail, Building, Water }
@@ -101,7 +107,8 @@ namespace InterchangeArchitect.Core
         public uint Seed;
     }
 
-    public enum JointKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange, Joint }
+    /// <summary>Junction: an at-grade crossing or T of streets or paths, every road through it breaking there.</summary>
+    public enum JointKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange, Joint, Junction }
 
     /// <summary>A node of the plan: where pieces meet. Pieces meeting here carry its exact position, so the game merges them.</summary>
     public sealed class PlanJoint
@@ -157,6 +164,16 @@ namespace InterchangeArchitect.Core
         /// and deletes that edge (GAME-FACTS 9): removing it later must split the merged edge back at the old node.
         /// </summary>
         public bool MergesWithEnd;
+
+        /// <summary>What the piece carries: a highway's ramps are Highway; streets, paths and tracks their ends' class.</summary>
+        public LegClass Class = LegClass.Highway;
+    }
+
+    /// <summary>An open end the plan leaves as it is, and why.</summary>
+    public sealed class UnconnectedEnd
+    {
+        public int End;
+        public string Reason = "";
     }
 
     /// <summary>The ground the build shapes: a target height per texel, NaN where it stays as it is.</summary>
@@ -172,6 +189,9 @@ namespace InterchangeArchitect.Core
     {
         /// <summary>What the player should know; failures land here too, never as exceptions.</summary>
         public readonly List<string> Messages = new List<string>();
+
+        /// <summary>Open ends the plan doesn't join, each with the reason (also in <see cref="Messages"/>).</summary>
+        public readonly List<UnconnectedEnd> Unconnected = new List<UnconnectedEnd>();
 
         public readonly List<Movement> Movements = new List<Movement>();
         public readonly List<PlannedPiece> Pieces = new List<PlannedPiece>();
