@@ -794,10 +794,8 @@ namespace InterchangeArchitect.Core.Design
             foreach (var leg in site.Legs)
             {
                 if (leg.Class != LegClass.Highway || used.Contains(leg) || leg.KeptTwoWay) continue;
-                // The nearest highway already built: a road in that starts at an open end and one out that ends at one.
-                Strand roadIn = null, roadOut = null;
-                Leg host = null;
-                float best = float.MaxValue;
+                // The highways already built, nearest first: each a road in that starts at an open end and one out that ends at one.
+                var hosts = new List<(float Distance, Leg Leg, Strand In, Strand Out)>();
                 foreach (var other in site.Legs)
                 {
                     if (other == leg || other.Class != LegClass.Highway || !used.Contains(other)) continue;
@@ -810,33 +808,64 @@ namespace InterchangeArchitect.Core.Design
                         if (start.Kind == NodeKind.OpenEnd && start.End == other.In.End) a = strand;
                         if (end.Kind == NodeKind.OpenEnd && end.End == other.Out.End) b = strand;
                     }
-                    float distance = math.distance(leg.Mouth, other.Mouth);
-                    if (a != null && b != null && distance < best) { best = distance; roadIn = a; roadOut = b; host = other; }
+                    if (a != null && b != null) hosts.Add((math.distance(leg.Mouth, other.Mouth), other, a, b));
                 }
-                if (host == null) continue;
+                hosts.Sort((x, y) => x.Distance.CompareTo(y.Distance));
                 string words = "the highway from the " + Compass(site, leg);
-                var onto = new RampSpec { Name = words + " onto the highway from the " + Compass(site, host), Form = RampForm.Direct, Role = Role.Direct,
-                    Radius = standards.ConnectorRadius, Lanes = 1, CrossingCost = 400f };
-                onto.Start = Anchor.OpenEnd(leg.In);
-                onto.End = Anchor.Entry(roadIn.Id, roadIn.SplitStart + 30f, roadIn.Path.Length * 0.45f);
-                var off = new RampSpec { Name = "the highway to the " + Compass(site, host) + " off to the " + Compass(site, leg), Form = RampForm.Direct, Role = Role.Direct,
-                    Radius = standards.ConnectorRadius, Lanes = 1, CrossingCost = 400f };
-                off.Start = Anchor.Exit(roadOut.Id, roadOut.Path.Length * 0.55f, roadOut.Path.Length - roadOut.SplitEnd - 30f);
-                off.End = Anchor.OpenEnd(leg.Out);
-                var link = new Link { From = leg, Words = words, Key = -6 };
-                foreach (var spec in new[] { onto, off })
+                string why = null;
+                if (dropped.ContainsKey((leg.In.End, -6))) continue;
+                // Both halves or neither: a spur that only goes one way would leave the other half a dead end. Each host is
+                // tried with the near stretch of its roads first, then the whole of them.
+                foreach (var (_, host, roadIn, roadOut) in hosts)
                 {
-                    if (dropped.ContainsKey((leg.In.End, -6))) break;
-                    var placed = layout.Place(spec);
-                    if (placed == null) { attempt.LeftOut.Add("Left out: " + spec.Name + ". " + Sentence(layout.Failure ?? "it doesn't fit")); layout.Failure = null; continue; }
-                    placed.Class = LegClass.Highway;
-                    link.Strands.Add(placed.Id);
+                    Strand placedOn = null, placedOff = null;
+                    // Onto the host's road in before the interchange's first exit off it, so its traffic can take every
+                    // ramp; off its road out after the last entry onto it, so every ramp's traffic can reach it.
+                    float firstExit = roadIn.Path.Length, lastEntry = 0f;
+                    foreach (var attachment in roadIn.Attachments) if (attachment.Kind == NodeKind.Diverge) firstExit = math.min(firstExit, attachment.Station);
+                    foreach (var attachment in roadOut.Attachments) if (attachment.Kind == NodeKind.Merge) lastEntry = math.max(lastEntry, attachment.Station);
+                    // Failing that (the core's ramps start too near the ends to weave with), anywhere along them: the ways it can't
+                    // reach then are listed as left out.
+                    foreach (var (reach, limited) in new[] { (0.9f, true), (0.45f, false), (0.9f, false) })
+                    {
+                        if (placedOn == null)
+                        {
+                            var onto = new RampSpec { Name = words + " onto the highway from the " + Compass(site, host), Form = RampForm.Direct, Role = Role.Direct,
+                                Radius = standards.ConnectorRadius, Lanes = 1, CrossingCost = 400f };
+                            onto.Start = Anchor.OpenEnd(leg.In);
+                            onto.End = Anchor.Entry(roadIn.Id, roadIn.SplitStart + 30f, limited ? math.min(roadIn.Path.Length * reach, firstExit) : roadIn.Path.Length * reach);
+                            placedOn = layout.Place(onto);
+                            if (placedOn == null) { why = layout.Failure; layout.Failure = null; }
+                        }
+                        if (placedOff == null)
+                        {
+                            var off = new RampSpec { Name = "the highway to the " + Compass(site, host) + " off to the " + Compass(site, leg), Form = RampForm.Direct, Role = Role.Direct,
+                                Radius = standards.ConnectorRadius, Lanes = 1, CrossingCost = 400f };
+                            off.Start = Anchor.Exit(roadOut.Id, limited ? math.max(roadOut.Path.Length * (1f - reach), lastEntry) : roadOut.Path.Length * (1f - reach), roadOut.Path.Length - roadOut.SplitEnd - 30f);
+                            off.End = Anchor.OpenEnd(leg.Out);
+                            placedOff = layout.Place(off);
+                            if (placedOff == null) { why = layout.Failure; layout.Failure = null; }
+                        }
+                    }
+                    if (placedOn == null || placedOff == null)
+                    {
+                        // ponytail: a half-placed spur stays in the layout unused; the levels and rules see it. Rebuilding the
+                        // layout without it is the upgrade if it ever gets in the way.
+                        if (placedOn != null || placedOff != null) { why = "only one of its two slip roads fits"; attempt.LeftOut.Add("Left out: " + words + ". Only one of its two slip roads onto the highway from the " + Compass(site, host) + " fits."); }
+                        if (placedOn != null || placedOff != null) break;
+                        continue;
+                    }
+                    placedOn.Class = placedOff.Class = LegClass.Highway;
+                    var link = new Link { From = leg, Words = words, Key = -6 };
+                    link.Strands.Add(placedOn.Id);
+                    link.Strands.Add(placedOff.Id);
+                    used.Add(leg);
+                    attempt.Links.Add(link);
+                    attempt.LeftOut.Add("Left out: between " + words + " and the highway from the " + Compass(site, host)
+                        + ". They share that highway's approach; a ramp between them would need a loop back, and nobody drives it.");
+                    break;
                 }
-                if (link.Strands.Count == 0) continue;
-                used.Add(leg);
-                attempt.Links.Add(link);
-                attempt.LeftOut.Add("Left out: between " + words + " and the highway from the " + Compass(site, host)
-                    + ". They share that highway's approach; a ramp between them would need a loop back, and nobody drives it.");
+                if (!used.Contains(leg) && why != null) attempt.Left[leg] = Sentence(why).TrimEnd('.').ToLowerInvariant();
             }
         }
 
@@ -1410,7 +1439,7 @@ namespace InterchangeArchitect.Core.Design
                 Leg a = legOf[from], b = legOf[to];
                 if (attempt.Left.ContainsKey(a) || attempt.Left.ContainsKey(b) || !said.Add((a.Index, b.Index))) continue;
                 lines.Add("Left out: from the " + Words(a.Class) + " from the " + Compass(site, a) + " to the " + Words(b.Class) + " to the " + Compass(site, b)
-                    + ". A slip road it would need didn't fit; the other ways through still serve both roads.");
+                    + ". No way through joins them: the ramps that would don't fit beside the others.");
             }
         }
 
