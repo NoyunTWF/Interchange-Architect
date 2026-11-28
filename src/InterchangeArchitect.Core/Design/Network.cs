@@ -273,7 +273,13 @@ namespace InterchangeArchitect.Core.Design
             plan.Unconnected.AddRange(best.Unconnected);
             plan.LeftOut.AddRange(best.LeftOut);
             plan.Alternatives.AddRange(best.Alternatives);
-            plan.SummaryLine = string.Format(CultureInfo.InvariantCulture, "{0}, {1}: {2}.", ends, Planner.Count(plan.Movements.Count, "way") + " through", plan.Label);
+            plan.SummaryLine = Search.Summary(ends, plan);
+            // Next design shows an alternative's own text, so each carries the site's messages and its own summary.
+            foreach (var alternative in plan.Alternatives)
+            {
+                alternative.SummaryLine = Search.Summary(ends, alternative);
+                alternative.Messages.InsertRange(0, site.Messages);
+            }
         }
 
         // ── the interchange ──
@@ -831,11 +837,11 @@ namespace InterchangeArchitect.Core.Design
                     float radius = connector ? standards.ConnectorRadius : Modes.DesignRadius(a.Class, standards);
                     float least = connector ? Standards.MinimumRadius(Role.Direct) : Modes.LeastRadius(a.Class);
                     paths[k] = layout.Through(from, to, role, radius, least);
-                    float half = Standards.OneWayWidth(from.Lanes) * 0.5f;
+                    float half = from.BuiltWidth * 0.5f;
                     fits = paths[k] != null && layout.Clear(paths[k], half, -1, -1, 0f, -1, -1, 0f, out _) == null;
                 }
                 // The carriageway outside the bend keeps clear outside the inner one: wider by the gap between them, and more until clear.
-                float apart = (Standards.OneWayWidth(pairs[0].Item1.Lanes) + Standards.OneWayWidth(pairs[1].Item1.Lanes)) * 0.5f;
+                float apart = (pairs[0].Item1.BuiltWidth + pairs[1].Item1.BuiltWidth) * 0.5f;
                 if (fits && !Apart(paths[0], paths[1], apart))
                 {
                     int outer = paths[0].Length > paths[1].Length ? 0 : 1;
@@ -846,7 +852,7 @@ namespace InterchangeArchitect.Core.Design
                     {
                         paths[outer] = layout.Through(from, to, role, inner + extra, inner + extra);
                         fits = paths[outer] != null && Apart(paths[0], paths[1], apart)
-                            && layout.Clear(paths[outer], Standards.OneWayWidth(from.Lanes) * 0.5f, -1, -1, 0f, -1, -1, 0f, out _) == null;
+                            && layout.Clear(paths[outer], from.BuiltWidth * 0.5f, -1, -1, 0f, -1, -1, 0f, out _) == null;
                     }
                 }
                 if (fits) break;
@@ -858,7 +864,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 var (from, to) = pairs[k];
                 var strand = a.Class == LegClass.Highway ? Grammar.MainlineAlong(layout, from, to, paths[k], corridor)
-                    : layout.AddStrand(role, paths[k], layout.EndNode(from), layout.EndNode(to), from.Lanes, Standards.OneWayWidth(from.Lanes), from.Prefab, corridor);
+                    : layout.AddStrand(role, paths[k], layout.EndNode(from), layout.EndNode(to), from.Lanes, from.BuiltWidth, from.Prefab, corridor);
                 strand.EndPrefab = to.Prefab;
                 strand.Class = a.Class;
                 strand.Grade = Modes.DesignGrade(a.Class, standards);

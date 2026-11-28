@@ -40,6 +40,12 @@ namespace InterchangeArchitect.Core.Design
         public float SplitLength => Split && Approach != null ? Approach.Length : 0f;
 
         public float2 Heading => Plan.Direction(Angle);
+
+        /// <summary>
+        /// How wide a road that keeps this carriageway's own prefab is built: as measured, since a Road Builder highway can be
+        /// wider than the game's own of its lanes. A divided two-way leg's halves are the game's one-way highways.
+        /// </summary>
+        public float BuiltWidth => !Split && Width > 0f ? Width : Standards.OneWayWidth(Lanes);
     }
 
     internal sealed class Leg

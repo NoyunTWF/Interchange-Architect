@@ -118,9 +118,14 @@ namespace InterchangeArchitect.Core.Design
             plan.LeftOut.AddRange(best.LeftOut);
             plan.Messages.AddRange(best.Messages);
             plan.Reason = Reason(site, best, solved, request.Priority);
+            plan.SummaryLine = Summary(ends, plan);
+            // Next design shows an alternative's own text, so each carries the site's messages and its own summary.
             foreach (var alternative in plan.Alternatives)
+            {
                 alternative.Reason = Reason(site, alternative, solved, request.Priority);
-            plan.SummaryLine = string.Format(CultureInfo.InvariantCulture, "{0}, {1}: {2}.", ends, Planner.Count(plan.Movements.Count, "way") + " through", plan.Label);
+                alternative.SummaryLine = Summary(ends, alternative);
+                alternative.Messages.InsertRange(0, site.Messages);
+            }
         }
 
         /// <summary>
@@ -153,6 +158,9 @@ namespace InterchangeArchitect.Core.Design
             if (best != null) best.Alternatives.Sort((a, b) => a.Score.CompareTo(b.Score));
             return best;
         }
+
+        internal static string Summary(string ends, InterchangePlan plan) =>
+            string.Format(CultureInfo.InvariantCulture, "{0}, {1}: {2}.", ends, Planner.Count(plan.Movements.Count, "way") + " through", plan.Label);
 
         /// <summary>The movements a plan serves: every way from one leg to another, U-turns back down the same road left out.</summary>
         internal static List<Movement> Served(Site site)

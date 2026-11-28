@@ -283,7 +283,7 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
-        private static float OneWayWidth(Carriageway carriage) => Standards.OneWayWidth(carriage.Lanes);
+        private static float OneWayWidth(Carriageway carriage) => carriage.BuiltWidth;
 
         private static string CarriagePrefab(Carriageway carriage) => carriage.Split ? Layout.OneWayPrefab(carriage.Lanes) : carriage.Prefab;
 

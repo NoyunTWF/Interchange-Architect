@@ -272,8 +272,10 @@ namespace InterchangeArchitect.Core
                 var smaller = PlanAt(request.At(0f, true), cancel);
                 if (Shortfall(smaller) < Shortfall(plan))
                 {
-                    smaller.Messages.Insert(0, string.Format(CultureInfo.InvariantCulture,
-                        "The area is tight for Size {0:0.0} here, so this design uses Compact lengths with the shortest ramps and tightest curves the rules allow. Draw a bigger area for a roomier one.", request.Size));
+                    string tight = string.Format(CultureInfo.InvariantCulture,
+                        "The area is tight for Size {0:0.0} here, so this design uses Compact lengths with the shortest ramps and tightest curves the rules allow. Draw a bigger area for a roomier one.", request.Size);
+                    smaller.Messages.Insert(0, tight);
+                    foreach (var alternative in smaller.Alternatives) alternative.Messages.Insert(0, tight);
                     plan = smaller;
                 }
             }
