@@ -575,7 +575,8 @@ namespace InterchangeArchitect.Core.Design
                 Pairs(site, attempt, used, dropped, family, true);
                 // Streets that cross a highway get a diamond onto it: the service connection that joins them to the interchange.
                 if (family == Family.Motor) Diamonds(site, attempt, dropped);
-                Tees(site, attempt, used, dropped, family);
+                // A path joins a street or path nearby first; a long walk across the site to one is the last choice.
+                Tees(site, attempt, used, dropped, family, family == Family.Walk ? ShortPath : TeeReach);
                 Pairs(site, attempt, used, dropped, family, false);
                 Tees(site, attempt, used, dropped, family);
             }
@@ -622,7 +623,7 @@ namespace InterchangeArchitect.Core.Design
             switch (Modes.FamilyOf(leg.Class))
             {
                 case Family.Rail: return "tracks join only their own kind of track, and no other " + Words(leg.Class) + " can be reached from here";
-                case Family.Walk: return "no path or street it can reach without leaving the area or running into other roads";
+                case Family.Walk: return "no street or path near enough to join (a long path straight across the site isn't a route anyone walks)";
                 default:
                     return leg.Class == LegClass.Highway ? "highways join only highways (or a road crossing them at a service interchange), and none is left to meet it"
                         : leg.TwoWay ? "no street it can reach without leaving the area or running into other roads" : "a divided road joins only another divided road, and none can be reached";
@@ -657,6 +658,7 @@ namespace InterchangeArchitect.Core.Design
                     float turn = math.degrees(math.acos(math.clamp(math.dot(a.Heading, -b.Heading), -1f, 1f)));
                     bool highway = a.Class == LegClass.Highway;
                     float most = family == Family.Rail || highway ? 90f : straight ? StraightDegrees : 120f;
+                    if (family == Family.Walk && !straight && distance > LongestPath) continue;
                     if (turn > most) continue;
                     if (straight && !highway && math.abs(Plan.Cross(math.normalizesafe(a.Heading - b.Heading), delta)) > 0.25f * distance) continue;
                     // A road carrying straight on beats a shorter one that turns: each degree of turn costs as much as 8 m.
@@ -682,13 +684,22 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Joins each free street (or path) leg square on to the nearest road it may meet, as a T.</summary>
-        private static void Tees(Site site, Attempt attempt, HashSet<Leg> used, Dictionary<(int, int), string> dropped, Family family)
+        /// <summary>How far a T may run from its leg's end to the road it joins; a path's first try is shorter.</summary>
+        private const float TeeReach = 700f, ShortPath = 300f;
+
+        /// <summary>
+        /// A path runs further than this across open ground only straight on (within <see cref="PathOnDegrees"/> of its own
+        /// line): a long diagonal over the site isn't a route anyone walks.
+        /// </summary>
+        private const float LongestPath = 450f, PathOnDegrees = 25f;
+
+        private static void Tees(Site site, Attempt attempt, HashSet<Leg> used, Dictionary<(int, int), string> dropped, Family family, float reach = TeeReach)
         {
             foreach (var leg in site.Legs)
             {
                 if (used.Contains(leg) || Modes.FamilyOf(leg.Class) != family || leg.Class == LegClass.Highway || !leg.KeptTwoWay) continue;
                 if (dropped.ContainsKey((leg.In.End, -1))) continue;
-                var link = Tee(site, attempt.Layout, leg);
+                var link = Tee(site, attempt.Layout, leg, reach);
                 if (link == null) continue;
                 used.Add(leg);
                 attempt.Links.Add(link);
@@ -722,7 +733,7 @@ namespace InterchangeArchitect.Core.Design
                     foreach (var segment in csc.Segments) turning += math.abs(segment.Curvature) * segment.Length;
                     if (turning > math.abs(expected) + math.PI * 0.5f) continue;
                     var path = tail != null ? Path.From(from, fromAngle).Then(csc).Then(tail) : csc;
-                    string why = layout.Clear(path, halfWidth, -1, -1, 0f, -1, endHost, endLead, out int crossings) ?? (Modes.FamilyOf(kind) == Family.Motor ? Intrudes(layout, path) : null);
+                    string why = layout.Clear(path, halfWidth, -1, -1, 0f, -1, endHost, endLead, out int crossings) ?? (Modes.FamilyOf(kind) == Family.Motor ? Intrudes(layout, path) : Modes.FamilyOf(kind) == Family.Rail ? Middle(layout, path) : null);
                     if (why != null) { Note($"   r {r:0} kind {s0},{s1}: {why}"); continue; }
                     float cost = path.Length + crossings * crossingCost;
                     if (cost < bestCost) { bestCost = cost; best = path; }
@@ -737,11 +748,60 @@ namespace InterchangeArchitect.Core.Design
         {
             float half = HalfWidth(site, a);
             var path = Connect(layout, a.In.Node, a.In.Angle, b.Out.Node, b.Out.Angle, a.Class, half, -1, 0f, null, out float radius);
+            // A railway keeps its own line round the interchange rather than through it.
+            if (path == null && Modes.FamilyOf(a.Class) == Family.Rail) path = Round(layout, a, b, half, out radius);
             if (path == null) return null;
             var strand = AddLink(site, layout, path, layout.EndNode(a.In), layout.EndNode(b.Out), a, b, half * 2f, radius);
             var link = new Link { From = a, To = b, Words = Words(a.Class) };
             link.Strands.Add(strand.Id);
             return link;
+        }
+
+        /// <summary>
+        /// A track between two ends that can't run straight across without passing through the interchange: two curves
+        /// through a point beside it (the nearest side first), at the track's own radii, kept clear of every ramp.
+        /// </summary>
+        private static Path Round(Layout layout, Leg a, Leg b, float half, out float radius)
+        {
+            radius = 0f;
+            float2 from = a.In.Node, to = b.Out.Node, middle = (from + to) * 0.5f;
+            float2 along = math.normalizesafe(to - from), side = Plan.Left(along);
+            float heading = Plan.Angle(along);
+            float design = Modes.DesignRadius(a.Class, layout.Standards), least = Modes.LeastRadius(a.Class);
+            foreach (float offset in new[] { 150f, -150f, 250f, -250f, 350f, -350f, 450f, -450f, 550f, -550f })
+            {
+                float2 through = middle + side * offset;
+                if (!layout.Site.Inside(through)) continue;
+                for (float scale = 1f; design * scale >= least * 0.999f; scale *= 0.7f)
+                {
+                    float r = math.max(least, design * scale);
+                    var first = Shortest(from, a.In.Angle, through, heading, r);
+                    var second = Shortest(through, heading, to, b.Out.Angle, r);
+                    if (first == null || second == null) continue;
+                    var path = Path.From(from, a.In.Angle).Then(first).Then(second);
+                    if (layout.Clear(path, half, -1, -1, 0f, -1, -1, 0f, out _) != null || Middle(layout, path) != null) continue;
+                    radius = r;
+                    return path;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>The shortest CSC between two poses at one radius that turns no more than it must.</summary>
+        private static Path Shortest(float2 from, float fromAngle, float2 to, float toAngle, float radius)
+        {
+            Path best = null;
+            float expected = Plan.Wrap(toAngle - fromAngle);
+            foreach (var (s0, s1) in Layout.AllKinds)
+            {
+                var csc = Path.Csc(from, fromAngle, to, toAngle, s0 * radius, s1 * radius);
+                if (csc == null || math.abs(csc.Turn - expected) > 0.05f) continue;
+                float turning = 0f;
+                foreach (var segment in csc.Segments) turning += math.abs(segment.Curvature) * segment.Length;
+                if (turning > math.abs(expected) + math.PI * 0.5f) continue;
+                if (best == null || csc.Length < best.Length) best = csc;
+            }
+            return best;
         }
 
         /// <summary>Two divided roads: each carriageway runs on to the other road's carriageway the same way.</summary>
@@ -778,7 +838,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>A free leg joined square on to a street or path already placed, at the cheapest point it can reach.</summary>
-        private static Link Tee(Site site, Layout layout, Leg leg)
+        private static Link Tee(Site site, Layout layout, Leg leg, float reach = TeeReach)
         {
             float half = HalfWidth(site, leg);
             var options = new List<(float Estimate, int Host, float Station, int Side)>();
@@ -791,7 +851,9 @@ namespace InterchangeArchitect.Core.Design
                     if (!Free(layout, host, station)) continue;
                     float2 point = host.Path.PointAt(station);
                     float distance = math.distance(point, leg.Mouth);
-                    if (distance > 700f) continue;
+                    if (distance > reach) continue;
+                    if (Modes.FamilyOf(leg.Class) == Family.Walk && distance > LongestPath
+                        && math.dot(math.normalizesafe(point - leg.Mouth), leg.Heading) < math.cos(math.radians(PathOnDegrees))) continue;
                     int side = Plan.Cross(Plan.Direction(host.Path.AngleAt(station)), leg.Mouth - point) > 0f ? 1 : -1;
                     float2 into = -Plan.Left(Plan.Direction(host.Path.AngleAt(station))) * side;
                     // Turning towards the host costs: a T comes in fairly straight.
@@ -862,6 +924,22 @@ namespace InterchangeArchitect.Core.Design
                     foreach (var point in points)
                         if (math.distancesq(point, strand.Points[k]) < keep * keep) return "it would run through the interchange's ramps";
             }
+            return null;
+        }
+
+        /// <summary>
+        /// Whether a track would run through the middle of the interchange, where its flyovers stack: it may cross ramps and
+        /// main lines further out (on a bridge or under one), but keeps a connector's radius clear of the middle.
+        /// </summary>
+        private static string Middle(Layout layout, Path path)
+        {
+            bool interchange = false;
+            foreach (var strand in layout.Strands)
+                interchange |= strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Diagonal;
+            if (!interchange) return null;
+            float keep = layout.Standards.ConnectorRadius;
+            foreach (var point in path.Sample(8f, out _))
+                if (math.distancesq(point, layout.Site.Centre) < keep * keep) return "it would run through the middle of the interchange";
             return null;
         }
 

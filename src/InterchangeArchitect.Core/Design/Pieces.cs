@@ -55,6 +55,8 @@ namespace InterchangeArchitect.Core.Design
                 for (int k = 0; k < count; k++) elevation[k] = strand.Heights[k] - GroundAt(strand.Points[k]);
                 float length = strand.Path.Length;
                 float minimum = strand.Role == Role.Crossroad ? 8f : Standards.MinimumPiece(strand.Width);
+                // A track's nodes sit further from its piece ends than its width says (node offset 8–10 m, GAME-FACTS 10).
+                if (strand.Role == Role.Track) minimum = math.max(minimum, 2f * GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width) + 0.5f);
 
                 var hard = new List<float> { 0f, length };
                 foreach (var attachment in strand.Attachments) hard.Add(attachment.Station);
