@@ -214,7 +214,7 @@ namespace InterchangeArchitect.Tool
                 var checks = AfterBuildCheck.Run(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), run.Plan, run.Snapshot.Ends, run.Snapshot.EndClasses, roads);
                 LastChecks = checks;
                 var (ramps, bridges, levels) = BuildChecks.Count(run.Plan);
-                string summary = $"Built: {BuildChecks.Words(ramps, "ramp")}, {BuildChecks.Words(bridges, "bridge")}, {BuildChecks.Words(levels, "level")}.";
+                string summary = $"Built: {BuildChecks.Words(ramps, "ramp")}{BuildChecks.Links(run.Plan)}, {BuildChecks.Words(bridges, "bridge")}, {BuildChecks.Words(levels, "level")}.";
                 var record = new BuildRecord
                 {
                     Boundary = run.Boundary, EndsBefore = run.Snapshot.Ends, Undo = run.Undo, Label = run.Plan.Label, Checks = checks,

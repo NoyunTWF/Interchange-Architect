@@ -276,12 +276,17 @@ namespace InterchangeArchitect.Tool
             return new Obstacle { Kind = kind, Points = points, HalfWidth = width * 0.5f };
         }
 
+        /// <summary>
+        /// Buildings, and the map's other solid objects a road can't run through (ruins, rocks; not trees, which a road clears):
+        /// the game refused a ramp through 'RuinsStoneCairns02' in the third build run, 27 November 2026.
+        /// </summary>
         private static void Buildings(EntityManager entities, float2 low, float2 high, List<Obstacle> obstacles)
         {
             using (var query = entities.CreateEntityQuery(new EntityQueryDesc
             {
-                All = new[] { ComponentType.ReadOnly<Game.Buildings.Building>(), ComponentType.ReadOnly<Transform>(), ComponentType.ReadOnly<PrefabRef>() },
-                None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() },
+                All = new[] { ComponentType.ReadOnly<Transform>(), ComponentType.ReadOnly<PrefabRef>() },
+                Any = new[] { ComponentType.ReadOnly<Game.Buildings.Building>(), ComponentType.ReadOnly<Game.Objects.Static>() },
+                None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Owner>() },
             }))
             using (var buildings = query.ToEntityArray(Allocator.Temp))
                 foreach (var building in buildings)
@@ -290,7 +295,10 @@ namespace InterchangeArchitect.Tool
                     if (math.any(transform.m_Position.xz < low) || math.any(transform.m_Position.xz > high)) continue;
                     var prefab = entities.GetComponentData<PrefabRef>(building).m_Prefab;
                     if (!entities.HasComponent<ObjectGeometryData>(prefab)) continue;
-                    var bounds = entities.GetComponentData<ObjectGeometryData>(prefab).m_Bounds;
+                    var geometry = entities.GetComponentData<ObjectGeometryData>(prefab);
+                    bool isBuilding = entities.HasComponent<Game.Buildings.Building>(building);
+                    if (!isBuilding && (geometry.m_Flags & (Game.Objects.GeometryFlags.Overridable | Game.Objects.GeometryFlags.Marker)) != 0) continue;
+                    var bounds = geometry.m_Bounds;
                     var outline = new float3[4];
                     var corners = new[] { bounds.min.xz, new float2(bounds.max.x, bounds.min.z), bounds.max.xz, new float2(bounds.min.x, bounds.max.z) };
                     for (int index = 0; index < 4; index++)

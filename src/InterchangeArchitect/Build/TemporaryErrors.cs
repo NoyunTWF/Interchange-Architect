@@ -1,6 +1,7 @@
 // Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Colossal.Mathematics;
 using Game.Common;
 using Game.Net;
@@ -8,6 +9,7 @@ using Game.Prefabs;
 using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
+using Unity.Mathematics;
 
 namespace InterchangeArchitect.Build
 {
@@ -93,26 +95,58 @@ namespace InterchangeArchitect.Build
         /// without any error when a piece meets a road at grade (it makes a junction, up to 3.5 m apart) or is laid along one (it
         /// rebuilds that stretch), as measured in the test city on 27 November 2026. `joined` holds what the build joins on purpose.
         /// </summary>
-        public static int Unplanned(EntityManager entities, PrefabSystem prefabs, HashSet<Entity> joined, out string changes)
+        public static int Unplanned(EntityManager entities, PrefabSystem prefabs, HashSet<Entity> joined, out string changes) =>
+            Unplanned(entities, prefabs, joined, out changes, out _);
+
+        /// <summary>
+        /// As above; <paramref name="renewed"/> names the roads the game takes down and puts back on the very same line with the
+        /// same prefab, which the allow list lets through: a path bridged over a road made the game rejoin two of that road's
+        /// edges into one, at every height (the third build run, 27 November 2026), and the road is the same road after.
+        /// </summary>
+        public static int Unplanned(EntityManager entities, PrefabSystem prefabs, HashSet<Entity> joined, out string changes, out string renewed)
         {
             var lines = new SortedSet<string>(StringComparer.Ordinal);
+            var renewedLines = new SortedSet<string>(StringComparer.Ordinal);
             var seen = new HashSet<Entity>();
+            var replacements = new List<(Entity Prefab, float3[] Line)>();
+            var changed = new List<(Entity Original, TempFlags Flags)>();
             using (var query = entities.CreateEntityQuery(ComponentType.ReadOnly<Temp>()))
             using (var temps = query.ToEntityArray(Allocator.Temp))
                 foreach (var entity in temps)
                 {
                     var temp = entities.GetComponentData<Temp>(entity);
-                    var original = temp.m_Original;
-                    if ((temp.m_Flags & (TempFlags.Delete | TempFlags.Replace)) == 0 || original == Entity.Null || joined.Contains(original)) continue;
-                    if (!entities.Exists(original) || entities.HasComponent<Temp>(original)) continue;
-                    bool edge = entities.HasComponent<Edge>(original) && entities.HasComponent<Curve>(original);
-                    if (!edge && !entities.HasComponent<Node>(original)) continue;
-                    if (!seen.Add(original)) continue;
-                    var at = edge ? MathUtils.Position(entities.GetComponentData<Curve>(original).m_Bezier, 0.5f) : entities.GetComponentData<Node>(original).m_Position;
-                    lines.Add($"{Describe(entities, prefabs, original)} at ({at.x:0}, {at.z:0})");
+                    bool isEdge = entities.HasComponent<Edge>(entity) && entities.HasComponent<Curve>(entity) && entities.HasComponent<PrefabRef>(entity);
+                    if (isEdge && (temp.m_Flags & TempFlags.Delete) == 0)
+                        replacements.Add((entities.GetComponentData<PrefabRef>(entity).m_Prefab, Line(entities.GetComponentData<Curve>(entity).m_Bezier)));
+                    if ((temp.m_Flags & (TempFlags.Delete | TempFlags.Replace)) != 0) changed.Add((temp.m_Original, temp.m_Flags));
                 }
+            foreach (var (original, flags) in changed)
+            {
+                if (original == Entity.Null || joined.Contains(original)) continue;
+                if (!entities.Exists(original) || entities.HasComponent<Temp>(original)) continue;
+                bool edge = entities.HasComponent<Edge>(original) && entities.HasComponent<Curve>(original);
+                if (!edge && !entities.HasComponent<Node>(original)) continue;
+                if (!seen.Add(original)) continue;
+                var at = edge ? MathUtils.Position(entities.GetComponentData<Curve>(original).m_Bezier, 0.5f) : entities.GetComponentData<Node>(original).m_Position;
+                string line = $"{Describe(entities, prefabs, original)} at ({at.x:0}, {at.z:0})";
+                var prefab = entities.HasComponent<PrefabRef>(original) ? entities.GetComponentData<PrefabRef>(original).m_Prefab : Entity.Null;
+                var own = edge ? Line(entities.GetComponentData<Curve>(original).m_Bezier) : new[] { at };
+                // A node only when it goes (rejoined away); one the game replaces is where a junction is being made.
+                bool back = (edge || (flags & TempFlags.Delete) != 0)
+                    && replacements.Any(replacement => (!edge || replacement.Prefab == prefab) && BuildChecks.OnLine(own, replacement.Line, 1f));
+                if (back) renewedLines.Add(line);
+                else lines.Add(line);
+            }
             changes = string.Join(", ", lines);
-            return seen.Count;
+            renewed = string.Join(", ", renewedLines);
+            return lines.Count;
+        }
+
+        private static float3[] Line(Bezier4x3 curve)
+        {
+            var line = new float3[17];
+            for (int step = 0; step <= 16; step++) line[step] = MathUtils.Position(curve, step / 16f);
+            return line;
         }
 
         private static string Describe(EntityManager entities, PrefabSystem prefabs, Entity entity)

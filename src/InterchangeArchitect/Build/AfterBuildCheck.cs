@@ -33,6 +33,12 @@ namespace InterchangeArchitect.Build
         {
             public readonly List<string> Lines = new List<string>();
             public int Missing, AtGrade, LowCrossings, Crossings, Unreachable, Movements;
+
+            /// <summary>Pairs of ends of one kind (roads, paths, a kind of track) the build links, of all such pairs: a whole structure links them all.</summary>
+            public int Pairs, PairsLinked;
+
+            /// <summary>Separate pieces the build's own roads form (joined by shared nodes): one interchange is one.</summary>
+            public int Structures;
             public float Lowest = float.PositiveInfinity;
             public bool Passed => Missing == 0 && AtGrade == 0 && LowCrossings == 0 && Unreachable == 0;
         }
@@ -75,6 +81,7 @@ namespace InterchangeArchitect.Build
             // A city road merged with our first piece runs on into the leg as before: its far node is the city's own.
             AtGrade(entities, edges, new HashSet<Entity>(report.Edges), plan, ends, result);
             Ways(entities, edges, plan, ends, endClasses, result);
+            Structures(entities, ours, result);
             foreach (var gone in report.CityRoadsGone) result.Lines.Add("A city road changed: " + gone + ".");
             return result;
         }
@@ -244,6 +251,55 @@ namespace InterchangeArchitect.Build
             }
             result.Lines.Add(result.Unreachable == 0 ? $"All {BuildChecks.Words(result.Movements, "way")} through can be driven."
                 : $"{result.Unreachable} of {BuildChecks.Words(result.Movements, "way")} through can't be driven: {string.Join("; ", failed)}.");
+
+            // Every pair of ends of one kind, designed or not (two halves of one road left out): what the player expects of one
+            // interchange is that any end reaches any other it could.
+            for (int from = 0; from < ends.Length; from++)
+                for (int to = 0; to < ends.Length; to++)
+                {
+                    if (from == to || entryLanes[from].Count == 0 || exitLanes[to].Count == 0) continue;
+                    string fromClass = endClasses != null && from < endClasses.Length ? endClasses[from] : "";
+                    string toClass = endClasses != null && to < endClasses.Length ? endClasses[to] : "";
+                    if (!Compatible(fromClass, toClass) || SameRoad(ends[from], ends[to])) continue;
+                    result.Pairs++;
+                    if (graph.Reaches(entryLanes[from], exitLanes[to])) result.PairsLinked++;
+                }
+            if (result.Pairs > result.Movements)
+                result.Lines.Add($"{result.PairsLinked} of {result.Pairs} pairs of ends of one kind are linked.");
+        }
+
+        private static bool Compatible(string a, string b)
+        {
+            var kindA = KindOf(a);
+            if (kindA != KindOf(b)) return false;
+            return kindA != LaneKind.Track || a == b;
+        }
+
+        /// <summary>The two halves of one divided road (side by side, pointing the same way): not a way through.</summary>
+        private static bool SameRoad(OpenEnd a, OpenEnd b) =>
+            math.dot(math.normalizesafe(a.Direction.xz), math.normalizesafe(b.Direction.xz)) > 0.9f && math.distance(a.Position.xz, b.Position.xz) < (a.Width + b.Width) * 1.5f + 40f;
+
+        /// <summary>How many separate pieces the build's own edges make, joined where they share a node.</summary>
+        private static void Structures(EntityManager entities, HashSet<Entity> ours, Result result)
+        {
+            var parent = new Dictionary<Entity, Entity>();
+            Entity Find(Entity node)
+            {
+                while (parent.TryGetValue(node, out var up) && up != node) node = up;
+                return node;
+            }
+            foreach (var edge in ours)
+            {
+                if (!entities.Exists(edge) || !entities.HasComponent<Edge>(edge)) continue;
+                var pair = entities.GetComponentData<Edge>(edge);
+                if (!parent.ContainsKey(pair.m_Start)) parent[pair.m_Start] = pair.m_Start;
+                if (!parent.ContainsKey(pair.m_End)) parent[pair.m_End] = pair.m_End;
+                parent[Find(pair.m_Start)] = Find(pair.m_End);
+            }
+            var roots = new HashSet<Entity>();
+            foreach (var node in parent.Keys) roots.Add(Find(node));
+            result.Structures = roots.Count;
+            if (roots.Count > 1) result.Lines.Add($"The build is {roots.Count} separate pieces, not one structure.");
         }
     }
 }

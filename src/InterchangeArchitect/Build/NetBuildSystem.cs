@@ -245,7 +245,8 @@ namespace InterchangeArchitect.Build
                     }
                     // No error, but the game would cut or rebuild a road the plan only passes: a crossing too close to it in height
                     // becomes a junction, a piece laid along it replaces it.
-                    int changed = TemporaryErrors.Unplanned(EntityManager, prefabs, _joined, out string changes);
+                    int changed = TemporaryErrors.Unplanned(EntityManager, prefabs, _joined, out string changes, out string renewed);
+                    if (renewed.Length > 0) _allowed.Add($"renewed in place: {renewed}: allowed ({GateAllowList.Entries[1]})");
                     if (changed > 0 && verdict != true)
                     {
                         _refusedCount += changed;

@@ -37,6 +37,7 @@ namespace InterchangeArchitect.Build
         public static readonly string[] Entries =
         {
             "our own new pieces overlapping each other within 60 m of a planned split or merge, where the branches have not parted yet",
+            "a city road the game takes down and puts back on the very same line with the same prefab (it rejoins a road's edges under a new bridge)",
         };
 
         /// <summary>Which entry lets this mark through, or null when it stops the build.</summary>
@@ -134,6 +135,26 @@ namespace InterchangeArchitect.Build
         /// An edge that appeared with the build: all of it along the plan is ours; none of it, a city road the game renewed
         /// (it splits and rebuilds round joins); some of it, a city road the game merged with one of our pieces.
         /// </summary>
+        /// <summary>Every point of one line lies within <paramref name="reach"/> (across, and up) of another line's polyline.</summary>
+        public static bool OnLine(IReadOnlyList<float3> points, IReadOnlyList<float3> line, float reach)
+        {
+            if (points.Count == 0 || line.Count < 2) return false;
+            foreach (var point in points)
+            {
+                bool near = false;
+                for (int index = 0; index + 1 < line.Count && !near; index++)
+                {
+                    float3 a = line[index], b = line[index + 1];
+                    float2 ab = b.xz - a.xz;
+                    float t = math.lengthsq(ab) > 1e-6f ? math.saturate(math.dot(point.xz - a.xz, ab) / math.lengthsq(ab)) : 0f;
+                    float3 nearest = math.lerp(a, b, t);
+                    near = math.distance(nearest.xz, point.xz) <= reach && math.abs(nearest.y - point.y) <= reach;
+                }
+                if (!near) return false;
+            }
+            return true;
+        }
+
         public static Kind Classify(float fraction) => fraction >= 0.999f ? Kind.Ours : fraction <= 0.001f ? Kind.City : Kind.Merged;
 
         public static float3 Bezier(float3 a, float3 b, float3 c, float3 d, float t)
@@ -272,6 +293,15 @@ namespace InterchangeArchitect.Build
             if (plan.Metrics.TryGetValue("bridges", out float measured) && measured > 0f) bridges = (int)math.round(measured);
             int levels = plan.Metrics.TryGetValue("levels", out float planned) ? (int)math.round(planned) : 1;
             return (ramps.Count, bridges, math.max(1, levels));
+        }
+
+        /// <summary>A network's other links in words, from the planner's own counts: ", 2 street links, 3 path links, 1 footbridge"; empty when none.</summary>
+        public static string Links(InterchangePlan plan)
+        {
+            var parts = new List<string>();
+            foreach (var (metric, thing) in new[] { ("street links", "street link"), ("path links", "path link"), ("track links", "track link"), ("footbridges", "footbridge") })
+                if (plan.Metrics.TryGetValue(metric, out float value) && value >= 0.5f) parts.Add(Words((int)math.round(value), thing));
+            return parts.Count == 0 ? "" : ", " + string.Join(", ", parts);
         }
 
         public static string Words(int count, string thing) =>
