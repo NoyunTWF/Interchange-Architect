@@ -834,17 +834,20 @@ namespace InterchangeArchitect.Core.Design
                     float half = Standards.OneWayWidth(from.Lanes) * 0.5f;
                     fits = paths[k] != null && layout.Clear(paths[k], half, -1, -1, 0f, -1, -1, 0f, out _) == null;
                 }
-                // The carriageway outside the bend keeps outside the inner one: at the inner one's radius plus the gap between them.
-                if (fits && Crosses(paths[0], paths[1]))
+                // The carriageway outside the bend keeps clear outside the inner one: wider by the gap between them, and more until clear.
+                float apart = (Standards.OneWayWidth(pairs[0].Item1.Lanes) + Standards.OneWayWidth(pairs[1].Item1.Lanes)) * 0.5f;
+                if (fits && !Apart(paths[0], paths[1], apart))
                 {
                     int outer = paths[0].Length > paths[1].Length ? 0 : 1;
                     var (from, to) = pairs[outer];
-                    float gap = math.distance(pairs[0].Item1.Node, pairs[1].Item2.Node);
-                    float least = paths[1 - outer].MinimumRadius + gap;
-                    float radius = connector ? standards.ConnectorRadius : Modes.DesignRadius(a.Class, standards);
-                    paths[outer] = least < 1e5f ? layout.Through(from, to, role, math.max(radius, least), least) : null;
-                    fits = paths[outer] != null && !Crosses(paths[0], paths[1])
-                        && layout.Clear(paths[outer], Standards.OneWayWidth(from.Lanes) * 0.5f, -1, -1, 0f, -1, -1, 0f, out _) == null;
+                    float inner = paths[1 - outer].MinimumRadius;
+                    fits = false;
+                    for (float extra = math.distance(a.In.Node, a.Out.Node); extra < 100f && !fits && inner < 1e5f; extra += 10f)
+                    {
+                        paths[outer] = layout.Through(from, to, role, inner + extra, inner + extra);
+                        fits = paths[outer] != null && Apart(paths[0], paths[1], apart)
+                            && layout.Clear(paths[outer], Standards.OneWayWidth(from.Lanes) * 0.5f, -1, -1, 0f, -1, -1, 0f, out _) == null;
+                    }
                 }
                 if (fits) break;
                 if (connector) return null;
@@ -867,14 +870,15 @@ namespace InterchangeArchitect.Core.Design
             return link;
         }
 
-        private static bool Crosses(Path a, Path b)
+        /// <summary>Two roads that never meet stay this far apart, middle to middle, all along.</summary>
+        private static bool Apart(Path a, Path b, float distance)
         {
             var pa = a.Sample(Layout.Step, out _);
             var pb = b.Sample(Layout.Step, out _);
-            for (int i = 0; i + 1 < pa.Length; i++)
+            for (int i = 0; i < pa.Length; i++)
                 for (int j = 0; j + 1 < pb.Length; j++)
-                    if (Plan.Intersect(pa[i], pa[i + 1], pb[j], pb[j + 1], out _, out _)) return true;
-            return false;
+                    if (Plan.DistanceToSegment(pa[i], pb[j], pb[j + 1], out _) < distance) return false;
+            return true;
         }
 
         /// <summary>A free leg joined square on to a street or path already placed, at the cheapest point it can reach.</summary>

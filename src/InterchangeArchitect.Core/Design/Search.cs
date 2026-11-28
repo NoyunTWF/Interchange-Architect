@@ -109,7 +109,7 @@ namespace InterchangeArchitect.Core.Design
                     return;
                 }
                 plan.SummaryLine = ends + ": no design fits.";
-                plan.Messages.Add(Explain(results, refused));
+                plan.Messages.Add(Short(site) ?? Explain(results, refused));
                 return;
             }
             Copy(best, plan);
@@ -368,6 +368,29 @@ namespace InterchangeArchitect.Core.Design
                 case Priority.RoomToGrow: return "Room to grow";
                 default: return priority.ToString();
             }
+        }
+
+        /// <summary>
+        /// The four-way designs' ramps need about this much highway on every side of the crossing at the most compact size: two
+        /// three-lane highways crossing square on plan with their legs 300 m long, not with 250 m (tests, 28 November 2026).
+        /// </summary>
+        private const float FourWayRoom = 300f;
+
+        /// <summary>A highway that ends too near the crossing for any four-way design, named, with what to change.</summary>
+        private static string Short(Site site)
+        {
+            if (site.Kind != SiteKind.System4) return null;
+            Leg shortest = null;
+            float least = float.MaxValue;
+            foreach (var leg in site.Legs)
+            {
+                float room = math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre);
+                if (room < least) { least = room; shortest = leg; }
+            }
+            if (shortest == null || least >= FourWayRoom) return null;
+            return string.Format(CultureInfo.InvariantCulture,
+                "No four-way design fits: the highway from the {0} ends only {1:0} m from where the highways cross, and even the most compact designs need about {2:0} m of highway on every side for their ramps. End the highways further from the crossing to make room.",
+                Network.Compass(site, shortest), least, FourWayRoom);
         }
 
         /// <summary>Why nothing fits, in plain words: the most common reason, with what to do about it.</summary>
