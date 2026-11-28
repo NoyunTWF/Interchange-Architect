@@ -11,6 +11,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Colossal.Mathematics;
 using Game;
 using Game.Common;
@@ -51,7 +52,8 @@ namespace InterchangeArchitect.Build
     /// <summary>A city road the game merged with one of our pieces: undoing the build rebuilds its old part from these.</summary>
     public sealed class MergedEnd
     {
-        public Entity Edge;
+        /// <summary>The new edges along the old one's line: the merged edge, and any city part the game cut off it again.</summary>
+        public readonly List<Entity> Edges = new List<Entity>();
         public Entity Prefab;
         public Bezier4x3 OldCurve;
 
@@ -511,33 +513,50 @@ namespace InterchangeArchitect.Build
             var covered = new HashSet<int>();
             var ours = new HashSet<Entity>();
             var appearedNodes = new List<Entity>();
+            // City roads the game made anew: wholly city (renewed) or partly ours (merged with one of our pieces).
+            var cityNew = new List<(Entity Edge, List<float3> Samples, bool Mixed)>();
             foreach (var (entity, isEdge) in Standing())
             {
                 if (_before.Contains(entity) || EntityManager.HasComponent<Owner>(entity)) continue;
                 if (!isEdge) { appearedNodes.Add(entity); continue; }
                 var curve = EntityManager.GetComponentData<Curve>(entity).m_Bezier;
+                // Every 4 m, so a short piece inside a long merged edge is seen too.
+                int steps = math.max(8, (int)math.ceil(MathUtils.Length(curve) / 4f));
                 var samples = new List<float3>();
-                for (int step = 0; step <= 8; step++) samples.Add(MathUtils.Position(curve, step / 8f));
+                for (int step = 0; step <= steps; step++) samples.Add(MathUtils.Position(curve, step / (float)steps));
                 foreach (var sample in samples)
                 {
                     int piece = coverage.Nearest(sample);
                     if (piece >= 0) covered.Add(piece);
                 }
-                switch (BuildChecks.Classify(coverage.Fraction(samples)))
+                var kind = BuildChecks.Classify(coverage.Fraction(samples));
+                if (kind == BuildChecks.Kind.Ours) { ours.Add(entity); report.Edges.Add(entity); }
+                else cityNew.Add((entity, samples, kind == BuildChecks.Kind.Merged));
+            }
+            // An open end the game merged one of our pieces into: its old edge is gone, and the new edges along its old line
+            // (the game may cut the merged edge again where it grew past its longest) include one that is partly ours.
+            var claimed = new HashSet<Entity>();
+            foreach (var open in _openEnds)
+            {
+                if (EntityManager.Exists(open.Edge) && !EntityManager.HasComponent<Deleted>(open.Edge)) continue;
+                var parts = cityNew.Where(edge => !claimed.Contains(edge.Edge) && edge.Samples.Any(sample => Along(open.Curve, sample))).ToList();
+                if (!parts.Any(edge => edge.Mixed)) continue;
+                var far = open.Far;
+                if (!EntityManager.Exists(far) || EntityManager.HasComponent<Deleted>(far)) far = Entity.Null;
+                var merged = new MergedEnd
                 {
-                    case BuildChecks.Kind.Ours:
-                        ours.Add(entity);
-                        report.Edges.Add(entity);
-                        break;
-                    case BuildChecks.Kind.City:
-                        report.Renewed++;
-                        break;
-                    default:
-                        var merged = MergedWith(entity, curve);
-                        if (merged != null) report.Merged.Add(merged);
-                        else report.CityRoadsGone.Add($"a road at ({samples[4].x:0}, {samples[4].z:0}) partly along the plan that the build can't take back");
-                        break;
-                }
+                    Prefab = open.Prefab, OldCurve = open.Curve, FarNode = far, FarAtStart = open.FarAtStart,
+                    StartElevation = open.StartElevation, EndElevation = open.EndElevation,
+                };
+                foreach (var part in parts) { merged.Edges.Add(part.Edge); claimed.Add(part.Edge); }
+                report.Merged.Add(merged);
+            }
+            foreach (var edge in cityNew)
+            {
+                if (claimed.Contains(edge.Edge)) continue;
+                if (!edge.Mixed) { report.Renewed++; continue; }
+                var middle = edge.Samples[edge.Samples.Count / 2];
+                report.CityRoadsGone.Add($"a road at ({middle.x:0}, {middle.z:0}) partly along the plan that the build can't take back");
             }
             foreach (var node in appearedNodes)
             {
@@ -546,8 +565,7 @@ namespace InterchangeArchitect.Build
                 foreach (var connected in EntityManager.GetBuffer<ConnectedEdge>(node, true)) allOurs &= ours.Contains(connected.m_Edge);
                 if (allOurs) report.Nodes.Add(node);
             }
-            // A planned piece counts as built when something built runs along it; its middle is enough, since the game cuts and
-            // merges pieces.
+            // A planned piece counts as built when something built runs along it, since the game cuts and merges pieces.
             for (int index = 0; index < _order.Pieces.Count; index++)
                 if (covered.Contains(index)) report.Built++;
             var mergedEdges = new HashSet<Entity>();
@@ -562,25 +580,11 @@ namespace InterchangeArchitect.Build
             }
         }
 
-        /// <summary>The open end this merged edge swallowed, with what the undo needs to put the city's part back.</summary>
-        private MergedEnd MergedWith(Entity edge, Bezier4x3 curve)
+        /// <summary>A point on (within 2 m across, 3 m up) an old edge's line.</summary>
+        private static bool Along(Bezier4x3 curve, float3 point)
         {
-            foreach (var open in _openEnds)
-            {
-                if (EntityManager.Exists(open.Edge) && !EntityManager.HasComponent<Deleted>(open.Edge)) continue;
-                // The game fits one curve over the two it merges, so it passes near the old end rather than through it (a few
-                // metres off on a Road Builder leg in the second build run, 27 November 2026): the old edge's middle must lie on it.
-                float3 at = open.FarAtStart ? open.Curve.d : open.Curve.a;
-                if (MathUtils.Distance(curve.xz, MathUtils.Position(open.Curve, 0.5f).xz, out _) > 3f || MathUtils.Distance(curve.xz, at.xz, out _) > 8f) continue;
-                var far = open.Far;
-                if (!EntityManager.Exists(far) || EntityManager.HasComponent<Deleted>(far)) far = Entity.Null;
-                return new MergedEnd
-                {
-                    Edge = edge, Prefab = open.Prefab, OldCurve = open.Curve, FarNode = far, FarAtStart = open.FarAtStart,
-                    StartElevation = open.StartElevation, EndElevation = open.EndElevation,
-                };
-            }
-            return null;
+            float across = MathUtils.Distance(curve.xz, point.xz, out float t);
+            return across <= 2f && math.abs(MathUtils.Position(curve, t).y - point.y) <= 3f;
         }
 
         private bool RenewedAt(Entity prefab, float3 middle)

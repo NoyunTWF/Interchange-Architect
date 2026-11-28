@@ -50,7 +50,7 @@ namespace InterchangeArchitect.Build
             low -= 80f;
             high += 80f;
             var ours = new HashSet<Entity>(report.Edges);
-            foreach (var merged in report.Merged) ours.Add(merged.Edge);
+            foreach (var merged in report.Merged) ours.UnionWith(merged.Edges);
 
             var edges = new List<Entity>();
             using (var query = entities.CreateEntityQuery(new EntityQueryDesc

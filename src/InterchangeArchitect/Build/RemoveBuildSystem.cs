@@ -60,7 +60,7 @@ namespace InterchangeArchitect.Build
             _whenDone = whenDone;
             _targets = new List<Entity>(targets ?? new Entity[0]);
             _rebuilds = new List<MergedEnd>(rebuilds ?? new MergedEnd[0]);
-            foreach (var merged in _rebuilds) _targets.Add(merged.Edge);
+            foreach (var merged in _rebuilds) _targets.AddRange(merged.Edges);
             _cursor = 0;
             _emittedFrame = _applyFrame = -1;
             try

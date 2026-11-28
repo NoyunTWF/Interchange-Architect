@@ -78,6 +78,9 @@ namespace InterchangeArchitect.Tool
             try
             {
                 if (tool == null || !tool.IsActive) return;
+                bool hidden = false;
+                DevHidden(ref hidden);
+                if (hidden) return;
                 var buffer = overlay.GetBuffer(out JobHandle dependencies);
                 dependencies.Complete();
                 // Sized from the picking reach, which follows the camera: lines stay clear when zoomed out.
@@ -95,6 +98,9 @@ namespace InterchangeArchitect.Tool
                 Mod.Logger.Error(exception, "Interchange Architect: drawing the preview failed");
             }
         }
+
+        // A seam for the local test runner (its Dev folder), which hides the overlay for clean screenshots. A release build has none.
+        partial void DevHidden(ref bool hidden);
 
         private void DrawDesign(OverlayRenderSystem.Buffer buffer, InterchangePlan plan, float width)
         {

@@ -94,11 +94,12 @@ namespace InterchangeArchitect.Build
             if (_raster == null) Finish("nothing to shape", preventSuccess: true);
         }
 
-        /// <summary>The live ground at a point, for the undo raster and the checks.</summary>
-        public float HeightAt(float2 position)
+        /// <summary>The live ground as it is now, read once, for the undo raster: one read rather than one per texel.</summary>
+        public Func<float2, float> LiveGround()
         {
             ReadLiveHeights();
-            return LiveHeight(position);
+            var data = _liveHeights;
+            return position => TerrainUtils.SampleHeight(ref data, new float3(position.x, 0f, position.y));
         }
 
         [Preserve]

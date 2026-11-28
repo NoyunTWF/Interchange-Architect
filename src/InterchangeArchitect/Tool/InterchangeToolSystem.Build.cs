@@ -97,7 +97,7 @@ namespace InterchangeArchitect.Tool
                 if (raster == null) { AfterGround(null); return; }
                 var terrain = World.GetOrCreateSystemManaged<TerrainBuildSystem>();
                 // The ground as it is now, wherever the plan changes it: what Remove puts back.
-                run.Undo = raster.Undo(terrain.HeightAt);
+                run.Undo = raster.Undo(terrain.LiveGround());
                 LogGround(raster, run.Undo);
                 State.Summary = "Shaping the ground...";
                 Touch();
