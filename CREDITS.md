@@ -24,8 +24,8 @@ Stepped Streets and Footbridge Builder.
 
 | File | Adapted from | What changed |
 |---|---|---|
-| `src/InterchangeArchitect/Build/NetBuildSystem.cs` | The net course path of `Game/Build/BuildService.Emit.cs`, including `Elevate` | Any road prefab by name, each end's own elevation and the forced-elevation flags, ends joined to existing nodes, nothing applied when the game refuses a piece, built edges found by their ends |
-| `src/InterchangeArchitect/Build/RemoveBuildSystem.cs` | The delete definitions of `Game/Suite/SuiteFixture.cs` and the clearing in `BuildService.Owner.cs` | A standalone removal of edges and loose nodes, in batches, counting what is gone |
+| `src/InterchangeArchitect/Build/NetBuildSystem.cs` | The net course path of `Game/Build/BuildService.Emit.cs`, including `Elevate` | Road prefabs by entity (Road Builder stand-ins waited for), each end's own elevation and the forced-elevation flags, ends joined to existing nodes, nothing applied when the game refuses a piece bar a short allow list, what was built told by the entities that appeared |
+| `src/InterchangeArchitect/Build/RemoveBuildSystem.cs` | The delete definitions of `Game/Suite/SuiteFixture.cs` and the clearing in `BuildService.Owner.cs` | A standalone removal of edges and loose nodes, in batches, counting what is gone; a city road end the build merged is built back on its old line in the same Apply |
 | `src/InterchangeArchitect/Build/BuildToolSystem.cs` | `Game/Build/BuildToolSystem.cs` and the tool hand-off in `BuildService.cs` | Own activation, one Clear at the start, previous-tool restoration |
 | `src/InterchangeArchitect/Build/TerrainBuildSystem.cs` | The terraform brush path of `Game/Build/BuildService.Terrain.cs` | A standalone system shaping the ground to a finished target raster pass by pass, with the brush calibration and its rollback; no dabs, water or zoning |
 | `src/InterchangeArchitect/Build/TerraformRaster.cs` | `Core/Terrain/TerraformRaster.cs` and the rollback strength of `TerraformApplyMath.cs` | Only the shift-pass parts, made from the planner's ground or from heights read back for an undo |
@@ -40,7 +40,8 @@ Every adapted file keeps its original header and adds a line naming its source a
 
 ## Original work
 
-Original work by TevBenji (2026), GPL-3.0: the open-end reading (`src/InterchangeArchitect/Tool/SiteSnapshot.cs`), the
+Original work by TevBenji (2026), GPL-3.0: the open-end reading (`src/InterchangeArchitect/Tool/SiteSnapshot.cs`), the build
+gate's allow list and the checks of what was built (`src/InterchangeArchitect/Build/BuildChecks.cs`, `AfterBuildCheck.cs`), the
 planner (`src/InterchangeArchitect.Core/`: the design grammar, ramp placement, levels, grading, pieces, rules, scoring and
 labels; its ground grading follows the approach of Stepped Streets' graded ground), the tool, preview, settings, crash check
 and panel, and the icon.
