@@ -72,6 +72,7 @@ namespace InterchangeArchitect.Build
                         mark.HasTarget = true;
                         mark.TargetNew = New(entities, target);
                     }
+                    mark.BothEdges = ownerLive && entities.HasComponent<Edge>(owner) && target != Entity.Null && entities.Exists(target) && entities.HasComponent<Edge>(target);
                     mark.Text = line;
                     if (seen.Add(line)) marks.Add(mark);
                 }

@@ -21,6 +21,9 @@ namespace InterchangeArchitect.Build
         /// <summary>It hits something, and that is one of the build's own new pieces too.</summary>
         public bool HasTarget, TargetNew;
 
+        /// <summary>Both are road pieces themselves, not a pillar or another object standing on one.</summary>
+        public bool BothEdges;
+
         public string Text;
     }
 
@@ -44,7 +47,8 @@ namespace InterchangeArchitect.Build
         public static string Allows(GateError error, IReadOnlyList<PlanJoint> joints)
         {
             if (error.Type == "NotEnoughClearance") return null;
-            if (error.Type == "OverlapExisting" && error.OwnerNew && error.HasTarget && error.TargetNew && NearSplit(error.Location, joints))
+            // Pieces only: a pillar of ours standing on a ramp of ours below is a pillar on a road, never harmless.
+            if (error.Type == "OverlapExisting" && error.OwnerNew && error.HasTarget && error.TargetNew && error.BothEdges && NearSplit(error.Location, joints))
                 return Entries[0];
             return null;
         }
