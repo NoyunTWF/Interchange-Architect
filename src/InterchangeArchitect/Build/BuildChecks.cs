@@ -1,0 +1,280 @@
+// Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
+// Game-free: compiled into the tests by link, so keep game types out.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using InterchangeArchitect.Core;
+using Unity.Mathematics;
+
+namespace InterchangeArchitect.Build
+{
+    /// <summary>One of the game's error marks on a build's temporaries, as plain data.</summary>
+    public struct GateError
+    {
+        /// <summary>The game's ErrorType name, e.g. "OverlapExisting".</summary>
+        public string Type;
+        public float3 Location;
+
+        /// <summary>The marked temporary is one of the build's own new pieces (it has no original).</summary>
+        public bool OwnerNew;
+
+        /// <summary>It hits something, and that is one of the build's own new pieces too.</summary>
+        public bool HasTarget, TargetNew;
+
+        public string Text;
+    }
+
+    /// <summary>
+    /// The short list of the game's errors that the build may let through, each harmless for a stated reason; everything else
+    /// stops the build. Never a blanket override and never clearance: a crossing the game finds too low is a broken crossing.
+    /// Like Anarchy's per-error switches, but decided per mark, from where it is and what it is on.
+    /// </summary>
+    public static class GateAllowList
+    {
+        /// <summary>How far from a planned split or merge our own branches may still overlap: they part at 3-5° (GAME-FACTS 6).</summary>
+        public const float SplitReach = 60f;
+
+        public static readonly string[] Entries =
+        {
+            "our own new pieces overlapping each other within 60 m of a planned split or merge, where the branches have not parted yet",
+        };
+
+        /// <summary>Which entry lets this mark through, or null when it stops the build.</summary>
+        public static string Allows(GateError error, IReadOnlyList<PlanJoint> joints)
+        {
+            if (error.Type == "NotEnoughClearance") return null;
+            if (error.Type == "OverlapExisting" && error.OwnerNew && error.HasTarget && error.TargetNew && NearSplit(error.Location, joints))
+                return Entries[0];
+            return null;
+        }
+
+        private static bool NearSplit(float3 at, IReadOnlyList<PlanJoint> joints)
+        {
+            if (joints == null) return false;
+            foreach (var joint in joints)
+            {
+                bool split = joint.Kind == JointKind.Diverge || joint.Kind == JointKind.Merge || joint.Kind == JointKind.Fork || joint.Kind == JointKind.Join;
+                if (split && math.distance(joint.Position.xz, at.xz) <= SplitReach) return true;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Plain-data checks of what was built, shared by the tool and the tests.</summary>
+    public static class BuildChecks
+    {
+        /// <summary>
+        /// Points along each planned piece, bucketed by place, for "does this built edge lie along the plan": the game cuts, merges
+        /// and splits pieces (GAME-FACTS 13), so what was built is told by where it runs, never by its end points alone.
+        /// </summary>
+        public sealed class PlanCoverage
+        {
+            private const float Bucket = 16f;
+            private const float Step = 2f;
+            private readonly Dictionary<long, List<(float3 Point, int Piece)>> points = new Dictionary<long, List<(float3, int)>>();
+            public readonly float Across, Up;
+
+            public PlanCoverage(IReadOnlyList<PlannedPiece> pieces, float across = 2.5f, float up = 3f)
+            {
+                Across = across;
+                Up = up;
+                for (int index = 0; index < pieces.Count; index++)
+                {
+                    var piece = pieces[index];
+                    float length = math.max(1f, math.distance(piece.Start, piece.StartControl) + math.distance(piece.StartControl, piece.EndControl) + math.distance(piece.EndControl, piece.End));
+                    int steps = math.max(2, (int)math.ceil(length / Step));
+                    for (int step = 0; step <= steps; step++)
+                    {
+                        var point = Bezier(piece.Start, piece.StartControl, piece.EndControl, piece.End, step / (float)steps);
+                        long key = Key(point.xz);
+                        if (!points.TryGetValue(key, out var list)) points[key] = list = new List<(float3, int)>();
+                        list.Add((point, index));
+                    }
+                }
+            }
+
+            /// <summary>The planned piece passing nearest this point within reach, or −1.</summary>
+            public int Nearest(float3 point)
+            {
+                int best = -1;
+                float bestDistance = float.MaxValue;
+                int2 cell = (int2)math.floor(point.xz / Bucket);
+                for (int x = -1; x <= 1; x++)
+                    for (int z = -1; z <= 1; z++)
+                    {
+                        if (!points.TryGetValue(Key(cell + new int2(x, z)), out var list)) continue;
+                        foreach (var (planned, piece) in list)
+                        {
+                            float distance = math.distance(planned.xz, point.xz);
+                            // Half a step of slack: the samples are 2 m apart along the piece.
+                            if (distance > Across + Step * 0.5f || math.abs(planned.y - point.y) > Up || distance >= bestDistance) continue;
+                            bestDistance = distance;
+                            best = piece;
+                        }
+                    }
+                return best;
+            }
+
+            /// <summary>How much of a built curve (its sample points) runs along the plan, 0..1.</summary>
+            public float Fraction(IReadOnlyList<float3> samples)
+            {
+                if (samples.Count == 0) return 0f;
+                int near = 0;
+                foreach (var sample in samples) if (Nearest(sample) >= 0) near++;
+                return near / (float)samples.Count;
+            }
+
+            private static long Key(float2 point) => Key((int2)math.floor(point / Bucket));
+            private static long Key(int2 cell) => ((long)cell.x << 32) ^ (uint)cell.y;
+        }
+
+        public enum Kind { Ours, Merged, City }
+
+        /// <summary>
+        /// An edge that appeared with the build: all of it along the plan is ours; none of it, a city road the game renewed
+        /// (it splits and rebuilds round joins); some of it, a city road the game merged with one of our pieces.
+        /// </summary>
+        public static Kind Classify(float fraction) => fraction >= 0.999f ? Kind.Ours : fraction <= 0.001f ? Kind.City : Kind.Merged;
+
+        public static float3 Bezier(float3 a, float3 b, float3 c, float3 d, float t)
+        {
+            float u = 1f - t;
+            return u * u * u * a + 3f * u * u * t * b + 3f * u * t * t * c + t * t * t * d;
+        }
+
+        /// <summary>A built road for the crossing check: its line, its nodes and its kind.</summary>
+        public sealed class Road
+        {
+            public int Id;
+            public float3[] Line = new float3[0];
+            public long StartNode, EndNode;
+            public bool Ours, Highway;
+        }
+
+        public struct Crossing
+        {
+            public int Upper, Lower;
+            public float3 At;
+
+            /// <summary>Deck to deck, in metres.</summary>
+            public float Clearance;
+
+            /// <summary>What the game keeps exactly as planned over this lower road (GAME-FACTS 2: 7.5 m over a highway, 8.0 over a street).</summary>
+            public float Needed;
+        }
+
+        /// <summary>
+        /// Every place two roads cross in plan away from a node they share, with at least one of them ours, and the height
+        /// between their decks there.
+        /// </summary>
+        public static List<Crossing> Crossings(IReadOnlyList<Road> roads)
+        {
+            var crossings = new List<Crossing>();
+            for (int i = 0; i < roads.Count; i++)
+                for (int j = i + 1; j < roads.Count; j++)
+                {
+                    var a = roads[i];
+                    var b = roads[j];
+                    if (!a.Ours && !b.Ours) continue;
+                    if (a.StartNode == b.StartNode || a.StartNode == b.EndNode || a.EndNode == b.StartNode || a.EndNode == b.EndNode) continue;
+                    for (int p = 0; p + 1 < a.Line.Length; p++)
+                        for (int q = 0; q + 1 < b.Line.Length; q++)
+                        {
+                            if (!Intersect(a.Line[p].xz, a.Line[p + 1].xz, b.Line[q].xz, b.Line[q + 1].xz, out float s, out float t)) continue;
+                            float3 onA = math.lerp(a.Line[p], a.Line[p + 1], s), onB = math.lerp(b.Line[q], b.Line[q + 1], t);
+                            bool aUpper = onA.y >= onB.y;
+                            var lower = aUpper ? b : a;
+                            crossings.Add(new Crossing
+                            {
+                                Upper = aUpper ? a.Id : b.Id, Lower = lower.Id, At = (onA + onB) * 0.5f,
+                                Clearance = math.abs(onA.y - onB.y), Needed = lower.Highway ? 7.5f : 8f,
+                            });
+                        }
+                }
+            return crossings;
+        }
+
+        private static bool Intersect(float2 a, float2 b, float2 c, float2 d, out float s, out float t)
+        {
+            s = t = 0f;
+            float2 r = b - a, q = d - c;
+            float denominator = r.x * q.y - r.y * q.x;
+            if (math.abs(denominator) < 1e-6f) return false;
+            float2 w = c - a;
+            s = (w.x * q.y - w.y * q.x) / denominator;
+            t = (w.x * r.y - w.y * r.x) / denominator;
+            return s >= 0f && s < 1f && t >= 0f && t < 1f;
+        }
+
+        /// <summary>
+        /// The game's lane graph as plain data: each lane runs from one path point to another (Game.Net.Lane), and a car can
+        /// carry on into any lane that starts where it ends.
+        /// </summary>
+        public sealed class LaneGraph
+        {
+            private readonly Dictionary<long, List<int>> startingAt = new Dictionary<long, List<int>>();
+            private readonly List<long> ends = new List<long>();
+
+            public int Count => ends.Count;
+
+            /// <summary>Adds a lane from one point key to another; returns its index.</summary>
+            public int Add(long start, long end)
+            {
+                if (!startingAt.TryGetValue(start, out var list)) startingAt[start] = list = new List<int>();
+                list.Add(ends.Count);
+                ends.Add(end);
+                return ends.Count - 1;
+            }
+
+            /// <summary>Whether any of the goal lanes can be driven to from any of the start lanes.</summary>
+            public bool Reaches(IEnumerable<int> starts, ICollection<int> goals)
+            {
+                if (goals.Count == 0) return false;
+                var seen = new HashSet<int>();
+                var queue = new Queue<int>();
+                foreach (int start in starts)
+                    if (seen.Add(start)) queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    int lane = queue.Dequeue();
+                    if (goals.Contains(lane)) return true;
+                    if (!startingAt.TryGetValue(ends[lane], out var next)) continue;
+                    foreach (int following in next)
+                        if (seen.Add(following)) queue.Enqueue(following);
+                }
+                return false;
+            }
+        }
+
+        /// <summary>"14 ramps, 6 bridges, 3 levels": what a plan builds, in words.</summary>
+        public static (int Ramps, int Bridges, int Levels) Count(InterchangePlan plan)
+        {
+            var ramps = new HashSet<int>();
+            int bridges = 0;
+            var byStrand = new Dictionary<int, List<PlannedPiece>>();
+            foreach (var piece in plan.Pieces)
+            {
+                if (piece.Role == Role.Direct || piece.Role == Role.SemiDirect || piece.Role == Role.Loop || piece.Role == Role.Diagonal || piece.Role == Role.Collector)
+                    ramps.Add(piece.Strand);
+                if (!byStrand.TryGetValue(piece.Strand, out var list)) byStrand[piece.Strand] = list = new List<PlannedPiece>();
+                list.Add(piece);
+            }
+            // A bridge is a run of elevated pieces along one road.
+            foreach (var list in byStrand.Values)
+            {
+                bool inBridge = false;
+                foreach (var piece in list)
+                {
+                    if (piece.Elevated && !inBridge) bridges++;
+                    inBridge = piece.Elevated;
+                }
+            }
+            if (plan.Metrics.TryGetValue("bridges", out float measured) && measured > 0f) bridges = (int)math.round(measured);
+            int levels = plan.Metrics.TryGetValue("levels", out float planned) ? (int)math.round(planned) : 1;
+            return (ramps.Count, bridges, math.max(1, levels));
+        }
+
+        public static string Words(int count, string thing) =>
+            string.Format(CultureInfo.InvariantCulture, "{0} {1}{2}", count, thing, count == 1 ? "" : "s");
+    }
+}

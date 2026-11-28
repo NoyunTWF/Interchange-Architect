@@ -23,28 +23,69 @@ namespace InterchangeArchitect.Build
         /// </summary>
         public static int Read(EntityManager entities, PrefabSystem prefabs, out string reasons)
         {
-            int count;
-            using (var marked = entities.CreateEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Error>()))
-                count = marked.CalculateEntityCount();
             var lines = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var mark in Marks(entities, prefabs)) lines.Add(mark.Text);
+            reasons = string.Join(", ", lines);
+            return MarkedCount(entities);
+        }
+
+        /// <summary>Temporaries carrying the game's Error component.</summary>
+        public static int MarkedCount(EntityManager entities)
+        {
+            using (var marked = entities.CreateEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Error>()))
+                return marked.CalculateEntityCount();
+        }
+
+        /// <summary>
+        /// Every error icon the game put on the temporaries (its warning icons only advise; an Error-priority one refuses), with
+        /// what it is on and what it hits, for the gate and its allow list.
+        /// </summary>
+        public static List<GateError> Marks(EntityManager entities, PrefabSystem prefabs)
+        {
+            var marks = new List<GateError>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             using (var query = entities.CreateEntityQuery(ComponentType.ReadOnly<Game.Notifications.Icon>(), ComponentType.ReadOnly<PrefabRef>()))
             using (var icons = query.ToEntityArray(Allocator.Temp))
                 foreach (var icon in icons)
                 {
                     var prefab = entities.GetComponentData<PrefabRef>(icon).m_Prefab;
                     if (!entities.HasComponent<ToolErrorData>(prefab)) continue;
+                    var data = entities.GetComponentData<Game.Notifications.Icon>(icon);
+                    if (data.m_Priority < Game.Notifications.IconPriority.Error) continue;
                     var owner = entities.HasComponent<Owner>(icon) ? entities.GetComponentData<Owner>(icon).m_Owner : Entity.Null;
                     bool ownerLive = owner != Entity.Null && entities.Exists(owner);
                     if (!entities.HasComponent<Temp>(icon) && !(ownerLive && entities.HasComponent<Temp>(owner))) continue;
-                    var at = entities.GetComponentData<Game.Notifications.Icon>(icon).m_Location;
-                    string line = $"{entities.GetComponentData<ToolErrorData>(prefab).m_Error} at ({at.x:0}, {at.z:0})";
-                    if (ownerLive) line += " on " + Describe(entities, prefabs, owner);
+                    var at = data.m_Location;
+                    var mark = new GateError { Type = entities.GetComponentData<ToolErrorData>(prefab).m_Error.ToString(), Location = at };
+                    string line = $"{mark.Type} at ({at.x:0}, {at.z:0})";
+                    if (ownerLive)
+                    {
+                        line += " on " + Describe(entities, prefabs, owner);
+                        mark.OwnerNew = New(entities, owner);
+                    }
                     var target = entities.HasComponent<Target>(icon) ? entities.GetComponentData<Target>(icon).m_Target : Entity.Null;
-                    if (target != Entity.Null && entities.Exists(target)) line += " hits " + Describe(entities, prefabs, target);
-                    lines.Add(line);
+                    if (target != Entity.Null && entities.Exists(target))
+                    {
+                        line += " hits " + Describe(entities, prefabs, target);
+                        mark.HasTarget = true;
+                        mark.TargetNew = New(entities, target);
+                    }
+                    mark.Text = line;
+                    if (seen.Add(line)) marks.Add(mark);
                 }
-            reasons = string.Join(", ", lines);
-            return count;
+            return marks;
+        }
+
+        // One of this build's own new pieces (or a part of one): a temporary with no original, or owned by one.
+        private static bool New(EntityManager entities, Entity entity)
+        {
+            for (int depth = 0; depth < 4 && entity != Entity.Null && entities.Exists(entity); depth++)
+            {
+                if (entities.HasComponent<Temp>(entity) && entities.GetComponentData<Temp>(entity).m_Original == Entity.Null
+                    && (entities.HasComponent<Edge>(entity) || entities.HasComponent<Node>(entity))) return true;
+                entity = entities.HasComponent<Owner>(entity) ? entities.GetComponentData<Owner>(entity).m_Owner : Entity.Null;
+            }
+            return false;
         }
 
         /// <summary>
