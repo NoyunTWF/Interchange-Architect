@@ -38,6 +38,8 @@ namespace InterchangeArchitect.Core
         Path,
         /// <summary>A train, tram or subway track: joins only its own kind and is grade-separated from everything else.</summary>
         Track,
+        /// <summary>A one-way circulating road that every leg of a hub interchange leaves and joins (a multi-level rotary).</summary>
+        Ring,
     }
 
     public enum ObstacleKind { Road, Rail, Building, Water }
@@ -192,6 +194,12 @@ namespace InterchangeArchitect.Core
 
         /// <summary>Open ends the plan doesn't join, each with the reason (also in <see cref="Messages"/>).</summary>
         public readonly List<UnconnectedEnd> Unconnected = new List<UnconnectedEnd>();
+
+        /// <summary>
+        /// Movements the planner chose not to serve, one plain line each with why ("Left out: path to highway. People can't
+        /// walk on highways; the path crosses on a footbridge instead."), for the panel to show.
+        /// </summary>
+        public readonly List<string> LeftOut = new List<string>();
 
         public readonly List<Movement> Movements = new List<Movement>();
         public readonly List<PlannedPiece> Pieces = new List<PlannedPiece>();

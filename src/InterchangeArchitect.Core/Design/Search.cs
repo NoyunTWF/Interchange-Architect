@@ -111,9 +111,10 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Every design of the site, solved and scored (internal so tests can see them all).</summary>
-        internal static List<Result> Evaluate(Site site, CancellationToken cancel)
+        internal static List<Result> Evaluate(Site site, CancellationToken cancel, Predicate<Design> keep = null)
         {
             var designs = Grammar.Enumerate(site);
+            if (keep != null) designs = designs.FindAll(keep);
             var weights = Weights.For(site.Request.Priority);
             if (site.Kind == SiteKind.Service4 && site.Parts == null) site.Parts = Grammar.PrepareService(site, cancel);
             if (site.Kind == SiteKind.System4 && site.FourLegs == null && designs.Count > 0) site.FourLegs = Grammar.PrepareFourLegs(site, designs[0], cancel);
@@ -155,6 +156,9 @@ namespace InterchangeArchitect.Core.Design
                 Levels.MarkBridges(layout, crossings);
                 result.Crossings = crossings;
                 result.Metrics = Score.Measure(layout, crossings, design);
+                // Never more levels than the cap (fewer under Low profile).
+                int most = Standards.MostLevelsFor(site.Request.Priority);
+                if (result.Metrics[(int)Term.Levels] > most) { result.Failure = "it would stack " + (int)result.Metrics[(int)Term.Levels] + " levels (the most is " + most + ")"; return result; }
                 result.Metrics[(int)Term.Safety] += steeper;
                 result.Score = Score.Total(result.Metrics, weights);
             }
