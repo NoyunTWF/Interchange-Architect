@@ -389,8 +389,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Places ramps right turns first, then loops, then flyovers: flyovers find their way round what is already there.</summary>
         private static bool PlaceAll(Layout layout, List<RampSpec> specs)
         {
-            int Order(RampSpec spec) => spec.Form == RampForm.Collector ? -1 : spec.Form == RampForm.Loop ? 1
-                : spec.Form == RampForm.SemiDirect || spec.Form == RampForm.Sweep || (spec.Start.Kind == AnchorKind.Branch && spec.Start.Straight) ? 2 : 0;
+            // A windmill's ramp joins its road next to the middle, inside the right turn joining the same road: it goes first.
+            int Order(RampSpec spec) => spec.Form == RampForm.Collector ? -2 : spec.Form == RampForm.Windmill ? -1 : spec.Form == RampForm.Loop ? 1
+                : spec.Form == RampForm.SemiDirect || spec.Form == RampForm.Sweep || spec.Form == RampForm.Windmill || (spec.Start.Kind == AnchorKind.Branch && spec.Start.Straight) ? 2 : 0;
             var ordered = new List<(int Order, int Index, RampSpec Spec)>();
             for (int i = 0; i < specs.Count; i++) ordered.Add((Order(specs[i]), i, specs[i]));
             ordered.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Index.CompareTo(y.Index));
@@ -409,7 +410,8 @@ namespace InterchangeArchitect.Core.Design
         /// Two highways crossing: each carries straight on; each right turn is a direct ramp; each left turn a loop (after the
         /// crossing, cloverleaf style), a tight flyover through the middle (stack) or a wide one round the outside (turbine).
         /// With two or more loops, collector roads may take the loops' weaving off the main lines (Caltrans F-4). 3^4 forms,
-        /// plus the collector variants: 114 designs, the cloverleaf, cloverstack, clovermill, turbine and stack among them.
+        /// plus the collector variants (114 designs: the cloverleaf, cloverstack, turbine and stack among them), plus the windmill
+        /// left turns with loops (25 more: the windmill and the clovermill).
         /// </summary>
         private static void FourLegs(Site site, List<Design> designs)
         {
@@ -424,12 +426,10 @@ namespace InterchangeArchitect.Core.Design
                     if (turn > 0f) lefts.Add((from, to, turn)); else rights.Add((from, to, turn));
                 }
             if (lefts.Count != 4 || rights.Count != 4) return;
-            var forms = new[] { RampForm.Loop, RampForm.SemiDirect, RampForm.Sweep };
-            for (int combination = 0; combination < 81; combination++)
+            void Add(RampForm[] chosen)
             {
-                var chosen = new RampForm[4];
-                int rest = combination, loops = 0;
-                for (int i = 0; i < 4; i++) { chosen[i] = forms[rest % 3]; rest /= 3; if (chosen[i] == RampForm.Loop) loops++; }
+                int loops = 0;
+                foreach (var form in chosen) if (form == RampForm.Loop) loops++;
                 foreach (bool collectors in new[] { false, true })
                 {
                     if (collectors && loops < 2) continue;
@@ -443,7 +443,29 @@ namespace InterchangeArchitect.Core.Design
                     designs.Add(design);
                 }
             }
+            var forms = new[] { RampForm.Loop, RampForm.SemiDirect, RampForm.Sweep };
+            for (int combination = 0; combination < 81; combination++)
+            {
+                var chosen = new RampForm[4];
+                int rest = combination;
+                for (int i = 0; i < 4; i++) { chosen[i] = forms[rest % 3]; rest /= 3; }
+                Add(chosen);
+            }
+            // Windmill left turns, with loops only (the windmill and the clovermill): their ramps pass the middle beside the
+            // road they join, which mixes badly with flyovers cutting through it.
+            for (int combination = 0; combination < (Windmills ? 15 : 0); combination++)
+            {
+                var chosen = new RampForm[4];
+                for (int i = 0; i < 4; i++) chosen[i] = (combination & (1 << i)) != 0 ? RampForm.Loop : RampForm.Windmill;
+                Add(chosen);
+            }
         }
+
+        /// <summary>The windmill left turns are enumerated (off until their shape reads as a real windmill in the gallery).</summary>
+        internal static bool Windmills;
+
+        /// <summary>A windmill's tight turn: between a loop and a stack's flyover (DE WP: "much sharper turns" than a turbine).</summary>
+        internal static float WindmillRadius(Standards standards) => standards.LoopRadius * 1.6f;
 
         /// <summary>
         /// 4-leg designs share their parts: the right turns are the same in every design and each left turn has three forms, so
@@ -543,7 +565,7 @@ namespace InterchangeArchitect.Core.Design
             float fromMiddle = context.Middle[from.Id], toMiddle = context.Middle[to.Id], near = context.Near;
             var spec = new RampSpec { Form = movement.Form, Movement = design.Movements.IndexOf(movement), Name = Name(layout.Site, movement) };
             spec.Role = movement.Form == RampForm.Loop ? Role.Loop : movement.Form == RampForm.Direct ? Role.Direct : Role.SemiDirect;
-            spec.Radius = standards.Radius(spec.Role) * (movement.Form == RampForm.Sweep ? SweepScale : 1f);
+            spec.Radius = movement.Form == RampForm.Windmill ? WindmillRadius(standards) : standards.Radius(spec.Role) * (movement.Form == RampForm.Sweep ? SweepScale : 1f);
             // Ramps that leave before the crossing (or join after it) have their leads towards it: they keep a lead's length
             // further off, so no lead runs into the bridge over the other highway.
             float leads = standards.ExitLead + Standards.MinimumPiece(context.Width);
@@ -556,6 +578,8 @@ namespace InterchangeArchitect.Core.Design
             {
                 spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - near - leads);
                 spec.End = Anchor.Entry(to.Id, toMiddle + near + leads, to.Path.Length);
+                // A windmill's turn is done before the crossing: it runs on beside the road it joins from before the middle.
+                if (movement.Form == RampForm.Windmill) spec.End.LeadFrom = toMiddle - near - context.Width;
             }
             return spec;
         }
@@ -564,7 +588,8 @@ namespace InterchangeArchitect.Core.Design
         {
             var site = layout.Site;
             var parts = site.FourLegs;
-            if (parts != null && !design.Collectors && extension == 0 && parts.Base.Failure == null && FourLegMains(layout, design, 0, out _))
+            bool windmill = design.Movements.Exists(movement => movement.Form == RampForm.Windmill);
+            if (parts != null && !design.Collectors && !windmill && extension == 0 && parts.Base.Failure == null && FourLegMains(layout, design, 0, out _))
             {
                 // Take the shared parts; fall back to a fresh search if the left turns' parts are missing or clash.
                 layout.Replay(parts.Base, parts.MainNodes);
