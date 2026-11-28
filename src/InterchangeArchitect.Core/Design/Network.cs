@@ -227,10 +227,13 @@ namespace InterchangeArchitect.Core.Design
             }
             // Nothing fitted round the core: the core alone, with the highways beyond it reported.
             // (The core's designs are only solved, not built: the first few in score order, until one passes every rule.)
-            for (int i = 0; best == null && core != null && i < core.Solved.Count && i < 6; i++)
+            // A network with no interchange at all is worse than the core with the highways beyond it reported.
+            bool none = best == null || (best.Metrics.TryGetValue("interchange", out float joined) && joined == 0f && hubs.Count == 0);
+            for (int i = 0; none && core != null && i < core.Solved.Count && i < 6; i++)
             {
-                best = Build(site, core, new Variant { Core = core.Solved[i], CoreOnly = true }, weights, cancel, out string coreOnly);
+                var alone = Build(site, core, new Variant { Core = core.Solved[i], CoreOnly = true }, weights, cancel, out string coreOnly);
                 failure = failure ?? coreOnly;
+                if (alone != null) { best = alone; none = false; }
             }
             plan.DesignsTried = tried + (core?.Solved.Count ?? 0);
             plan.DesignsPassed = core?.Solved.Count ?? 0;
@@ -342,7 +345,7 @@ namespace InterchangeArchitect.Core.Design
                 var movements = Search.Served(coreSite);
                 var sound = new List<Search.Result>();
                 string broken = null;
-                for (int k = 0; k < core.Solved.Count && sound.Count < 6 && k < 16; k++)
+                for (int k = 0; k < core.Solved.Count && sound.Count < 6 && k < 24; k++)
                 {
                     var rules = Rules.Check(site.Request, Search.Materialise(coreSite, core.Solved[k], movements));
                     if (rules.Count == 0) sound.Add(core.Solved[k]); else broken = broken ?? rules[0];
@@ -524,6 +527,8 @@ namespace InterchangeArchitect.Core.Design
                 Note($"   rules {timer.ElapsedMilliseconds} ms, {built.Pieces.Count} pieces");
                 if (broken.Count == 0) return built;
                 var guilty = Latest(attempt, null, culprits);
+                // The core's own road broke a rule: whatever was laid across it last is the likely cause (it changed its levels).
+                if (guilty == null) foreach (int strand in culprits) { guilty = Crossing(attempt, strand); if (guilty != null) break; }
                 if (guilty == null) { why = broken[0]; Note("   core breaks: " + broken[0]); return null; }
                 Drop(attempt, guilty, dropped, broken[0], retries);
             }
