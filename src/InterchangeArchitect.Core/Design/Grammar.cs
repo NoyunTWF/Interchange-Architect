@@ -581,6 +581,7 @@ namespace InterchangeArchitect.Core.Design
                 for (int a = 0; a < lefts.Count && whole; a++)
                     for (int b = a + 1; b < lefts.Count && whole; b++)
                         if (layout.Clash(lefts[a], lefts[b])) whole = false;
+                foreach (var strand in lefts) if (whole && !layout.Spaced(strand)) whole = false;
                 if (whole) return true;
                 System.Threading.Interlocked.Increment(ref FourLegFallbacks);
                 // A fresh layout for the search.
@@ -737,8 +738,10 @@ namespace InterchangeArchitect.Core.Design
                 int upstreamSide = Plan.Cross(crossHeading, -heading) > 0f ? 1 : -1;
                 // Diagonals' terminals sit tight by the highway or spread out (the design's choice); loops reach out as far as they need.
                 float first = near + (design.Spread ? standards.SpreadExtra : 0f), last = first + standards.TightTerminal;
-                float from = math.min(middle + outward * first, middle + outward * last), to = math.max(middle + outward * first, middle + outward * last);
                 float loopLast = near + 4f * standards.LoopRadius + standards.TightTerminal;
+                // A loop that slips onto or off the crossroad runs beside it for its taper: the diagonals' junction may sit out past it.
+                if (design.Off[d] == ServiceForm.Both || design.On[d] == ServiceForm.Both) last = math.max(last, loopLast);
+                float from = math.min(middle + outward * first, middle + outward * last), to = math.max(middle + outward * first, middle + outward * last);
                 float loopFrom = math.min(middle + outward * near, middle + outward * loopLast), loopTo = math.max(middle + outward * near, middle + outward * loopLast);
                 float before = station - near, after = station + near;
                 if (design.SinglePoint)

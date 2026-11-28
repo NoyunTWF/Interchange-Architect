@@ -341,8 +341,65 @@ namespace InterchangeArchitect.Core.Design
                 }
                 if (!moved) break;
             }
+            // Where the road can't break, the game builds one straight piece: plan it straight, so a road crossing over it is
+            // set against the height it really has. Its ends stay where they were, inside every bound the grade allows.
+            // Kept as it was where a straight line would break a bound (a zone running out of a held stretch).
+            foreach (var (from, to) in NoCutZones(layout, strand, crossings))
+            {
+                float h0 = HeightAt(strand, from), h1 = HeightAt(strand, to);
+                bool fits = true;
+                for (int k = 0; k < count && fits; k++)
+                    if (stations[k] > from && stations[k] < to)
+                    {
+                        float line = math.lerp(h0, h1, (stations[k] - from) / (to - from));
+                        fits = line >= lower[k] - 0.01f && line <= upper[k] + 0.01f;
+                    }
+                if (!fits) continue;
+                for (int k = 0; k < count; k++)
+                    if (stations[k] > from && stations[k] < to) heights[k] = math.lerp(h0, h1, (stations[k] - from) / (to - from));
+            }
             for (int k = 0; k < count; k++) change = math.max(change, math.abs(heights[k] - previous[k]));
             return true;
+        }
+
+        /// <summary>
+        /// Where a road may not break, so the game draws one straight piece across: beside a ramp's lead (its own, or one
+        /// leaving or joining it, slip roads included), over a two-way road's split, and over a road below (a node there would
+        /// stand its pillar on it). Merged and in station order.
+        /// </summary>
+        public static List<(float From, float To)> NoCutZones(Layout layout, Strand strand, List<Crossing> crossings)
+        {
+            var zones = new List<(float From, float To)>();
+            float length = strand.Path.Length;
+            foreach (var other in layout.Strands)
+            {
+                var start = layout.Nodes[other.StartNode];
+                var end = layout.Nodes[other.EndNode];
+                if (start.Host == strand.Id && start.Kind == NodeKind.Diverge) zones.Add((start.HostStation, start.HostStation + other.LeadStart));
+                if (end.Host == strand.Id && end.Kind == NodeKind.Merge) zones.Add((end.HostStation - other.LeadEnd, end.HostStation));
+            }
+            foreach (var attachment in strand.Attachments)
+                if (layout.SlipZone(attachment.Node, out float from, out float to)) zones.Add((from, to));
+            if (strand.LeadStart > 0f) zones.Add((0f, strand.LeadStart));
+            if (strand.LeadEnd > 0f) zones.Add((length - strand.LeadEnd, length));
+            if (strand.SplitStart > 0f) zones.Add((0f, strand.SplitStart));
+            if (strand.SplitEnd > 0f) zones.Add((length - strand.SplitEnd, length));
+            foreach (var crossing in crossings)
+                if (crossing.Over == strand.Id)
+                {
+                    float half = crossing.Span(strand, UnderHalfWidth(layout, crossing));
+                    zones.Add((crossing.OverStation - half, crossing.OverStation + half));
+                }
+            zones.Sort((x, y) => x.From.CompareTo(y.From));
+            var merged = new List<(float From, float To)>();
+            foreach (var (from, to) in zones)
+            {
+                float a = math.max(0f, from), b = math.min(length, to);
+                if (b <= a) continue;
+                if (merged.Count > 0 && a <= merged[merged.Count - 1].To) merged[merged.Count - 1] = (merged[merged.Count - 1].From, math.max(merged[merged.Count - 1].To, b));
+                else merged.Add((a, b));
+            }
+            return merged;
         }
 
         /// <summary>Which samples are bridge: over a crossing's footprint, or too high over the ground for a fill.</summary>
@@ -374,13 +431,24 @@ namespace InterchangeArchitect.Core.Design
                 stretches.Add((crossing.OverStation - half, crossing.OverStation + half, heights ? Required(layout, crossing) : 0f));
             }
             if (stretches.Count == 0) return stretches;
-            stretches.Sort((x, y) => x.From.CompareTo(y.From));
             float minimum = Standards.MinimumPiece(strand.Width) + Layout.Step;
+            // At least a piece long, so a piece can end at both edges (a shorter one leaves the deck to slope off over the road).
+            for (int i = 0; i < stretches.Count; i++)
+            {
+                var (from, to, required) = stretches[i];
+                float grow = math.max(0f, minimum - (to - from)) * 0.5f;
+                stretches[i] = (from - grow, to + grow, required);
+            }
+            stretches.Sort((x, y) => x.From.CompareTo(y.From));
+            // A through road doesn't dip between bridges this close: its vertical curves need longer, and the dip reads as a
+            // roller coaster.
+            bool through = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Collector;
+            float gap = through ? math.max(minimum, ThroughDip) : minimum;
             var merged = new List<(float From, float To, float Required)> { stretches[0] };
             for (int i = 1; i < stretches.Count; i++)
             {
                 var last = merged[merged.Count - 1];
-                if (stretches[i].From - last.To < minimum) merged[merged.Count - 1] = (last.From, math.max(last.To, stretches[i].To), math.max(last.Required, stretches[i].Required));
+                if (stretches[i].From - last.To < gap) merged[merged.Count - 1] = (last.From, math.max(last.To, stretches[i].To), math.max(last.Required, stretches[i].Required));
                 else merged.Add(stretches[i]);
             }
             // Nodes and the leads beside them: a ramp's lead runs beside this road from its node, and no piece may end there, so
@@ -408,6 +476,9 @@ namespace InterchangeArchitect.Core.Design
             }
             return merged;
         }
+
+        /// <summary>The least run of a through road between two of its bridges for it to come down in between.</summary>
+        private const float ThroughDip = 150f;
 
         /// <summary>The cost of a vertical choice: bridge deck, height, earth moved, levels, weighted by the Priority.</summary>
         private static float VerticalCost(Layout layout, List<Crossing> crossings, Weights weights)

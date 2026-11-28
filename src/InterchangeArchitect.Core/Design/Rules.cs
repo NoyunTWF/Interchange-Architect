@@ -159,13 +159,13 @@ namespace InterchangeArchitect.Core.Design
                 if (piece.Role == Role.Loop) { loopAt[piece.StartJoint] = true; loopAt[piece.EndJoint] = true; }
             foreach (var list in byStrand.Values)
             {
-                var noses = new List<(float Station, bool Exit, bool Loop)>();
+                var noses = new List<(float Station, bool Exit, bool Loop, int Joint)>();
                 float station = 0f;
                 foreach (int i in list)
                 {
                     station += pieces[i].Length;
                     var kind = joints[pieces[i].EndJoint].Kind;
-                    if (kind == JointKind.Diverge || kind == JointKind.Merge) noses.Add((station, kind == JointKind.Diverge, loopAt[pieces[i].EndJoint]));
+                    if (kind == JointKind.Diverge || kind == JointKind.Merge) noses.Add((station, kind == JointKind.Diverge, loopAt[pieces[i].EndJoint], pieces[i].EndJoint));
                 }
                 for (int a = 0; a < noses.Count; a++)
                     for (int b = a + 1; b < noses.Count; b++)
@@ -173,7 +173,7 @@ namespace InterchangeArchitect.Core.Design
                         float gap = noses[b].Station - noses[a].Station;
                         float need = noses[a].Exit == noses[b].Exit ? standards.SpacingSame : noses[a].Exit ? standards.SpacingExitEntry
                             : noses[a].Loop && noses[b].Loop ? standards.SpacingLoops(!service) : standards.SpacingWeave(!service);
-                        if (gap < need - 1f) Mark(string.Format(CultureInfo.InvariantCulture, "two ramp noses only {0:0} m apart (least {1:0} m)", gap, need));
+                        if (gap < need - 1f) Mark(string.Format(CultureInfo.InvariantCulture, "two ramp noses at {2} only {0:0} m apart (least {1:0} m)", gap, need, At(joints[noses[b].Joint].Position)));
                     }
             }
 
