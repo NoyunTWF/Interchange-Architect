@@ -17,7 +17,8 @@ namespace InterchangeArchitect.Core.Design
         public static List<string> Check(PlanRequest request, InterchangePlan plan, HashSet<int> culprits)
         {
             var broken = new List<string>();
-            var standards = new Standards(request.Size);
+            // The Size the plan was made at (smaller than asked on a tight site).
+            var standards = new Standards(plan.Size >= 0f ? plan.Size : request.Size, plan.Tight || request.Tight);
             var pieces = plan.Pieces;
             var joints = plan.Joints;
             int Mark(string text) { if (broken.Count < 40) broken.Add(text); return 0; }

@@ -107,6 +107,18 @@ namespace InterchangeArchitect.Core
 
         /// <summary>Breaks exact ties between designs; the same request and seed always give the same plan.</summary>
         public uint Seed;
+
+        /// <summary>Ramps as close to what they cross as their leads allow (set by the planner's last try on a tight site).</summary>
+        internal bool Tight;
+
+        /// <summary>The same request at another Size (and tightness).</summary>
+        internal PlanRequest At(float size, bool tight)
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Size = size;
+            copy.Tight = tight;
+            return copy;
+        }
     }
 
     /// <summary>Junction: an at-grade crossing or T of streets or paths, every road through it breaking there.</summary>
@@ -238,6 +250,12 @@ namespace InterchangeArchitect.Core
         public readonly List<InterchangePlan> Alternatives = new List<InterchangePlan>();
 
         public bool Buildable => Pieces.Count > 0;
+
+        /// <summary>The Size the plan was made at: below the one asked for when the area was too tight for it (−1: not planned).</summary>
+        public float Size = -1f;
+
+        /// <summary>Made with a tight site's closer ramp spacing and shorter tapers.</summary>
+        public bool Tight;
     }
 
     /// <summary>Designs the interchange for a site. Pure and deterministic: the same request always gives the same plan.</summary>
@@ -246,7 +264,37 @@ namespace InterchangeArchitect.Core
         public static InterchangePlan Plan(PlanRequest request, CancellationToken cancel)
         {
             var clock = Stopwatch.StartNew();
+            var plan = PlanAt(request, cancel);
+            // A site too tight for the Size asked: once more at the Compact lengths with the tightest curves, tapers and nose
+            // spacing the rules allow (and a turn left out where its ramp still can't fit). Kept only when it joins more.
+            if (request != null && request.Ends != null && request.Ends.Length > 0 && Shortfall(plan) > 0)
+            {
+                var smaller = PlanAt(request.At(0f, true), cancel);
+                if (Shortfall(smaller) < Shortfall(plan))
+                {
+                    smaller.Messages.Insert(0, string.Format(CultureInfo.InvariantCulture,
+                        "The area is tight for Size {0:0.0} here, so this design uses Compact lengths with the shortest ramps and tightest curves the rules allow. Draw a bigger area for a roomier one.", request.Size));
+                    plan = smaller;
+                }
+            }
+            plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
+            return plan;
+        }
+
+        /// <summary>How far a plan falls short of joining every end at one interchange: 0 when it does.</summary>
+        private static int Shortfall(InterchangePlan plan)
+        {
+            if (!plan.Buildable) return 1000;
+            bool ring = plan.DesignKey.StartsWith("Hub", System.StringComparison.Ordinal) && plan.Label.Contains("otary");
+            // Highways that cross with no interchange between them serve nobody who wants to change highway.
+            bool none = plan.Metrics.TryGetValue("interchange", out float joined) && joined == 0f && plan.Messages.Exists(m => m.StartsWith("The highways cross without", System.StringComparison.Ordinal));
+            return 10 * plan.Unconnected.Count + (ring ? 5 : 0) + (none ? 100 : 0) + 3 * plan.LeftOut.Count;
+        }
+
+        private static InterchangePlan PlanAt(PlanRequest request, CancellationToken cancel)
+        {
             var plan = new InterchangePlan();
+            if (request != null) { plan.Size = request.Size; plan.Tight = request.Tight; }
             var ends = request?.Ends ?? new OpenEnd[0];
             cancel.ThrowIfCancellationRequested();
             plan.SiteLine = Design.SiteLine.Describe(request);
@@ -260,7 +308,7 @@ namespace InterchangeArchitect.Core
                 plan.Movements.AddRange(Core.Movements.Between(ends));
                 Search.Run(request, plan, cancel);
             }
-            plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
+            foreach (var alternative in plan.Alternatives) { alternative.Size = plan.Size; alternative.Tight = plan.Tight; }
             return plan;
         }
 
