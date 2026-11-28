@@ -150,7 +150,8 @@ namespace InterchangeArchitect.Build
                 float3 at = entities.GetComponentData<Node>(node).m_Position;
                 bool planned = false;
                 foreach (var joint in plan.Joints) planned |= math.distance(joint.Position.xz, at.xz) <= JointReach;
-                foreach (var end in ends) planned |= math.distance(end.Position.xz, at.xz) <= JointReach;
+                // A wide road's junction settles further from its end (8 m on a Large Road, the fourth build run).
+                foreach (var end in ends) planned |= math.distance(end.Position.xz, at.xz) <= math.max(JointReach, end.Width * 0.5f);
                 if (planned) continue;
                 result.AtGrade++;
                 places.Add(string.Format(CultureInfo.InvariantCulture, "({0:0}, {1:0})", at.x, at.z));
