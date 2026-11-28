@@ -42,6 +42,9 @@ namespace InterchangeArchitect.Core.Design
         public ServiceForm[] Off = new ServiceForm[2], On = new ServiceForm[2];
         public bool Spread, SinglePoint;
 
+        /// <summary>Service: how the ramps meet the crossroad (roundabout families, ServiceRings); Junctions for the grammar's own.</summary>
+        public ServiceTerminal Terminal;
+
         /// <summary>4 legs: collector-distributor roads beside each main line that has a loop's entry and exit (Caltrans F-4).</summary>
         public bool Collectors;
 
@@ -53,6 +56,7 @@ namespace InterchangeArchitect.Core.Design
             if (Kind == SiteKind.Service4)
             {
                 text.Append("Service ").Append(SinglePoint ? "single-point" : Spread ? "spread" : "tight");
+                if (Terminal != ServiceTerminal.Junctions) text.Append(' ').Append(Terminal);
                 for (int d = 0; d < 2; d++) text.Append(" | d").Append(d).Append(" off ").Append(Off[d]).Append(" on ").Append(On[d]);
             }
             else
@@ -181,6 +185,8 @@ namespace InterchangeArchitect.Core.Design
                             }
             var single = new Design { Kind = SiteKind.Service4, SinglePoint = true };
             designs.Add(single);
+            ServiceRings.Enumerate(designs);
+            ServiceCollectors.Enumerate(designs);
         }
 
         // ── building a design's layout ──
@@ -465,7 +471,7 @@ namespace InterchangeArchitect.Core.Design
         internal static bool Windmills;
 
         /// <summary>A windmill's tight turn: between a loop and a stack's flyover (DE WP: "much sharper turns" than a turbine).</summary>
-        internal static float WindmillRadius(Standards standards) => standards.LoopRadius * 1.6f;
+        internal static float WindmillRadius(Standards standards) => standards.ConnectorRadius * 0.8f;
 
         /// <summary>
         /// 4-leg designs share their parts: the right turns are the same in every design and each left turn has three forms, so
@@ -578,8 +584,13 @@ namespace InterchangeArchitect.Core.Design
             {
                 spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - near - leads);
                 spec.End = Anchor.Entry(to.Id, toMiddle + near + leads, to.Path.Length);
-                // A windmill's turn is done before the crossing: it runs on beside the road it joins from before the middle.
-                if (movement.Form == RampForm.Windmill) spec.End.LeadFrom = toMiddle - near - context.Width;
+                // A windmill's turn is done before the crossing, in its quadrant, outside any loop there (Bonn/Siegburg): it leaves
+                // well upstream and runs on beside the road it joins from before the middle.
+                if (movement.Form == RampForm.Windmill)
+                {
+                    spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - near - leads - 2f * spec.Radius);
+                    spec.End.LeadFrom = toMiddle - near - context.Width;
+                }
             }
             return spec;
         }
@@ -709,7 +720,11 @@ namespace InterchangeArchitect.Core.Design
             return parts;
         }
 
-        private static bool BuildService(Layout layout, Design design) => BuildService(layout, design, layout.Site.Parts, -1);
+        private static bool BuildService(Layout layout, Design design) =>
+            design.Terminal != ServiceTerminal.Junctions ? ServiceRings.Build(layout, design) : BuildService(layout, design, layout.Site.Parts, -1);
+
+        /// <summary>A service site's highway direction as a main line (the roundabout families share the grammar's).</summary>
+        internal static Strand ServiceMainline(Layout layout, Carriageway from, Carriageway to) => Mainline(layout, from, to, 0);
 
         /// <summary>Builds a service design: from its solved parts when given, else searching (only <paramref name="only"/> direction when ≥ 0).</summary>
         private static bool BuildService(Layout layout, Design design, ServiceParts parts, int only)
@@ -745,7 +760,7 @@ namespace InterchangeArchitect.Core.Design
             float near = Standards.CarriagewayGap(highwayWidth) * 0.5f + highwayWidth * 0.5f + 12f;
 
             layout.BaseNodes = layout.Nodes.Count;
-            if (parts != null && !design.SinglePoint)
+            if (parts != null && !design.SinglePoint && !design.Collectors)
             {
                 for (int d = 0; d < 2; d++)
                 {
@@ -758,12 +773,19 @@ namespace InterchangeArchitect.Core.Design
             LayoutNode single = null;
             if (design.SinglePoint) single = layout.AddNode(NodeKind.Terminal, centre, crossroad.Id, middle);
 
+            // The roads the ramps leave and join: each highway direction, or the collector road beside it (ServiceCollectors).
+            var hosts = ServiceCollectors.Hosts(layout, design, directions, directionAt, near, only);
+            if (hosts == null) return false;
             var specs = new List<RampSpec>();
             for (int d = 0; d < 2; d++)
             {
                 if (only >= 0 && d != only) continue;
                 var main = directions[d];
+                var host = hosts[d];
                 float station = directionAt[d];
+                float At(float s) => host == main ? s : ServiceCollectors.Along(host, main.Path.PointAt(s));
+                // On a collector road its own ends are noses too: ramps keep an exit's (or entry's) spacing from them.
+                float low = host == main ? 0f : standards.SpacingSame + 10f, high = host == main ? host.Path.Length : host.Path.Length - standards.SpacingSame - 10f;
                 float2 heading = Plan.Direction(main.Path.AngleAt(station));
                 // The crossroad's stations on this direction's right, and the crossroad side facing upstream.
                 int outward = Plan.Cross(heading, crossPath.PointAt(middle + 30f) - centre) < 0f ? 1 : -1;
@@ -774,6 +796,8 @@ namespace InterchangeArchitect.Core.Design
                 float loopLast = near + 4f * standards.LoopRadius + standards.TightTerminal;
                 // A loop that slips onto or off the crossroad runs beside it for its taper: the diagonals' junction may sit out past it.
                 if (design.Off[d] == ServiceForm.Both || design.On[d] == ServiceForm.Both) last = math.max(last, loopLast);
+                // With collector roads the loops sit further out along it: the diagonals' junctions may too.
+                if (design.Collectors) last += 2f * standards.TightTerminal;
                 float from = math.min(middle + outward * first, middle + outward * last), to = math.max(middle + outward * first, middle + outward * last);
                 float loopFrom = math.min(middle + outward * near, middle + outward * loopLast), loopTo = math.max(middle + outward * near, middle + outward * loopLast);
                 float before = station - near, after = station + near;
@@ -801,13 +825,13 @@ namespace InterchangeArchitect.Core.Design
                     // A loop only one direction uses slips off the crossroad (parclo A4); one both directions use meets it skewed (A2).
                     float approach = design.On[d] == ServiceForm.Both ? SlipApproach : 60f;
                     loop.Start = Anchor.Terminal(crossroad.Id, loopFrom, loopTo, upstreamSide, loopPair ? loopShare : -1, outward, approach);
-                    loop.End = Anchor.Entry(main.Id, 0f, before);
+                    loop.End = Anchor.Entry(host.Id, low, At(before));
                     specs.Add(loop);
                 }
                 if (design.Off[d] != ServiceForm.Diagonal)
                 {
                     var loop = Spec(standards, "the loop off the highway", Role.Loop, RampForm.Loop);
-                    loop.Start = Anchor.Exit(main.Id, after, main.Path.Length);
+                    loop.Start = Anchor.Exit(host.Id, At(after), high);
                     float approach = design.Off[d] == ServiceForm.Both ? SlipApproach : 60f;
                     loop.End = loopPair ? Shared(layout, crossroad, loopShare, -upstreamSide, false, loopFrom, loopTo, outward, approach)
                         : Anchor.Terminal(crossroad.Id, loopFrom, loopTo, -upstreamSide, -1, outward, approach);
@@ -816,7 +840,7 @@ namespace InterchangeArchitect.Core.Design
                 if (design.Off[d] != ServiceForm.Loop)
                 {
                     var off = Spec(standards, "the exit", Role.Diagonal, RampForm.Diagonal);
-                    off.Start = Anchor.Exit(main.Id, 0f, before);
+                    off.Start = Anchor.Exit(host.Id, low, At(before));
                     off.End = Anchor.Terminal(crossroad.Id, from, to, upstreamSide, diagonalPair ? diagonalShare : -1, outward);
                     specs.Add(off);
                 }
@@ -824,7 +848,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var on = Spec(standards, "the entry", Role.Diagonal, RampForm.Diagonal);
                     on.Start = diagonalPair ? Shared(layout, crossroad, diagonalShare, -upstreamSide, true, from, to, outward) : Anchor.Terminal(crossroad.Id, from, to, -upstreamSide, -1, outward);
-                    on.End = Anchor.Entry(main.Id, after, main.Path.Length);
+                    on.End = Anchor.Entry(host.Id, At(after), high);
                     specs.Add(on);
                 }
             }

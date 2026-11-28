@@ -54,16 +54,16 @@ namespace InterchangeArchitect.Core.Design
                 var elevation = new float[count];
                 for (int k = 0; k < count; k++) elevation[k] = strand.Heights[k] - GroundAt(strand.Points[k]);
                 float length = strand.Path.Length;
-                float minimum = strand.Role == Role.Crossroad ? 8f : Standards.MinimumPiece(strand.Width);
-                // A track's nodes sit further from its piece ends than its width says (node offset 8–10 m, GAME-FACTS 10).
-                if (strand.Role == Role.Track) minimum = math.max(minimum, 2f * GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width) + 0.5f);
+                // A road's own node offset at both ends (a crossroad carriageway may be a one-way highway, with a highway's offset).
+                float minimum = math.max(strand.Role == Role.Crossroad ? 8f : Standards.MinimumPiece(strand.Width),
+                    2f * GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 0.2f);
 
                 var hard = new List<float> { 0f, length };
                 foreach (var attachment in strand.Attachments) hard.Add(attachment.Station);
                 hard.Sort();
                 // How far the next piece end must keep from each node: the node's cut on this road (a junction's corner and the
                 // largest node offset of the roads meeting it, GameShapes) plus this road's own offset at the far end.
-                float own = GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width);
+                float own = GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab);
                 var rooms = new Dictionary<float, float>();
                 void Room(float station, int node)
                 {
@@ -305,7 +305,8 @@ namespace InterchangeArchitect.Core.Design
             int lanes = strand.LanesAt(mid);
             string prefab;
             // A street, path or track keeps its ends' own prefab (bus and bike lanes run on through it), changing half way.
-            if (strand.Role == Role.Crossroad || strand.Role == Role.Street || strand.Role == Role.Path || strand.Role == Role.Track)
+            // A ring keeps its own too: a roundabout on a crossroad is the crossroad's one-way road, a network's hub a highway.
+            if (strand.Role == Role.Crossroad || strand.Role == Role.Street || strand.Role == Role.Path || strand.Role == Role.Track || (strand.Role == Role.Ring && strand.Prefab != ""))
                 prefab = mid < strand.Path.Length * 0.5f ? strand.Prefab : strand.EndPrefab;
             else if (strand.Role == Role.Mainline || strand.Role == Role.Trunk)
                 prefab = lanes == strand.Lanes && mid < strand.Path.Length * 0.5f ? strand.Prefab

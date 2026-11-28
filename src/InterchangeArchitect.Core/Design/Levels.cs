@@ -117,7 +117,13 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private static bool AtSharedNode(Layout layout, Strand a, float stationA, Strand b, float stationB)
         {
-            if (a.Id == b.Id) return math.abs(stationA - stationB) < 30f;
+            // A closed road (a ring) meets itself where it closes: its two ends are one point, not a crossing.
+            if (a.Id == b.Id)
+            {
+                float apart = math.abs(stationA - stationB);
+                if (a.StartNode == a.EndNode) apart = math.min(apart, a.Path.Length - apart);
+                return apart < 30f;
+            }
             float2 point = a.Path.PointAt(stationA);
             foreach (var node in layout.Nodes)
                 if (a.Touches(node.Id) && b.Touches(node.Id) && math.distance(node.Position, point) < 3f) return true;
@@ -447,13 +453,13 @@ namespace InterchangeArchitect.Core.Design
             float length = strand.Path.Length;
             // Past a lead's end by the road's own node offset too: the node there takes that much road with it, and the two
             // roads must have parted before it (GameShapes).
-            float offset = pieces ? GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width) + 1f : 0f;
+            float offset = pieces ? GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 1f : 0f;
             foreach (var other in layout.Strands)
             {
                 var start = layout.Nodes[other.StartNode];
                 var end = layout.Nodes[other.EndNode];
-                if (start.Host == strand.Id && start.Kind == NodeKind.Diverge) zones.Add((start.HostStation, start.HostStation + other.LeadStart + offset));
-                if (end.Host == strand.Id && end.Kind == NodeKind.Merge) zones.Add((end.HostStation - other.LeadEnd - offset, end.HostStation));
+                if (start.Host == strand.Id && (start.Kind == NodeKind.Diverge || start.Kind == NodeKind.Fork)) zones.Add((start.HostStation, start.HostStation + other.LeadStart + offset));
+                if (end.Host == strand.Id && (end.Kind == NodeKind.Merge || end.Kind == NodeKind.Join)) zones.Add((end.HostStation - other.LeadEnd - offset, end.HostStation));
             }
             foreach (var attachment in strand.Attachments)
                 if (layout.SlipZone(attachment.Node, out float from, out float to)) zones.Add((from, to));
@@ -549,7 +555,7 @@ namespace InterchangeArchitect.Core.Design
                 nodes.Add((attachment.Station, before, after, attachment.Node));
             }
             // A lead's zone reaches past its end by the road's node offset (no piece end until the roads have parted, GameShapes).
-            float offset = GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width) + 1f;
+            float offset = GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 1f;
             for (int i = 0; i < merged.Count; i++)
             {
                 var (from, to, required) = merged[i];

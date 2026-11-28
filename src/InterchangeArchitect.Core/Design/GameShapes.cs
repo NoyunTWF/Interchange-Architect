@@ -34,11 +34,13 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>The game's node offset for a road (m_MinNodeOffset, GAME-FACTS 1, 10): highways 2 + half their width, streets and paths 0.</summary>
-        public static float NodeOffset(Role role, LegClass kind, float width)
+        public static float NodeOffset(Role role, LegClass kind, float width, string prefab = null)
         {
+            // A highway prefab carries its offset whatever the road does (a diverging diamond's carriageways).
+            if (prefab != null && prefab.StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase)) return 2f + width * 0.5f;
             if (role == Role.Crossroad || role == Role.Street || role == Role.Path) return 0f;
             if (role == Role.Track) return kind == LegClass.Subway ? 9f : kind == LegClass.Tram ? 8f : 10f;
-            if (kind != LegClass.Highway && Modes.FamilyOf(kind) == Family.Motor && role != Role.Ring) return 0f;
+            if (kind != LegClass.Highway && Modes.FamilyOf(kind) == Family.Motor) return 0f;
             return 2f + width * 0.5f;
         }
 
@@ -94,7 +96,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     if (other.Id == strand.Id) own.Add(roads.Count);
                     float2 direction = Plan.Direction(other.Path.AngleAt(math.clamp(station, 0f, other.Path.Length))) * sign;
-                    roads.Add((direction, other.HalfWidth + 0.5f, NodeOffset(other.Role, other.Class, other.Width), other.Id));
+                    roads.Add((direction, other.HalfWidth + 0.5f, NodeOffset(other.Role, other.Class, other.Width, other.Prefab), other.Id));
                     street |= other.Role == Role.Crossroad || other.Role == Role.Street || other.Role == Role.Path || other.Role == Role.Track || other.Class != LegClass.Highway;
                 }
                 if (other.StartNode == nodeId) Add(0f, 1f);
@@ -103,7 +105,7 @@ namespace InterchangeArchitect.Core.Design
                     foreach (var attachment in other.Attachments)
                         if (attachment.Node == nodeId) { Add(attachment.Station, 1f); Add(attachment.Station, -1f); }
             }
-            if (own.Count == 0) return NodeOffset(strand.Role, strand.Class, strand.Width);
+            if (own.Count == 0) return NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab);
             bool junction = (node.Kind == NodeKind.Terminal || node.Kind == NodeKind.Junction) && street && roads.Count >= 3;
             // A road through the node is cut on both sides: the larger serves for either.
             float cut = 0f;
@@ -132,7 +134,7 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var (i, start) in at[j])
                 {
                     var piece = pieces[i];
-                    roads.Add((Away(i, start), Rules.Width(piece) * 0.5f, NodeOffset(piece.Role, piece.Class, piece.Width), piece.Strand));
+                    roads.Add((Away(i, start), Rules.Width(piece) * 0.5f, NodeOffset(piece.Role, piece.Class, piece.Width, piece.Prefab), piece.Strand));
                     street |= Street(piece);
                 }
                 bool junction = (joints[j].Kind == JointKind.Terminal || joints[j].Kind == JointKind.Junction) && street && at[j].Count >= 3;
@@ -154,7 +156,7 @@ namespace InterchangeArchitect.Core.Design
                 if (piece.Length < need - 0.05f)
                 {
                     blame(i);
-                    mark(string.Format(CultureInfo.InvariantCulture, "a {0:0} m {1} piece at {2} is too short for the nodes at its ends (needs {3:0} m)", piece.Length, piece.Role, At(piece.Start), need));
+                    mark(string.Format(CultureInfo.InvariantCulture, "a {0:0} m {1} piece at {2} is too short for the nodes at its ends (needs {3:0} m: {4:0} and {5:0})", piece.Length, piece.Role, At(piece.Start), need, cuts[i, 0], cuts[i, 1]));
                 }
             }
 
@@ -188,7 +190,7 @@ namespace InterchangeArchitect.Core.Design
                             }
                             foreach (var (one, other) in new[] { (p, q), (q, p) })
                             {
-                                float offset = NodeOffset(pieces[one].Role, pieces[one].Class, pieces[one].Width);
+                                float offset = NodeOffset(pieces[one].Role, pieces[one].Class, pieces[one].Width, pieces[one].Prefab);
                                 float2 far = Along(samples[one], outgoing, math.max(0f, pieces[one].Length - offset));
                                 float clear = (Rules.Width(pieces[one]) + Rules.Width(pieces[other])) * 0.5f;
                                 if (Distance(far, pieces, samples, pieces[other].Strand) < clear - 0.25f)
