@@ -207,6 +207,9 @@ namespace InterchangeArchitect.Core.Design
                     Lanes = lanes, CrossingCost = FanCrossingCost * (1 + retry), Candidates = 4 + 4 * retry, Start = starts[s], End = ends[e],
                     // It starts and ends low: room to climb a level at 1.5 times its grade before it crosses anything.
                     Climb = Standards.CrossingGap / (standards.Grade(role) * 1.5f),
+                    // No swinging out round the whole structure: a fan's ramp turns little more than its movement does.
+                    ExtraTurn = math.radians(40f),
+                    MostLength = 1.5f * math.distance(from.Mouth, to.Mouth) + 250f,
                 };
                 var placed = layout.Place(spec);
                 if (placed == null) { why = why ?? layout.Failure; layout.Failure = null; continue; }

@@ -173,6 +173,12 @@ namespace InterchangeArchitect.Core.Design
         /// its own end): no order of levels would fit.
         /// </summary>
         public float Climb;
+
+        /// <summary>How much more than its own turn a ramp's two arcs may turn in all (a gentle reverse curve), radians.</summary>
+        public float ExtraTurn = math.PI * 0.5f;
+
+        /// <summary>The longest the ramp may be, leads included (0: any length): no detours round the whole structure.</summary>
+        public float MostLength;
     }
 
     /// <summary>
@@ -652,8 +658,9 @@ namespace InterchangeArchitect.Core.Design
                             if (spec.Form == RampForm.Loop && (first > -0.3f || second > -0.3f)) continue;
                             // Any other ramp turns the way it is going, with at most a gentle reverse: two arcs that nearly cancel
                             // would swing it round a needless circle.
-                            if (spec.Form != RampForm.Loop && math.abs(first) + math.abs(second) > math.abs(turn) + math.PI * 0.5f) continue;
+                            if (spec.Form != RampForm.Loop && math.abs(first) + math.abs(second) > math.abs(turn) + spec.ExtraTurn) continue;
                             float cost = length + a.LeadPath.Length + b.LeadPath.Length + (r == 1 ? -20f : r == 2 ? 30f : 0f);
+                            if (spec.MostLength > 0f && length + a.LeadPath.Length + b.LeadPath.Length > spec.MostLength) continue;
                             candidates.Add(new Candidate { Cost = cost, Start = s, End = e, Radius = radii[r], Kind = kind });
                         }
                 }
