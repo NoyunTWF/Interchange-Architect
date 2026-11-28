@@ -42,6 +42,9 @@ planner (`src/InterchangeArchitect.Core/`: the design grammar, ramp placement, l
 labels; its ground grading follows the approach of Stepped Streets' graded ground), the tool, preview, settings, crash check
 and panel, and the icon.
 
+The planner's realism score compares designs with ranges measured from OpenStreetMap data, © OpenStreetMap contributors,
+available under the Open Database Licence (https://www.openstreetmap.org/copyright).
+
 The planner's design numbers come from published road design manuals (Caltrans Highway Design Manual chapter 500, WSDOT
 Design Manual chapter 1360, DMRB CD 122 under the Open Government Licence, the German RAA 2008), cited where they are used.
 

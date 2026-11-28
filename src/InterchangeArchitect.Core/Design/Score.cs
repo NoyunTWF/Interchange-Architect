@@ -185,7 +185,7 @@ namespace InterchangeArchitect.Core.Design
                 }
             }
             metrics[(int)Term.Looks] = Looks(layout, site);
-            metrics[(int)Term.Realism] = Realism(layout, site, metrics[(int)Term.Levels]);
+            metrics[(int)Term.Realism] = Realism(layout, site, design, metrics[(int)Term.Levels]);
             return metrics;
         }
 
@@ -229,21 +229,20 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>
-        /// How unlike a real interchange the design is (0 is as real ones are; every point is one clear flaw). Real ranges come
-        /// from OpenStreetMap samples (© OpenStreetMap contributors, ODbL; reference/osm: Kamener Kreuz, Prins Clausplein, a
-        /// trumpet in Ottawa, the Lummen turbine, a parclo A4 at Derry Road, a single point in Nuremberg, the US 131/M-6
-        /// cloverleaf), measured 27 November 2026: loops 42–76 m radius, turning connectors 53–320 m, the straight part of a ramp
-        /// a median 14–66 % of it, 2–4 levels. Real ramps also keep close to the junction: they curve round it rather than
-        /// cross the countryside, and change curvature gently.
+        /// How unlike a real interchange the design is (0 is as real ones are; every point is one clear flaw), against its
+        /// family's row of <see cref="RealRanges"/> (measured from OpenStreetMap, © OpenStreetMap contributors, ODbL): loop and
+        /// connector radii, the straight share of a ramp, levels, and how far ramps reach from the junction's middle. Real ramps
+        /// also change curvature gently.
         /// </summary>
-        private static float Realism(Layout layout, Site site, float levels)
+        private static float Realism(Layout layout, Site site, Design design, float levels)
         {
             var standards = layout.Standards;
+            var real = RealRanges.For(Label.Name(layout, design, (int)levels));
             // Real radii, scaled to the Size: a Compact design is a real one shrunk, so its ranges shrink with it.
             float shrink = standards.LoopRadius / new Standards(1f).LoopRadius;
             float penalty = 0f;
             float2 centre = site.Centre;
-            float reach = 2.2f * standards.ConnectorRadius + 60f;
+            float reach = real.ReachMax * standards.ConnectorRadius + 60f;
             foreach (var strand in layout.Strands)
             {
                 bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Diagonal;
@@ -251,10 +250,14 @@ namespace InterchangeArchitect.Core.Design
                 float radius = strand.Path.MinimumRadius;
                 if (strand.Role == Role.Loop)
                 {
-                    if (radius < 42f * shrink * 0.85f) penalty += (42f * shrink * 0.85f - radius) / 10f;
-                    if (radius > 76f * shrink * 1.3f) penalty += (radius - 76f * shrink * 1.3f) / 20f;
+                    if (radius < real.LoopMin * shrink * 0.85f) penalty += (real.LoopMin * shrink * 0.85f - radius) / 10f;
+                    if (radius > real.LoopMax * shrink * 1.3f) penalty += (radius - real.LoopMax * shrink * 1.3f) / 20f;
                 }
-                else if (strand.Role != Role.Diagonal && radius < 53f * shrink * 0.85f) penalty += (53f * shrink * 0.85f - radius) / 20f;
+                else if (strand.Role != Role.Diagonal)
+                {
+                    if (radius < real.ConnectorMin * shrink * 0.85f) penalty += (real.ConnectorMin * shrink * 0.85f - radius) / 20f;
+                    if (radius > real.ConnectorMax * shrink * 1.3f && !float.IsInfinity(radius)) penalty += (radius - real.ConnectorMax * shrink * 1.3f) / 100f;
+                }
                 // Straights inside the ramp (its leads aside): real ramps are mostly curve.
                 float straight = 0f, longest = 0f, jumps = 0f, travelled = 0f, curved = 0f;
                 var segments = strand.Path.Segments;
@@ -268,7 +271,7 @@ namespace InterchangeArchitect.Core.Design
                     travelled += segment.Length;
                 }
                 float share = straight / math.max(1f, strand.Path.Length);
-                if (share > 0.6f) penalty += (share - 0.6f) * 3f;
+                if (share > real.StraightMax) penalty += (share - real.StraightMax) * 3f;
                 if (longest > 1.6f * standards.ConnectorRadius) penalty += (longest - 1.6f * standards.ConnectorRadius) / standards.ConnectorRadius;
                 // Sudden changes of curvature (a road goes from straight into a tight arc where real ones ease in on a spiral).
                 penalty += math.max(0f, jumps - 3f) * 0.15f;
@@ -277,7 +280,8 @@ namespace InterchangeArchitect.Core.Design
                 for (int k = 0; k < strand.Points.Length; k += 4) far = math.max(far, math.distance(strand.Points[k], centre));
                 if (far > reach) penalty += (far - reach) / reach * 2f;
             }
-            if (levels > 4f) penalty += (levels - 4f) * 2f;
+            if (levels > real.LevelsMax) penalty += (levels - real.LevelsMax) * 2f;
+            if (levels < real.LevelsMin) penalty += (real.LevelsMin - levels) * 1f;
             return penalty;
         }
 
