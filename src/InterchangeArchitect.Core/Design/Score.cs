@@ -158,8 +158,8 @@ namespace InterchangeArchitect.Core.Design
             if (site.Kind == SiteKind.Service4)
             {
                 // A terminal ramp that serves both turns makes one of them turn left across the crossroad's traffic.
-                metrics[(int)Term.Conflicts] = design.SinglePoint ? 2f : 0f;
-                if (!design.SinglePoint)
+                metrics[(int)Term.Conflicts] = design.Terminal != ServiceTerminal.Junctions ? ServiceRings.Conflicts(design) : design.SinglePoint ? 2f : 0f;
+                if (!design.SinglePoint && design.Terminal == ServiceTerminal.Junctions)
                     for (int d = 0; d < 2; d++)
                     {
                         if (design.Off[d] != ServiceForm.Both) metrics[(int)Term.Conflicts] += 1f;

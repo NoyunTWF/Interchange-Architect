@@ -38,7 +38,7 @@ namespace InterchangeArchitect.Core.Design
         {
             if (role == Role.Crossroad || role == Role.Street || role == Role.Path) return 0f;
             if (role == Role.Track) return kind == LegClass.Subway ? 9f : kind == LegClass.Tram ? 8f : 10f;
-            if (kind != LegClass.Highway && Modes.FamilyOf(kind) == Family.Motor && role != Role.Ring) return 0f;
+            if (kind != LegClass.Highway && Modes.FamilyOf(kind) == Family.Motor) return 0f;
             return 2f + width * 0.5f;
         }
 
@@ -154,7 +154,7 @@ namespace InterchangeArchitect.Core.Design
                 if (piece.Length < need - 0.05f)
                 {
                     blame(i);
-                    mark(string.Format(CultureInfo.InvariantCulture, "a {0:0} m {1} piece at {2} is too short for the nodes at its ends (needs {3:0} m)", piece.Length, piece.Role, At(piece.Start), need));
+                    mark(string.Format(CultureInfo.InvariantCulture, "a {0:0} m {1} piece at {2} is too short for the nodes at its ends (needs {3:0} m: {4:0} and {5:0})", piece.Length, piece.Role, At(piece.Start), need, cuts[i, 0], cuts[i, 1]));
                 }
             }
 

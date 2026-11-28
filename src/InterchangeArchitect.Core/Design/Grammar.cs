@@ -42,6 +42,9 @@ namespace InterchangeArchitect.Core.Design
         public ServiceForm[] Off = new ServiceForm[2], On = new ServiceForm[2];
         public bool Spread, SinglePoint;
 
+        /// <summary>Service: how the ramps meet the crossroad (roundabout families, ServiceRings); Junctions for the grammar's own.</summary>
+        public ServiceTerminal Terminal;
+
         /// <summary>4 legs: collector-distributor roads beside each main line that has a loop's entry and exit (Caltrans F-4).</summary>
         public bool Collectors;
 
@@ -53,6 +56,7 @@ namespace InterchangeArchitect.Core.Design
             if (Kind == SiteKind.Service4)
             {
                 text.Append("Service ").Append(SinglePoint ? "single-point" : Spread ? "spread" : "tight");
+                if (Terminal != ServiceTerminal.Junctions) text.Append(' ').Append(Terminal);
                 for (int d = 0; d < 2; d++) text.Append(" | d").Append(d).Append(" off ").Append(Off[d]).Append(" on ").Append(On[d]);
             }
             else
@@ -181,6 +185,7 @@ namespace InterchangeArchitect.Core.Design
                             }
             var single = new Design { Kind = SiteKind.Service4, SinglePoint = true };
             designs.Add(single);
+            ServiceRings.Enumerate(designs);
         }
 
         // ── building a design's layout ──
@@ -709,7 +714,11 @@ namespace InterchangeArchitect.Core.Design
             return parts;
         }
 
-        private static bool BuildService(Layout layout, Design design) => BuildService(layout, design, layout.Site.Parts, -1);
+        private static bool BuildService(Layout layout, Design design) =>
+            design.Terminal != ServiceTerminal.Junctions ? ServiceRings.Build(layout, design) : BuildService(layout, design, layout.Site.Parts, -1);
+
+        /// <summary>A service site's highway direction as a main line (the roundabout families share the grammar's).</summary>
+        internal static Strand ServiceMainline(Layout layout, Carriageway from, Carriageway to) => Mainline(layout, from, to, 0);
 
         /// <summary>Builds a service design: from its solved parts when given, else searching (only <paramref name="only"/> direction when ≥ 0).</summary>
         private static bool BuildService(Layout layout, Design design, ServiceParts parts, int only)

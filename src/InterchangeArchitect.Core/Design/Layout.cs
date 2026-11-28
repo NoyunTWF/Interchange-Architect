@@ -934,10 +934,13 @@ namespace InterchangeArchitect.Core.Design
             float piece = Strands[host].Role == Role.Crossroad ? 8f : Standards.MinimumPiece(Strands[host].Width);
             // A junction needs its room on the host both ways (GameShapes): never hard against the host's own ends (a 12 m
             // crossroad piece between a terminal and the open end was refused in game).
-            if (station < TerminalEndGap || station > Strands[host].Path.Length - TerminalEndGap) return false;
+            // On a roundabout the junctions sit closer: a ring piece needs only its two junctions' cuts.
+            bool ring = Strands[host].Role == Role.Ring;
+            float end = ring ? RingGap : TerminalEndGap, gap = ring ? RingGap : TerminalGap;
+            if (station < end || station > Strands[host].Path.Length - end) return false;
             foreach (var (other, node, _) in Strands[host].Attachments)
             {
-                if (math.abs(other - station) < TerminalGap) return false;
+                if (math.abs(other - station) < gap) return false;
                 if (pose.SlipTo > pose.SlipFrom && other > pose.SlipFrom - piece && other < pose.SlipTo + piece) return false;
                 if (SlipZone(node, out float from, out float to) && station > from - piece && station < to + piece) return false;
             }
@@ -973,6 +976,9 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>How far a terminal keeps from its host's ends: two junction cuts' worth (GameShapes) and a little more.</summary>
         public const float TerminalEndGap = 40f;
+
+        /// <summary>Junction to junction round a roundabout: a ramp's cut and the crossroad's (GameShapes) with a little to spare.</summary>
+        public const float RingGap = 32f;
 
         /// <summary>A road's role in the player's words, for messages.</summary>
         public static string Words(Role role)

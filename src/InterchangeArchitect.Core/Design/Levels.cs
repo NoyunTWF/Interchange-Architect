@@ -117,7 +117,13 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private static bool AtSharedNode(Layout layout, Strand a, float stationA, Strand b, float stationB)
         {
-            if (a.Id == b.Id) return math.abs(stationA - stationB) < 30f;
+            // A closed road (a ring) meets itself where it closes: its two ends are one point, not a crossing.
+            if (a.Id == b.Id)
+            {
+                float apart = math.abs(stationA - stationB);
+                if (a.StartNode == a.EndNode) apart = math.min(apart, a.Path.Length - apart);
+                return apart < 30f;
+            }
             float2 point = a.Path.PointAt(stationA);
             foreach (var node in layout.Nodes)
                 if (a.Touches(node.Id) && b.Touches(node.Id) && math.distance(node.Position, point) < 3f) return true;
