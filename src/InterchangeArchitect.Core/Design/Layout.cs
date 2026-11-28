@@ -106,6 +106,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Exit or entry on a ramp that splits in two or takes another in (a fork or join, either side, FR-6 "shared exit then split").</summary>
         public bool Splits;
 
+        /// <summary>Exit or entry: the lead turns back alongside the host once clear of it (a collector road), instead of running off.</summary>
+        public bool Parallel;
+
         /// <summary>Exit or entry: the side its lead leaves or joins on, −1 right (the slow side) or +1 left (a branch only).</summary>
         public float LeadSide = -1f;
 
@@ -424,11 +427,17 @@ namespace InterchangeArchitect.Core.Design
         /// then runs straight out to the deceleration length (GAME-FACTS 6: a ramp curving away builds from a 3° departure).
         /// An entry's lead is the same, mirrored, ending at the merge.
         /// </summary>
-        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt, float side = -1f)
+        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt, float side = -1f, bool parallel = false)
         {
             float departure = math.radians(Standards.DepartureDegrees), radius = Standards.LeadRadius;
             float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
             exempt = arc + 2f;
+            if (parallel)
+            {
+                // Turned back beside the road once clear of it (a collector road runs on alongside its highway).
+                float turnBack = (departure + arc / radius) * radius;
+                return Path.From(node, angle + side * departure).Arc(side / radius, arc).Arc(-side / radius, turnBack).Line(math.max(0f, total - arc - turnBack));
+            }
             return Path.From(node, angle + side * departure).Arc(side / radius, arc).Line(math.max(0f, total - arc));
         }
 
@@ -551,7 +560,8 @@ namespace InterchangeArchitect.Core.Design
                         float exempt;
                         float length = !exit && !float.IsNaN(anchor.LeadFrom) ? math.max(total, station - anchor.LeadFrom) : total;
                         var lead = loop ? StraightLead(point, heading, exit, clear, out exempt)
-                            : exit ? ExitLead(point, heading, clear, length, out exempt, anchor.LeadSide) : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom), anchor.LeadSide);
+                            : exit ? ExitLead(point, heading, clear, length, out exempt, anchor.LeadSide, anchor.Parallel)
+                            : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom) || anchor.Parallel, anchor.LeadSide);
                         poses.Add(new Pose
                         {
                             NodePoint = point, Station = station, LeadPath = lead, Lead = exempt,

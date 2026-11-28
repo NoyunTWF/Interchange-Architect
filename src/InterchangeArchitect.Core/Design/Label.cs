@@ -173,12 +173,12 @@ namespace InterchangeArchitect.Core.Design
                 if (end.Kind == NodeKind.Terminal) terminals.Add(end.Id);
                 if (start.Kind == NodeKind.Diverge)
                 {
-                    int d = mains.IndexOf(start.Host);
+                    int d = mains.IndexOf(ServiceCollectors.Highway(layout, start.Host));
                     if (d >= 0) { if (loop) offLoop[d] = true; else offDiagonal[d] = true; }
                 }
                 if (end.Kind == NodeKind.Merge)
                 {
-                    int d = mains.IndexOf(end.Host);
+                    int d = mains.IndexOf(ServiceCollectors.Highway(layout, end.Host));
                     if (d >= 0) { if (loop) onLoop[d] = true; else onDiagonal[d] = true; }
                 }
             }
@@ -201,6 +201,9 @@ namespace InterchangeArchitect.Core.Design
             }
             string first = Side(0), second = Side(1);
             if (first != second) return Custom;
+            bool collectors = false;
+            foreach (var strand in layout.Strands) collectors |= strand.Role == Role.Collector;
+            if (collectors) return first == "cloverleaf" ? "Cloverleaf (service) with collector roads" : first == "AB2" ? "Parclo AB2 with collector roads" : Custom;
             if (first == "diamond") return design.Spread ? "Diamond (spread)" : "Diamond (tight)";
             if (first == "cloverleaf") return "Cloverleaf (service)";
             if (first == "AB") return Custom;
