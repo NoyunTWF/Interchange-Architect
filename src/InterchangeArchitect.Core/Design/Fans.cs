@@ -35,7 +35,9 @@ namespace InterchangeArchitect.Core.Design
             var fans = new List<Leg>();
             var core = new List<Leg>();
             foreach (var leg in highways) (used.Contains(leg) ? core : fans).Add(leg);
-            if (fans.Count == 0 || fans.Count > MostFans || core.Count < 3) return;
+            fans.RemoveAll(leg => attempt.Passing.Contains(leg));
+            highways.RemoveAll(leg => attempt.Passing.Contains(leg));
+            if (fans.Count == 0 || core.Count < 3) return;
             var spines = new List<(Strand Strand, int Lanes, bool Inbound)>();
 
             // Spines first, to the core leg each turns most to the left for (and from the one that turns most left into it).
@@ -85,6 +87,57 @@ namespace InterchangeArchitect.Core.Design
                 if (hasOut && !hasIn) attempt.HalfLeft.Add((leg, leg.In.End, "no ramp to another highway fits from it"));
                 if (hasIn || hasOut) attempt.Fans++;
             }
+        }
+
+        /// <summary>
+        /// More highway legs than one interchange joins within five levels: the two with the most room round them get ramps of
+        /// their own (a whole highway crossing the core when two face each other), one more highway may carry straight on
+        /// through it (the straightest pair; every level over five would be another), and the rest are left as they are.
+        /// </summary>
+        private static void Crowd(Site site, Attempt attempt, HashSet<Leg> used)
+        {
+            var highways = new List<Leg>();
+            var extra = new List<Leg>();
+            foreach (var leg in site.Legs)
+                if (leg.Class == LegClass.Highway && !leg.KeptTwoWay) { highways.Add(leg); if (!used.Contains(leg)) extra.Add(leg); }
+            if (extra.Count <= MostFans || highways.Count - extra.Count < 3) return;
+            var chosen = ChooseFans(extra, highways);
+            foreach (var leg in extra) if (!chosen.Contains(leg)) attempt.Passing.Add(leg);
+            Leg keepA = null, keepB = null;
+            float straightest = -0.85f;
+            foreach (var a in attempt.Passing)
+                foreach (var b in attempt.Passing)
+                    if (a.Index < b.Index && math.dot(a.Heading, b.Heading) < straightest) { straightest = math.dot(a.Heading, b.Heading); keepA = a; keepB = b; }
+            foreach (var leg in attempt.Passing)
+                if (leg != keepA && leg != keepB) { used.Add(leg); attempt.Left[leg] = Crowded(site); }
+        }
+
+        /// <summary>
+        /// The legs that get fans when there are more than <see cref="MostFans"/>: a pair facing each other (one whole highway)
+        /// with the most room from the other legs, else the single legs with the most room.
+        /// </summary>
+        private static List<Leg> ChooseFans(List<Leg> fans, List<Leg> highways)
+        {
+            float Room(Leg leg)
+            {
+                float least = 180f;
+                foreach (var other in highways)
+                    if (other != leg) least = math.min(least, math.degrees(math.acos(math.clamp(math.dot(leg.Heading, other.Heading), -1f, 1f))));
+                return least;
+            }
+            List<Leg> best = null;
+            float bestRoom = -1f;
+            for (int a = 0; a < fans.Count; a++)
+                for (int b = a + 1; b < fans.Count; b++)
+                {
+                    if (math.dot(fans[a].Heading, fans[b].Heading) > -0.85f) continue;
+                    float room = math.min(Room(fans[a]), Room(fans[b]));
+                    if (room > bestRoom) { bestRoom = room; best = new List<Leg> { fans[a], fans[b] }; }
+                }
+            if (best != null) return best;
+            var sorted = new List<Leg>(fans);
+            sorted.Sort((x, y) => Room(y) != Room(x) ? Room(y).CompareTo(Room(x)) : x.Index.CompareTo(y.Index));
+            return sorted.GetRange(0, MostFans);
         }
 
         /// <summary>A fan's ramp is placed again after the levels or rules turned it down: its other options first.</summary>
