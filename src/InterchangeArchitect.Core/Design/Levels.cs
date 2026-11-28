@@ -204,6 +204,10 @@ namespace InterchangeArchitect.Core.Design
         {
             // A main line keeps its level for a street or a path too: they go over it (a path over it is a footbridge).
             bool aMain = a.Role == Role.Mainline || a.Role == Role.Collector, bMain = b.Role == Role.Mainline || b.Role == Role.Collector;
+            // The crossroad goes over the highway too: the highway stays on the land, the crossroad bridges it (TevBenji's
+            // feedback on a ten-end network, 28 November 2026: "the main road bridging straight over the middle").
+            if (aMain && b.Role == Role.Crossroad) { aOver = false; return true; }
+            if (bMain && a.Role == Role.Crossroad) { aOver = true; return true; }
             if (aMain && (b.Role == Role.Street || b.Role == Role.Path || b.Role == Role.Ring)) { aOver = false; return true; }
             if (bMain && (a.Role == Role.Street || a.Role == Role.Path || a.Role == Role.Ring)) { aOver = true; return true; }
             // Tracks, streets and paths anywhere else: whichever the cost prefers (a track climbs far at its grade, so it
@@ -505,8 +509,9 @@ namespace InterchangeArchitect.Core.Design
             // roller coaster.
             bool through = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Collector || strand.Role == Role.Ring;
             float gap = through ? math.max(minimum, ThroughDip) : minimum;
-            // A ring lifted anywhere is lifted all round: one level, as a rotary's deck is.
-            if (strand.Role == Role.Ring)
+            // A highway ring (a network's hub) lifted anywhere is lifted all round: one level, as a rotary's deck is. A street
+            // roundabout follows the land between the roads it crosses, as any road does.
+            if (strand.Role == Role.Ring && strand.Class == LegClass.Highway)
             {
                 float most = float.MinValue;
                 foreach (var stretch in stretches) most = math.max(most, stretch.Required);

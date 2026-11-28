@@ -56,7 +56,7 @@ namespace InterchangeArchitect.Core.Design
             float width = Standards.OneWayWidth(lanes), e = width * 0.5f + 2f;
             string prefab = Layout.OneWayPrefab(lanes);
             // Between a crossover and the bridge: room for a left turn's junction; beyond it, for a right turn's and the split.
-            float inner = frame.Near + math.lerp(100f, 115f, standards.Size) + 8f * (lanes - 1), outer = inner + math.lerp(125f, 170f, standards.Size);
+            float inner = frame.Near + math.lerp(75f, 95f, standards.Size) + 8f * (lanes - 1), outer = inner + math.lerp(105f, 135f, standards.Size);
             float a = middle - outer, b = middle + outer, x0 = middle - inner, x1 = middle + inner;
             if (a < 60f || b > cross.Length - 60f) { layout.Failure = "diverging diamond: no room on the crossroad for its crossovers"; return false; }
             float2 Point(float s, float offset) => cross.PointAt(s) + Plan.Left(Plan.Direction(cross.AngleAt(s))) * offset;
@@ -154,8 +154,8 @@ namespace InterchangeArchitect.Core.Design
                 // The crossroad's half on this direction's right, and the sides its exit comes from and its entry goes to.
                 bool upper = math.dot(cross.PointAt(middle + 30f) - frame.Centre, right) > 0f;
                 int up = math.dot(-heading, n) > 0f ? 1 : -1, down = -up;
-                float outerFrom = upper ? x1 + 40f : a + 70f, outerTo = upper ? b - 70f : x0 - 40f;
-                float innerFrom = upper ? middle + frame.Near + 20f : x0 + 40f, innerTo = upper ? x1 - 40f : middle - frame.Near - 20f;
+                float outerFrom = upper ? x1 + 30f : a + 45f, outerTo = upper ? b - 45f : x0 - 30f;
+                float innerFrom = upper ? middle + frame.Near + 15f : x0 + 30f, innerTo = upper ? x1 - 30f : middle - frame.Near - 15f;
                 if (outerTo - outerFrom < 10f || innerTo - innerFrom < 10f) { layout.Failure = "diverging diamond: no room for its ramp junctions"; return false; }
                 Anchor Terminal(float from, float to, int side, bool leaving)
                 {

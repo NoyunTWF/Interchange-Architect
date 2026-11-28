@@ -951,8 +951,9 @@ namespace InterchangeArchitect.Core.Design
             // A junction needs its room on the host both ways (GameShapes): never hard against the host's own ends (a 12 m
             // crossroad piece between a terminal and the open end was refused in game).
             // On a roundabout the junctions sit closer: a ring piece needs only its two junctions' cuts.
-            bool ring = Strands[host].Role == Role.Ring;
-            float end = ring ? RingGap : TerminalEndGap, gap = ring ? RingGap : TerminalGap;
+            bool ring = Strands[host].Role == Role.Ring, carriage = Strands[host].Role == Role.Crossroad && !Strands[host].TwoWay;
+            // A diverging diamond's carriageway: a crossover's cut is bigger than a ring junction's.
+            float end = ring ? RingGap : carriage ? RingGap + 10f : TerminalEndGap, gap = ring ? RingGap : carriage ? RingGap + 10f : TerminalGap;
             if (station < end || station > Strands[host].Path.Length - end) return false;
             foreach (var (other, node, _) in Strands[host].Attachments)
             {

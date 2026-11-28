@@ -309,7 +309,9 @@ namespace InterchangeArchitect.Core.Design
                 if (most == null || counts[cause] > counts[most]) most = cause;
             }
             if (refused.Count > 0) return "No design passed every rule here (" + refused[0] + "). Try a bigger area or another Size.";
-            if (most == null) return "No design fits here.";
+            // No design at all: the grammar found no way to pair the roads (two run too nearly side by side).
+            if (results.Count == 0) return "No design fits roads meeting at these angles: two of them run too nearly side by side for ramps between them.";
+            if (most == null) return "No design fits here: every design ran into the others' roads. Try a bigger area or another Size.";
             if (most.Contains("leave the area") || most.Contains("no room")) return "Not enough room for any design here: draw a bigger area or set Size towards Compact.";
             return "No design fits here: " + most + ". Try a bigger area or another Size.";
         }

@@ -224,7 +224,7 @@ namespace InterchangeArchitect.Core.Design
             float radius = math.lerp(30f, 42f, standards.Size);
             // Far enough out that the bridge between them climbs over the highway at the crossroad's grade (spread: a little more).
             float climb = (Standards.CrossingGap + 1f) / standards.Grade(Role.Crossroad);
-            float reach = frame.Near + climb * (design.Spread ? 1f : 0.7f) + (teardrop ? radius * 1.9f : radius) + 10f;
+            float reach = frame.Near + climb * (design.Spread ? 0.8f : 0.5f) + (teardrop ? radius * 1.9f : radius) + 10f;
             float s0 = frame.Middle - reach, s1 = frame.Middle + reach;
             if (s0 < 60f || s1 > frame.Cross.Length - 60f) { layout.Failure = "roundabouts: no room on the crossroad either side of the highway"; return false; }
             var r0 = frame.R0;

@@ -841,13 +841,14 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var off = Spec(standards, "the exit", Role.Diagonal, RampForm.Diagonal);
                     off.Start = Anchor.Exit(host.Id, low, At(before));
-                    off.End = Anchor.Terminal(crossroad.Id, from, to, upstreamSide, diagonalPair ? diagonalShare : -1, outward);
+                    off.End = Anchor.Terminal(crossroad.Id, from, to, upstreamSide, diagonalPair ? diagonalShare : -1, outward, DiagonalApproach);
                     specs.Add(off);
                 }
                 if (design.On[d] != ServiceForm.Loop)
                 {
                     var on = Spec(standards, "the entry", Role.Diagonal, RampForm.Diagonal);
-                    on.Start = diagonalPair ? Shared(layout, crossroad, diagonalShare, -upstreamSide, true, from, to, outward) : Anchor.Terminal(crossroad.Id, from, to, -upstreamSide, -1, outward);
+                    on.Start = diagonalPair ? Shared(layout, crossroad, diagonalShare, -upstreamSide, true, from, to, outward, DiagonalApproach)
+                        : Anchor.Terminal(crossroad.Id, from, to, -upstreamSide, -1, outward, DiagonalApproach);
                     on.End = Anchor.Entry(host.Id, At(after), high);
                     specs.Add(on);
                 }
@@ -867,6 +868,13 @@ namespace InterchangeArchitect.Core.Design
         /// shape (GameShapes; a 5° slip off a street makes a node longer than any piece beside it).
         /// </summary>
         internal const float SlipApproach = 50f;
+
+        /// <summary>
+        /// How a diagonal meets the crossroad: 65° to it, still heading away from the highway (an exit) or towards it (an
+        /// entry), so the ramp curves one way into its junction instead of swinging out square and back (an S at the end).
+        /// Past 90° the terminal's lean flips (Layout.Poses): 115° is 65° the other way.
+        /// </summary>
+        internal const float DiagonalApproach = 115f;
 
         private static RampSpec Spec(Standards standards, string name, Role role, RampForm form) =>
             new RampSpec { Name = name, Role = role, Form = form, Radius = standards.Radius(role) };
