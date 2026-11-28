@@ -158,8 +158,8 @@ namespace InterchangeArchitect.Core.Design
             if (site.Kind == SiteKind.Service4)
             {
                 // A terminal ramp that serves both turns makes one of them turn left across the crossroad's traffic.
-                metrics[(int)Term.Conflicts] = design.SinglePoint ? 2f : 0f;
-                if (!design.SinglePoint)
+                metrics[(int)Term.Conflicts] = design.Terminal != ServiceTerminal.Junctions ? ServiceRings.Conflicts(design) : design.SinglePoint ? 2f : 0f;
+                if (!design.SinglePoint && design.Terminal == ServiceTerminal.Junctions)
                     for (int d = 0; d < 2; d++)
                     {
                         if (design.Off[d] != ServiceForm.Both) metrics[(int)Term.Conflicts] += 1f;
@@ -242,7 +242,14 @@ namespace InterchangeArchitect.Core.Design
             float shrink = standards.LoopRadius / new Standards(1f).LoopRadius;
             float penalty = 0f;
             float2 centre = site.Centre;
-            float reach = real.ReachMax * standards.ConnectorRadius + 60f;
+            // Reach as OpenStreetMap measures it (docs/OSM-TUNING.md): in the median non-loop ramp's tightest radius, plus 60 m.
+            var radii = new List<float>();
+            foreach (var strand in layout.Strands)
+                if ((strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Diagonal) && !float.IsInfinity(strand.Path.MinimumRadius))
+                    radii.Add(strand.Path.MinimumRadius);
+            radii.Sort();
+            float median = radii.Count > 0 ? radii[radii.Count / 2] : standards.ConnectorRadius;
+            float reach = real.ReachMax * median + 60f;
             foreach (var strand in layout.Strands)
             {
                 bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Diagonal;

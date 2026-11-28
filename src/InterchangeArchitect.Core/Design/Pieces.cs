@@ -42,24 +42,65 @@ namespace InterchangeArchitect.Core.Design
                 });
             }
 
+            // Every road's samples, for finding the roads under a pillar.
+            var roads = new SpatialBuckets<(int Strand, int Segment)>(32f);
+            foreach (var strand in layout.Strands)
+                for (int segment = 0; segment + 1 < strand.Points.Length; segment++)
+                    roads.Add(math.min(strand.Points[segment], strand.Points[segment + 1]), math.max(strand.Points[segment], strand.Points[segment + 1]), (strand.Id, segment));
+
             foreach (var strand in layout.Strands)
             {
                 int count = strand.Points.Length;
                 var elevation = new float[count];
                 for (int k = 0; k < count; k++) elevation[k] = strand.Heights[k] - GroundAt(strand.Points[k]);
                 float length = strand.Path.Length;
-                float minimum = strand.Role == Role.Crossroad ? 8f : Standards.MinimumPiece(strand.Width);
+                // A road's own node offset at both ends (a crossroad carriageway may be a one-way highway, with a highway's offset).
+                float minimum = math.max(strand.Role == Role.Crossroad ? 8f : Standards.MinimumPiece(strand.Width),
+                    2f * GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 0.2f);
 
                 var hard = new List<float> { 0f, length };
                 foreach (var attachment in strand.Attachments) hard.Add(attachment.Station);
                 hard.Sort();
-                var zones = Levels.NoCutZones(layout, strand, crossings);
-                // The held stretch's ends are where pieces should end.
+                // How far the next piece end must keep from each node: the node's cut on this road (a junction's corner and the
+                // largest node offset of the roads meeting it, GameShapes) plus this road's own offset at the far end.
+                float own = GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab);
+                var rooms = new Dictionary<float, float>();
+                void Room(float station, int node)
+                {
+                    float room = math.max(minimum, GameShapes.Cut(layout, strand, node) + own + 0.2f);
+                    rooms[station] = rooms.TryGetValue(station, out float known) ? math.max(known, room) : room;
+                }
+                Room(0f, strand.StartNode);
+                Room(length, strand.EndNode);
+                foreach (var attachment in strand.Attachments) Room(attachment.Station, attachment.Node);
+                float RoomAt(float station) => rooms.TryGetValue(station, out float room) ? room : minimum;
+                // Two sets of no-break zones: the hard ones (leads, splits, over a road below) bind every cut; the soft ones also
+                // reach a node offset further past each lead (the roads part before a node, GameShapes) and keep pillars off the
+                // roads below, and bind every cut but a crossing's span edge, which the deck over the road needs more.
+                // A span edge sits past the crossing's own pillar zone already (Crossing.Span), so pillar zones bind the other cuts.
+                var hardZones = Levels.NoCutZones(layout, strand, crossings);
+                var pillars = new List<(float From, float To)>();
+                PillarZones(layout, strand, elevation, roads, pillars);
+                var zones = Levels.NoCutZones(layout, strand, crossings, true);
+                PillarZones(layout, strand, elevation, roads, zones);
+                bool OnPillarZone(float station)
+                {
+                    foreach (var (from, to) in pillars) if (station > from + 0.01f && station < to - 0.01f) return true;
+                    return false;
+                }
+                // The held stretch's ends are where pieces should end; one whose pillar would stand on a road below slides out a
+                // few metres (the 0.4 m planning margin over the 8 m covers the deck's slope over that).
                 var spans = new List<float>();
+                float Out(float edge, float direction)
+                {
+                    for (float slide = 0f; slide <= 6f; slide += 1f)
+                        if (!OnPillarZone(edge + direction * slide)) return math.clamp(edge + direction * slide, 0f, length);
+                    return edge;
+                }
                 foreach (var (from, to, _) in Levels.HeldStretches(layout, strand, crossings, false))
                 {
-                    spans.Add(from);
-                    spans.Add(to);
+                    spans.Add(Out(from, -1f));
+                    spans.Add(Out(to, 1f));
                 }
                 // Where the plan changes from line to arc or turns the other way: one cubic follows one segment well, not two.
                 var bends = new List<float>();
@@ -73,17 +114,17 @@ namespace InterchangeArchitect.Core.Design
                     }
                 }
 
-                bool InZone(float station)
+                bool InZone(float station, bool span = false)
                 {
-                    foreach (var (from, to) in zones) if (station > from + 0.01f && station < to - 0.01f) return true;
+                    foreach (var (from, to) in span ? hardZones : zones) if (station > from + 0.01f && station < to - 0.01f) return true;
                     return false;
                 }
                 // A crossing's held stretch ends in nodes wherever it can: the deck over the road is then a straight line between
                 // two ends at full height.
                 foreach (float edge in spans)
                 {
-                    bool clear = edge > minimum && edge < length - minimum && !InZone(edge);
-                    foreach (float other in hard) if (math.abs(other - edge) < minimum) clear = false;
+                    bool clear = edge > RoomAt(0f) && edge < length - RoomAt(length) && !InZone(edge, true);
+                    foreach (float other in hard) if (math.abs(other - edge) < RoomAt(other)) clear = false;
                     if (clear) hard.Add(edge);
                 }
                 hard.Sort();
@@ -104,20 +145,20 @@ namespace InterchangeArchitect.Core.Design
                     if (b - a < 0.01f) continue;
                     // Crossing edges first, then the other soft breaks where they leave every piece long enough.
                     var stops = new List<float> { a, b };
-                    bool Fits(float station)
+                    bool Fits(float station, bool span = false)
                     {
-                        if (station <= a + minimum || station >= b - minimum || InZone(station)) return false;
-                        foreach (float stop in stops) if (math.abs(stop - station) < minimum) return false;
+                        if (station <= a + RoomAt(a) || station >= b - RoomAt(b) || InZone(station, span)) return false;
+                        foreach (float stop in stops) if (math.abs(stop - station) < RoomAt(stop)) return false;
                         return true;
                     }
-                    foreach (float station in spans) if (Fits(station)) stops.Add(station);
+                    foreach (float station in spans) if (Fits(station, true)) stops.Add(station);
                     foreach (float station in bends) if (Fits(station)) stops.Add(station);
                     foreach (float station in soft) if (Fits(station)) stops.Add(station);
                     stops.Sort();
                     for (int s = 0; s + 1 < stops.Count; s++)
                     {
                         cuts.Add(stops[s]);
-                        Subdivide(strand, elevation, stops[s], stops[s + 1], minimum, zones, cuts);
+                        Subdivide(strand, elevation, stops[s], stops[s + 1], minimum, RoomAt(stops[s]), RoomAt(stops[s + 1]), zones, cuts);
                     }
                 }
                 cuts.Add(length);
@@ -146,6 +187,48 @@ namespace InterchangeArchitect.Core.Design
                     plan.Pieces.Add(Piece(layout, strand, s0, s1, plan.Joints[previousJoint], plan.Joints[endJoint], previousJoint, endJoint, site));
                     previousJoint = endJoint;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Where a raised road may not end a piece because the pillar under the node would stand on a road below it that it
+        /// doesn't cross there (running beside or under it), beam and all (GameShapes.PillarNeed). Added to the zones, merged.
+        /// </summary>
+        private static void PillarZones(Layout layout, Strand strand, float[] elevation, SpatialBuckets<(int Strand, int Segment)> roads, List<(float From, float To)> zones)
+        {
+            var near = new List<(int Strand, int Segment)>();
+            var added = new List<(float From, float To)>();
+            float elevationOf(Strand road, int k) => road.Heights[k] - road.Original[k];
+            for (int k = 0; k < strand.Points.Length; k++)
+            {
+                if (elevation[k] <= 0.75f) continue;
+                float2 point = strand.Points[k];
+                float2 heading = Plan.Direction(strand.Path.AngleAt(strand.Stations[k]));
+                near.Clear();
+                roads.Within(point, 30f, near);
+                foreach (var (other, segment) in near)
+                {
+                    if (other == strand.Id) continue;
+                    var lower = layout.Strands[other];
+                    float2 a = lower.Points[segment], b = lower.Points[segment + 1];
+                    float distance = Plan.DistanceToSegment(point, a, b, out float fraction);
+                    float below = math.lerp(lower.Heights[segment], lower.Heights[segment + 1], fraction);
+                    if (below > strand.Heights[k] - 2f) continue;
+                    // As the rule measures it (Rules: the lower deck's width, the upper deck's beam), a little wider.
+                    float lowerHalf = lower.HalfWidth + (elevationOf(lower, segment) > 0.75f ? 0.5f : 0f);
+                    if (distance >= GameShapes.PillarNeed(lowerHalf, strand.Width + 1f, heading, b - a) + 0.3f) continue;
+                    added.Add((strand.Stations[k] - Layout.Step * 0.55f, strand.Stations[k] + Layout.Step * 0.55f));
+                    break;
+                }
+            }
+            if (added.Count == 0) return;
+            added.AddRange(zones);
+            added.Sort((x, y) => x.From.CompareTo(y.From));
+            zones.Clear();
+            foreach (var (from, to) in added)
+            {
+                if (zones.Count > 0 && from <= zones[zones.Count - 1].To) zones[zones.Count - 1] = (zones[zones.Count - 1].From, math.max(zones[zones.Count - 1].To, to));
+                else zones.Add((from, to));
             }
         }
 
@@ -181,7 +264,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Evenly cuts a stretch that is too long or turns too much, moving cuts out of no-break zones.</summary>
-        private static void Subdivide(Strand strand, float[] elevation, float a, float b, float minimum, List<(float From, float To)> zones, List<float> cuts)
+        private static void Subdivide(Strand strand, float[] elevation, float a, float b, float minimum, float roomA, float roomB, List<(float From, float To)> zones, List<float> cuts)
         {
             bool elevated = false;
             for (int k = 0; k < strand.Points.Length; k++)
@@ -197,11 +280,11 @@ namespace InterchangeArchitect.Core.Design
                 {
                     if (cut <= from || cut >= to) continue;
                     // The nearer edge that keeps the piece before it long enough and not too long.
-                    bool before = from - previous >= minimum && from > a;
-                    bool after = to - previous <= longest && to < b - minimum;
+                    bool before = from - previous >= (previous == a ? roomA : minimum) && from > a;
+                    bool after = to - previous <= longest && to < b - roomB;
                     cut = before && (!after || cut - from <= to - cut) ? from : after ? to : cut;
                 }
-                if (cut - previous < minimum || b - cut < minimum) continue;
+                if (cut - previous < (previous == a ? roomA : minimum) || b - cut < roomB) continue;
                 cuts.Add(cut);
                 previous = cut;
             }
@@ -222,7 +305,8 @@ namespace InterchangeArchitect.Core.Design
             int lanes = strand.LanesAt(mid);
             string prefab;
             // A street, path or track keeps its ends' own prefab (bus and bike lanes run on through it), changing half way.
-            if (strand.Role == Role.Crossroad || strand.Role == Role.Street || strand.Role == Role.Path || strand.Role == Role.Track)
+            // A ring keeps its own too: a roundabout on a crossroad is the crossroad's one-way road, a network's hub a highway.
+            if (strand.Role == Role.Crossroad || strand.Role == Role.Street || strand.Role == Role.Path || strand.Role == Role.Track || (strand.Role == Role.Ring && strand.Prefab != ""))
                 prefab = mid < strand.Path.Length * 0.5f ? strand.Prefab : strand.EndPrefab;
             else if (strand.Role == Role.Mainline || strand.Role == Role.Trunk)
                 prefab = lanes == strand.Lanes && mid < strand.Path.Length * 0.5f ? strand.Prefab

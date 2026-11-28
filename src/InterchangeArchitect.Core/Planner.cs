@@ -192,6 +192,9 @@ namespace InterchangeArchitect.Core
         /// <summary>What the player should know; failures land here too, never as exceptions.</summary>
         public readonly List<string> Messages = new List<string>();
 
+        /// <summary>The open ends in plain words for the panel, e.g. "8 open ends: two highways crossing at 72°" (every plan has one).</summary>
+        public string SiteLine = "";
+
         /// <summary>Open ends the plan doesn't join, each with the reason (also in <see cref="Messages"/>).</summary>
         public readonly List<UnconnectedEnd> Unconnected = new List<UnconnectedEnd>();
 
@@ -246,6 +249,7 @@ namespace InterchangeArchitect.Core
             var plan = new InterchangePlan();
             var ends = request?.Ends ?? new OpenEnd[0];
             cancel.ThrowIfCancellationRequested();
+            plan.SiteLine = Design.SiteLine.Describe(request);
             if (ends.Length == 0)
             {
                 plan.SummaryLine = "No open road ends in the area.";
