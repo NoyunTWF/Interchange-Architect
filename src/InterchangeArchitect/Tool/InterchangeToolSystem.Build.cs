@@ -1,0 +1,356 @@
+// Interchange Architect. Original work by TevBenji, 2026-11 (the build chain of Stepped Streets' neighbourhood tool). GPL-3.0.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Game.Prefabs;
+using InterchangeArchitect.Build;
+using InterchangeArchitect.Core;
+using Unity.Entities;
+using Unity.Mathematics;
+using static System.FormattableString;
+
+namespace InterchangeArchitect.Tool
+{
+    /// <summary>
+    /// The build, in Stepped Streets' order: the ground first, so ramps sit on graded corridors; then the roads in one go through
+    /// the game's own pipeline, behind the error gate; then the checks of what the game really built. Each stage calls back once
+    /// and logs a line. A refused build changes nothing: the ground goes back too. Remove last interchange takes away exactly
+    /// what the build made, puts back any city road end the game merged with it, and then the ground.
+    /// </summary>
+    public sealed partial class InterchangeToolSystem
+    {
+        // Every stage calls back within its own frame limits, so a build with no stage running this long is stuck.
+        private const int MostIdleBuildFrames = 300;
+
+        private sealed class BuildRun
+        {
+            public InterchangePlan Plan;
+            public SiteSnapshot Snapshot;
+            public float2[] Boundary;
+            public TerraformRaster Undo;
+            public string GroundLine = "";
+            public readonly List<string> Report = new List<string>();
+            public bool Removing;
+        }
+
+        /// <summary>What the last build made, for Remove last interchange: kept until the next build or another city.</summary>
+        internal sealed class BuildRecord
+        {
+            public float2[] Boundary;
+            public OpenEnd[] EndsBefore;
+            public readonly List<Entity> Edges = new List<Entity>();
+            public readonly List<Entity> Nodes = new List<Entity>();
+            public readonly List<MergedEnd> Merged = new List<MergedEnd>();
+            public TerraformRaster Undo;
+            public string Label = "";
+            public AfterBuildCheck.Result Checks;
+        }
+
+        private BuildRun run;
+        private int idleBuildFrames;
+
+        internal BuildRecord LastBuild { get; private set; }
+
+        /// <summary>The last build's or removal's report lines and whether its checks passed, for the test runner.</summary>
+        internal AfterBuildCheck.Result LastChecks { get; private set; }
+        internal NetBuildReport LastNetReport { get; private set; }
+        internal string LastRemoval { get; private set; } = "";
+
+        private bool BuildersBusy() =>
+            World.GetOrCreateSystemManaged<NetBuildSystem>().Busy || World.GetOrCreateSystemManaged<RemoveBuildSystem>().Busy
+            || World.GetOrCreateSystemManaged<TerrainBuildSystem>().Busy;
+
+        public void Build()
+        {
+            try
+            {
+                var plan = ShownPlan;
+                if (State.Stage != ToolStage.Planned || plan == null || !plan.Buildable) { Message("Draw an area over open road ends and wait for a design before building."); return; }
+                if (BuildersBusy()) { Message("Still building. Wait until it is done."); return; }
+                if ((Mod.Settings?.PlanSignature() ?? "") != plannedSignature)
+                {
+                    Replan();
+                    Message("The settings changed, so the design was made again. Look at it, then press Build.");
+                    return;
+                }
+                // Roads can change while the plan is on show; the build joins them by id, so it must be the same site.
+                var fresh = SiteSnapshot.Capture(EntityManager, World, corners.ToArray());
+                if (PlannedSnapshot == null || fresh.Fingerprint != PlannedSnapshot.Fingerprint)
+                {
+                    Replan();
+                    Message("The roads in the area changed, so the design was made again. Look at it, then press Build.");
+                    return;
+                }
+                LastChecks = null;
+                LastNetReport = null;
+                run = new BuildRun { Plan = plan, Snapshot = fresh, Boundary = corners.ToArray() };
+                idleBuildFrames = 0;
+                State.Report = new string[0];
+                State.Stage = ToolStage.Building;
+                State.CanBuild = false;
+                State.Progress = 0.05f;
+                Log(Invariant($"build: {plan.Label}, {plan.Pieces.Count} pieces, {plan.Joints.Count} joints, ground {(PlannedRequest?.ShapeGround == true && plan.Ground != null ? "shaped" : "as it is")}"));
+                var raster = PlannedRequest?.ShapeGround == true && plan.Ground != null
+                    ? TerraformRaster.FromNodes(plan.Ground.Origin, plan.Ground.Cell, plan.Ground.Columns, plan.Ground.Rows, plan.Ground.Target) : null;
+                if (raster == null) { AfterGround(null); return; }
+                var terrain = World.GetOrCreateSystemManaged<TerrainBuildSystem>();
+                // The ground as it is now, wherever the plan changes it: what Remove puts back.
+                run.Undo = raster.Undo(terrain.HeightAt);
+                State.Summary = "Shaping the ground...";
+                Touch();
+                terrain.Begin(raster, AfterGround);
+            }
+            catch (Exception exception) { BuildFailed(exception, "The build could not start. Nothing was changed."); }
+        }
+
+        private void AfterGround(TerrainBuildReport ground)
+        {
+            try
+            {
+                if (run == null || State.Stage != ToolStage.Building) return;
+                if (ground != null)
+                {
+                    Log("ground: " + ground.Summary);
+                    // Keep going: a ramp on ground a little off its plan still works, and the roads level their own beds.
+                    run.GroundLine = ground.Reached ? "The ground is shaped." : Invariant($"The ground is shaped, at worst {ground.WorstError:0.0} m off its plan.");
+                }
+                State.Progress = 0.4f;
+                State.Summary = "Building the roads...";
+                Touch();
+                var order = new NetBuildOrder { Pieces = run.Plan.Pieces, Joints = run.Plan.Joints };
+                // The legs' own prefabs by entity: Road Builder renames a road when the player edits it.
+                for (int index = 0; index < run.Snapshot.Ends.Length; index++)
+                    if (run.Snapshot.Ends[index].Prefab.Length > 0) order.Prefabs[run.Snapshot.Ends[index].Prefab] = run.Snapshot.EndPrefabs[index];
+                RoadBuilderStandIns(order);
+                World.GetOrCreateSystemManaged<NetBuildSystem>().Begin(order, AfterRoads);
+            }
+            catch (Exception exception) { BuildFailed(exception, "The roads could not be built."); }
+        }
+
+        /// <summary>
+        /// When the legs are Road Builder highways and Road Builder is loaded, the ramps (the game's one-way highways in the plan)
+        /// become Road Builder roads in the legs' own style; on any failure they stay the game's own.
+        /// </summary>
+        private void RoadBuilderStandIns(NetBuildOrder order)
+        {
+            var prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
+            // ponytail: one style per interchange, the commonest Road Builder highway among the legs.
+            PrefabBase style = null;
+            var counts = new Dictionary<PrefabBase, int>();
+            foreach (var prefab in run.Snapshot.EndPrefabs)
+            {
+                if (!prefabs.TryGetPrefab<PrefabBase>(prefab, out var leg) || leg == null || !RoadBuilderRamps.IsRoadBuilderRoad(leg)) continue;
+                if (!EntityManager.HasComponent<RoadData>(prefab) || (EntityManager.GetComponentData<RoadData>(prefab).m_Flags & Game.Prefabs.RoadFlags.UseHighwayRules) == 0) continue;
+                counts.TryGetValue(leg, out int count);
+                counts[leg] = count + 1;
+            }
+            if (counts.Count > 0) style = counts.OrderByDescending(pair => pair.Value).First().Key;
+            if (style == null) return;
+            var made = new List<string>();
+            foreach (var piece in run.Plan.Pieces)
+            {
+                if (!piece.Prefab.StartsWith("Highway Oneway - ", StringComparison.Ordinal) || order.Prefabs.ContainsKey(piece.Prefab)) continue;
+                var ramp = RoadBuilderRamps.Ramp(World, prefabs, style, piece.Lanes, out string why);
+                if (ramp == Entity.Null)
+                {
+                    run.Report.Add("Road Builder ramps: the game's own highways instead (" + why + ").");
+                    Log("Road Builder ramp for '" + piece.Prefab + "' failed: " + why);
+                    return;
+                }
+                order.Prefabs[piece.Prefab] = ramp;
+                made.Add(piece.Prefab);
+            }
+            if (made.Count > 0) run.Report.Add($"Ramps made in the style of the Road Builder highway '{style.name}'.");
+        }
+
+        private void AfterRoads(NetBuildReport roads)
+        {
+            try
+            {
+                if (run == null || State.Stage != ToolStage.Building) return;
+                Log("roads: " + roads.Summary);
+                LastNetReport = roads;
+                foreach (var line in roads.Allowed) Log("allowed: " + line);
+                if (!roads.Applied)
+                {
+                    string why = roads.Refused > 0 ? "The game refused parts of it: " + roads.Refusals + "." : "It stopped: " + roads.Summary;
+                    run.Report.Insert(0, "Nothing was built. " + why);
+                    if (run.Undo != null)
+                    {
+                        State.Summary = "Putting the ground back...";
+                        Touch();
+                        World.GetOrCreateSystemManaged<TerrainBuildSystem>().Begin(run.Undo, ground =>
+                        {
+                            Log("ground put back: " + ground.Summary);
+                            FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
+                        });
+                        return;
+                    }
+                    FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
+                    return;
+                }
+                var checks = AfterBuildCheck.Run(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), run.Plan, run.Snapshot.Ends, roads);
+                LastChecks = checks;
+                var (ramps, bridges, levels) = BuildChecks.Count(run.Plan);
+                string summary = $"Built: {BuildChecks.Words(ramps, "ramp")}, {BuildChecks.Words(bridges, "bridge")}, {BuildChecks.Words(levels, "level")}.";
+                var record = new BuildRecord
+                {
+                    Boundary = run.Boundary, EndsBefore = run.Snapshot.Ends, Undo = run.Undo, Label = run.Plan.Label, Checks = checks,
+                };
+                record.Edges.AddRange(roads.Edges);
+                record.Nodes.AddRange(roads.Nodes);
+                record.Merged.AddRange(roads.Merged);
+                LastBuild = record;
+                run.Report.Insert(0, summary);
+                run.Report.AddRange(checks.Lines);
+                if (run.GroundLine.Length > 0) run.Report.Add(run.GroundLine);
+                if (roads.Allowed.Count > 0) run.Report.Add($"{BuildChecks.Words(roads.Allowed.Count, "harmless mark")} of the game's let through (the log lists them).");
+                foreach (var line in checks.Lines) Log("check: " + line);
+                FinishBuild(true, summary);
+            }
+            catch (Exception exception) { BuildFailed(exception, "The roads were built, but checking them failed. The log has the details."); }
+        }
+
+        private void FinishBuild(bool built, string summary)
+        {
+            State.Report = run?.Report.ToArray() ?? new string[0];
+            bool removing = run?.Removing == true;
+            run = null;
+            State.Progress = 1f;
+            State.CanRemove = LastBuild != null;
+            State.RemoveSummary = RemoveSummary();
+            if (built)
+            {
+                // The ends it joined are no longer open: the plan is spent, and Build stays off until the area is planned again.
+                Plan = null;
+                designs.Clear();
+                designIndex = 0;
+                PlannedSnapshot = null;
+                State.Stage = ToolStage.Built;
+                State.Summary = summary;
+                State.CanBuild = false;
+                Touch();
+                Log(summary);
+                return;
+            }
+            // Not built, or removed: the area is still drawn, so plan it again (the site may have changed).
+            Log(summary);
+            State.Stage = ToolStage.Drawing;
+            var report = State.Report;
+            Replan();
+            State.Report = report;
+            if (!removing) Message(summary);
+            Touch();
+        }
+
+        private string RemoveSummary()
+        {
+            var record = LastBuild;
+            if (record == null) return "";
+            string text = $"the last interchange ({(record.Label.Length > 0 ? record.Label + ", " : "")}{BuildChecks.Words(record.Edges.Count + record.Merged.Count, "road piece")}";
+            return text + (record.Undo != null ? ") and puts the ground back" : ")");
+        }
+
+        /// <summary>Removes what the last build made, builds back any city road end it merged, then puts the ground back.</summary>
+        public void RemoveLast()
+        {
+            try
+            {
+                if (State.Stage == ToolStage.Building || BuildersBusy()) { Message("Still building. Wait until it is done."); return; }
+                var record = LastBuild;
+                if (record == null) { Message("There is nothing to remove. Remove works on the last build until the next one, or until you load a city."); return; }
+                run = new BuildRun { Removing = true, Boundary = record.Boundary };
+                idleBuildFrames = 0;
+                State.Stage = ToolStage.Building;
+                State.Progress = 0.1f;
+                State.Summary = "Removing the interchange...";
+                State.Report = new string[0];
+                Touch();
+                var targets = record.Edges.Concat(record.Nodes).Where(entity => EntityManager.Exists(entity)).ToList();
+                Log(Invariant($"removing the last interchange: {record.Edges.Count} edges, {record.Nodes.Count} nodes, {record.Merged.Count} city road ends to build back"));
+                World.GetOrCreateSystemManaged<RemoveBuildSystem>().Begin(targets, record.Merged, AfterRemovingRoads);
+            }
+            catch (Exception exception) { BuildFailed(exception, "The interchange could not be removed. The log has the details."); }
+        }
+
+        private void AfterRemovingRoads(RemoveBuildReport removal)
+        {
+            try
+            {
+                if (run == null || !run.Removing) return;
+                Log("removal: " + removal.Summary);
+                run.Report.Add(removal.Removed == removal.Requested ? $"Removed {BuildChecks.Words(removal.Requested, "road piece")}."
+                    : $"Removed {removal.Removed} of {BuildChecks.Words(removal.Requested, "road piece")}; the rest were already gone.");
+                var undo = LastBuild?.Undo;
+                if (undo == null) { AfterRemovingGround(null); return; }
+                State.Progress = 0.6f;
+                State.Summary = "Putting the ground back...";
+                Touch();
+                World.GetOrCreateSystemManaged<TerrainBuildSystem>().Begin(undo, AfterRemovingGround);
+            }
+            catch (Exception exception) { BuildFailed(exception, "The interchange could not be removed. The log has the details."); }
+        }
+
+        private void AfterRemovingGround(TerrainBuildReport ground)
+        {
+            try
+            {
+                if (run == null || !run.Removing) return;
+                var record = LastBuild;
+                if (ground != null)
+                {
+                    Log("ground put back: " + ground.Summary);
+                    run.Report.Add(ground.Reached ? "The ground is back as it was." : Invariant($"The ground is back, at worst {ground.WorstError:0.0} m off."));
+                }
+                // The open ends the build joined should all be there again, as they were.
+                var now = SiteSnapshot.Capture(EntityManager, World, record.Boundary);
+                int back = 0;
+                foreach (var before in record.EndsBefore)
+                    if (now.Ends.Any(end => math.distance(end.Position.xz, before.Position.xz) < 1f && end.Prefab == before.Prefab
+                        && end.LanesIn == before.LanesIn && end.LanesOut == before.LanesOut)) back++;
+                LastRemoval = $"{back} of {record.EndsBefore.Length} open ends back, {now.Ends.Length} found";
+                run.Report.Add(back == record.EndsBefore.Length ? $"All {BuildChecks.Words(back, "open road end")} are back."
+                    : $"{back} of {BuildChecks.Words(record.EndsBefore.Length, "open road end")} are back as they were.");
+                LastBuild = null;
+                FinishBuild(false, "Removed the last interchange.");
+            }
+            catch (Exception exception) { BuildFailed(exception, "The interchange was removed, but checking the site failed. The log has the details."); }
+        }
+
+        /// <summary>A build or removal no stage is working on any more is stuck: say so rather than wait for ever.</summary>
+        private void WatchBuild()
+        {
+            if (State.Stage != ToolStage.Building || run == null) { idleBuildFrames = 0; return; }
+            if (BuildersBusy()) { idleBuildFrames = 0; return; }
+            if (++idleBuildFrames < MostIdleBuildFrames) return;
+            Mod.Logger.Warn("Interchange Architect: the build stopped with no stage running.");
+            run.Report.Add("The build stopped part way. The log has the details.");
+            FinishBuild(false, "The build stopped part way. The log has the details.");
+        }
+
+        private void BuildFailed(Exception exception, string message)
+        {
+            Mod.Logger.Error(exception, "Interchange Architect: " + message);
+            run = null;
+            State.Stage = ToolStage.Failed;
+            State.Summary = message;
+            State.CanRemove = LastBuild != null;
+            State.RemoveSummary = RemoveSummary();
+            Message(message);
+            Touch();
+        }
+
+        /// <summary>A new city: the record's entities belong to the old one.</summary>
+        private void ResetBuild()
+        {
+            run = null;
+            LastBuild = null;
+            LastChecks = null;
+            LastNetReport = null;
+            State.CanRemove = false;
+            State.RemoveSummary = "";
+            State.Report = new string[0];
+            State.Progress = 0f;
+        }
+    }
+}

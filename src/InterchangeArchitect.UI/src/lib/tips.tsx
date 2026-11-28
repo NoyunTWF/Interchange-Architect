@@ -12,12 +12,33 @@ export const TIPS: Record<string, string> = {
     "Open road ends": "Ends of roads in the area with nothing joined to them: where the interchange will connect. On the map, green ends bring traffic in, orange ends take it out, blue ends do both.",
     "Area": "The size of the area you drew.",
     "Clear area": "Removes the area so you can draw a new one. Ctrl+Z brings it back.",
+    "Ramps": "How many ramps the shown design has: the roads that take traffic from one highway to another.",
+    "Bridges": "How many bridges the shown design has. Bridges cost far more to build and keep than roads on the ground.",
+    "Levels": "How many road levels stack up where the design crosses itself. Fewer levels means lower, cheaper bridges.",
+    "Design": "Which of the designs that fit this site you are looking at. The first is the best for your priority.",
+    "Next design": "Shows the next-best design for this site. After the last one it goes back to the first.",
+    "Build": "Builds the design on the map in one go: the ground first, then every road. Nothing is built if the game would refuse any piece.",
+    "Remove last interchange": "Takes away what the last build made, opens the road ends again and puts the ground back.",
+    "Priority": "What the design should favour when several fit. Changing it designs the interchange again.",
+    "Size": "Compact keeps ramps and merges short for cities. Realistic uses full real-world lengths. Changing it designs the interchange again.",
+    "Shape the ground": "Cuts and fills the ground so ramps sit on it instead of on tall bridges where they can. The ground goes back if you remove the interchange.",
     "Report a bug": "Opens a new issue on GitHub. Add a screenshot and your InterchangeArchitect.log.",
     "Discord": "Questions, ideas and news.",
 };
 
-export function Tip({ label, children }: { label?: string; children: React.ReactElement }) {
-    const text = label ? TIPS[label] : undefined;
+/** The longer help under each section's and setting's (?) button. */
+export const HELP: Record<string, string> = {
+    settings: "Each change here designs the interchange again for the same area. They are saved for next time.",
+    ends: "The tool reads every road end in the area that has nothing joined to it, and pairs one-way highways into roads. Draw the area round all the ends you want to join, with room between them for the ramps.",
+    design: "The planner tries many layouts and keeps the ones that pass every rule: clearance under bridges, grades, curves and every way through. The label is the nearest named type; the colours on the map show each level.",
+    priority: "Every design that fits is scored. The priority decides what counts most in that score, so a different priority can pick a different design.",
+    size: "Real interchanges have long ramps and merges. Compact shortens them so the interchange fits a city; Realistic keeps them as engineers would.",
+    ground: "With this on, the build raises or lowers the ground under ramps near it, so they sit on banks instead of tall bridges. With it off the ground is left as it is.",
+    build: "Build makes the whole interchange in one go and checks it afterwards: every way through, and the clearance at each crossing. Remove last interchange takes all of it away again, leaves your own roads as they were with their ends open, and puts the ground back.",
+};
+/** The row's description from TIPS, or `text` when it depends on the state. */
+export function Tip({ label, text: shown, children }: { label?: string; text?: string; children: React.ReactElement }) {
+    const text = shown || (label ? TIPS[label] : undefined);
     if (!text || !ui.Tooltip) return children;
     return <ui.Tooltip direction="right" delayTime={400} hideOnInteraction tooltip={<div className={styles.tip}>
         <strong>{label}</strong>

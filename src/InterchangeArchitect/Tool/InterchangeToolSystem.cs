@@ -43,6 +43,13 @@ namespace InterchangeArchitect.Tool
         private bool replanOnOpen;
         private int requestedVersion, taskVersion;
         private SiteSnapshot taskSnapshot;
+        private PlanRequest taskRequest;
+        private string taskSignature;
+
+        // The plan and its alternatives, best first; Next design steps through them.
+        private readonly List<InterchangePlan> designs = new List<InterchangePlan>();
+        private int designIndex;
+        private string plannedSignature;
 
         public ToolState State { get; } = new ToolState();
         public override string toolID => "Interchange Architect";
@@ -64,6 +71,12 @@ namespace InterchangeArchitect.Tool
         internal SiteSnapshot Snapshot { get; private set; }
 
         internal InterchangePlan Plan { get; private set; }
+
+        /// <summary>The design on show: the plan itself or one of its alternatives. What Build builds.</summary>
+        internal InterchangePlan ShownPlan => designs.Count > 0 ? designs[math.clamp(designIndex, 0, designs.Count - 1)] : Plan;
+
+        /// <summary>The request the current plan was made from.</summary>
+        internal PlanRequest PlannedRequest { get; private set; }
 
         /// <summary>The snapshot the current plan was made from: a build compares a fresh one's fingerprint with it.</summary>
         internal SiteSnapshot PlannedSnapshot { get; private set; }
@@ -90,7 +103,9 @@ namespace InterchangeArchitect.Tool
             {
                 m_ToolSystem.activeTool = this;
                 RefreshStage();
-                if (replanOnOpen) { replanOnOpen = false; Replan(); }
+                // The Options page saves without telling the tool, so a plan made under other settings is planned again.
+                bool stale = Plan != null && plannedSignature != (Mod.Settings?.PlanSignature() ?? "");
+                if (replanOnOpen || stale) { replanOnOpen = false; Replan(); }
             }
             catch (Exception exception) { Fail(exception, "The interchange tool could not open."); }
         }
@@ -106,9 +121,27 @@ namespace InterchangeArchitect.Tool
             catch (Exception exception) { Fail(exception, "The interchange tool could not close."); }
         }
 
+        /// <summary>Shows the next design of the plan's alternatives, wrapping round to the best.</summary>
+        public void NextDesign()
+        {
+            if (State.Stage != ToolStage.Planned || designs.Count < 2) return;
+            designIndex = (designIndex + 1) % designs.Count;
+            ShowDesign();
+            Log(Invariant($"design {designIndex + 1} of {designs.Count}: {ShownPlan.Label}, {ShownPlan.Pieces.Count} pieces, score {ShownPlan.Score:0.00}"));
+        }
+
+        /// <summary>A plan setting changed in the panel: plan again with it.</summary>
+        public void SettingsChanged()
+        {
+            if (State.Stage == ToolStage.Building) { Message("The new settings will apply to the next plan."); return; }
+            if (areaClosed) Replan();
+        }
+
         /// <summary>Clears the area (undoable) and its plan.</summary>
         public void ClearArea()
         {
+            if (State.Stage == ToolStage.Building) return;
+            State.Report = new string[0];
             if (corners.Count > 0) Remember();
             corners.Clear();
             areaClosed = false;
@@ -118,7 +151,7 @@ namespace InterchangeArchitect.Tool
 
         public void CloseArea()
         {
-            if (areaClosed) return;
+            if (areaClosed || State.Stage == ToolStage.Building) return;
             if (corners.Count < 3) { Message("Place at least three corners first."); return; }
             if (SiteGeometry.CrossesItself(corners, true)) { Message("The outline crosses itself. Move a corner first."); return; }
             Remember();
@@ -128,7 +161,7 @@ namespace InterchangeArchitect.Tool
 
         public void Undo()
         {
-            if (history.Count == 0) return;
+            if (history.Count == 0 || State.Stage == ToolStage.Building) return;
             var last = history[history.Count - 1];
             history.RemoveAt(history.Count - 1);
             corners.Clear();
@@ -164,14 +197,15 @@ namespace InterchangeArchitect.Tool
                 HoveredCorner = -1;
                 // A plan still being worked out stops with the tool and starts again when it opens: no planning in the
                 // background while the player does something else.
-                if (planTask != null && !planTask.IsCompleted)
+                if (State.Stage != ToolStage.Building && planTask != null && !planTask.IsCompleted)
                 {
                     planCancel?.Cancel();
                     planCancel = null;
                     planTask = null;
                     replanOnOpen = true;
                 }
-                State.Stage = ToolStage.Closed;
+                // The invisible build tool briefly owns the tool slot while a build stage applies.
+                if (State.Stage != ToolStage.Building) State.Stage = ToolStage.Closed;
                 Touch();
                 base.OnStopRunning();
             }
@@ -195,7 +229,8 @@ namespace InterchangeArchitect.Tool
             {
                 applyMode = ApplyMode.None;
                 AdoptFinishedPlan();
-                if (!IsActive) return inputDependencies;
+                WatchBuild();
+                if (!IsActive || State.Stage == ToolStage.Building) return inputDependencies;
                 var input = InputManager.instance;
                 if (input == null || input.hasInputFieldFocus) return inputDependencies;
                 HandleInput(input);
@@ -366,6 +401,9 @@ namespace InterchangeArchitect.Tool
             planCancel = null;
             planTask = null;
             Plan = null;
+            PlannedRequest = null;
+            designs.Clear();
+            designIndex = 0;
             Snapshot = null;
             PlannedSnapshot = null;
             ClearPlanState();
@@ -396,15 +434,29 @@ namespace InterchangeArchitect.Tool
             double captureMilliseconds = clock.Elapsed.TotalMilliseconds;
             Snapshot = snapshot;
             State.OpenEnds = snapshot.Ends.Length;
-            var request = new PlanRequest { Boundary = boundary, Ends = snapshot.Ends, LeftHandTraffic = snapshot.LeftHandTraffic };
+            State.EndsLine = SiteWords.Describe(snapshot.Ends);
+            State.Warning = snapshot.CustomisedEnds > 0
+                ? Invariant($"Traffic mod: {snapshot.CustomisedEnds} of these road ends have your own lane connections or priorities. Building here resets them.")
+                : "";
+            var settings = Mod.Settings;
+            var request = new PlanRequest
+            {
+                Boundary = boundary, Ends = snapshot.Ends, LeftHandTraffic = snapshot.LeftHandTraffic,
+                Terrain = snapshot.Terrain, Obstacles = snapshot.Obstacles,
+                Priority = settings?.Priority ?? Priority.Balanced,
+                Size = math.saturate(settings?.Size ?? 0.5f),
+                ShapeGround = settings?.ShapeGround ?? true,
+            };
             var cancel = new CancellationTokenSource();
             planCancel = cancel;
             taskVersion = ++requestedVersion;
             taskSnapshot = snapshot;
+            taskRequest = request;
+            taskSignature = settings?.PlanSignature() ?? "";
             planTask = Task.Run(() => Planner.Plan(request, cancel.Token), cancel.Token);
             State.Stage = ToolStage.Planning;
             Touch();
-            Log(Invariant($"planning an area of {State.AreaSquareMetres / 10000f:0.0} ha with {boundary.Length} corners; snapshot {captureMilliseconds:0} ms, {snapshot.RoadEdges} road edges, {snapshot.Ends.Length} open ends, {(snapshot.LeftHandTraffic ? "left" : "right")}-hand traffic, fingerprint {snapshot.Fingerprint}"));
+            Log(Invariant($"planning an area of {State.AreaSquareMetres / 10000f:0.0} ha with {boundary.Length} corners; snapshot {captureMilliseconds:0} ms, {snapshot.RoadEdges} road edges, {snapshot.Ends.Length} open ends, {snapshot.Obstacles.Length} obstacles, ground {snapshot.Terrain.Columns}x{snapshot.Terrain.Rows} at {snapshot.Terrain.Cell:0.#} m, {(snapshot.LeftHandTraffic ? "left" : "right")}-hand traffic, {request.Priority}, size {request.Size:0.00}, ground shaping {(request.ShapeGround ? "on" : "off")}, fingerprint {snapshot.Fingerprint}"));
             foreach (var end in snapshot.Ends) Log(Describe(end));
         }
 
@@ -431,12 +483,21 @@ namespace InterchangeArchitect.Tool
             var plan = task.Result;
             Plan = plan;
             PlannedSnapshot = taskSnapshot;
+            PlannedRequest = taskRequest;
+            plannedSignature = taskSignature;
+            designs.Clear();
+            designIndex = 0;
+            if (plan.Buildable)
+            {
+                designs.Add(plan);
+                foreach (var alternative in plan.Alternatives) if (alternative != null && alternative.Buildable) designs.Add(alternative);
+            }
             State.Summary = plan.SummaryLine;
             State.Messages = plan.Messages.ToArray();
-            State.Stage = plan.Buildable ? ToolStage.Planned : ToolStage.Drawing;
-            if (!IsActive) State.Stage = ToolStage.Closed;
-            Touch();
-            Log(Invariant($"plan in {plan.Milliseconds:0.0} ms: {plan.Movements.Count} movements, {plan.Pieces.Count} pieces; {plan.SummaryLine}"));
+            if (State.Stage != ToolStage.Building) State.Stage = plan.Buildable ? ToolStage.Planned : ToolStage.Drawing;
+            if (!IsActive && State.Stage != ToolStage.Building) State.Stage = ToolStage.Closed;
+            ShowDesign();
+            Log(Invariant($"plan in {plan.Milliseconds:0.0} ms: {plan.Movements.Count} movements, {plan.Pieces.Count} pieces, {designs.Count} designs ({plan.DesignsTried} tried, {plan.DesignsPassed} passed); {plan.SummaryLine} {plan.Reason}"));
             foreach (var message in plan.Messages) Log(message);
         }
 
@@ -446,6 +507,7 @@ namespace InterchangeArchitect.Tool
             State.AreaClosed = areaClosed;
             State.AreaSquareMetres = corners.Count >= 3 ? math.abs(SiteGeometry.SignedArea(corners)) : 0f;
             if (!IsActive) State.Stage = ToolStage.Closed;
+            else if (State.Stage == ToolStage.Building || State.Stage == ToolStage.Built) { }
             else if (planTask != null) State.Stage = ToolStage.Planning;
             else if (Plan != null && Plan.Buildable) State.Stage = ToolStage.Planned;
             else if (State.Stage != ToolStage.Failed || corners.Count == 0) State.Stage = ToolStage.Drawing;
@@ -464,6 +526,33 @@ namespace InterchangeArchitect.Tool
             State.Summary = "";
             State.Messages = new string[0];
             State.OpenEnds = 0;
+            State.EndsLine = "";
+            State.Warning = "";
+            State.Label = State.Reason = State.Description = "";
+            State.Design = State.Designs = State.Ramps = State.Bridges = State.Levels = 0;
+            State.CanBuild = false;
+        }
+
+        /// <summary>The design on show, into the panel's state.</summary>
+        private void ShowDesign()
+        {
+            var shown = ShownPlan;
+            bool buildable = shown != null && shown.Buildable && designs.Count > 0;
+            State.Label = buildable ? shown.Label : "";
+            State.Reason = buildable ? shown.Reason : "";
+            State.Description = buildable ? shown.Description : "";
+            State.Design = buildable ? designIndex + 1 : 0;
+            State.Designs = designs.Count;
+            if (buildable)
+            {
+                var (ramps, bridges, levels) = InterchangeArchitect.Build.BuildChecks.Count(shown);
+                State.Ramps = ramps;
+                State.Bridges = bridges;
+                State.Levels = levels;
+            }
+            else State.Ramps = State.Bridges = State.Levels = 0;
+            State.CanBuild = buildable && State.Stage == ToolStage.Planned;
+            Touch();
         }
 
         protected override void OnGamePreload(Purpose purpose, GameMode mode)
@@ -479,9 +568,13 @@ namespace InterchangeArchitect.Tool
                 areaClosed = false;
                 dragging = -1;
                 Plan = null;
+                PlannedRequest = null;
+                designs.Clear();
+                designIndex = 0;
                 Snapshot = null;
                 PlannedSnapshot = null;
                 ClearPlanState();
+                ResetBuild();
                 State.Stage = ToolStage.Closed;
                 rightClick.Reset();
                 Touch();

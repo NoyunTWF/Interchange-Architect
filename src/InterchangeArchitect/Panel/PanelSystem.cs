@@ -5,8 +5,8 @@
 // its inputs changed (version stamps) and pushed only when the JSON actually differs
 // (ValueBinding compares) — not ~100 bindings per frame like GRG.
 // Adapted from Placemaker (jackwrichards, GPL-3.0). Modified by TevBenji, 2026-11: one Interchange Architect state value with the
-// area and its open road ends, and the panel's place and fold saved without touching the plan; by way of Stepped Streets and
-// Footbridge Builder.
+// area, its open road ends, the design on show, the build and its report, the plan settings (each change plans again), and the
+// panel's place and fold saved without touching the plan; by way of Stepped Streets and Footbridge Builder.
 using System;
 using System.Globalization;
 using System.Text;
@@ -39,6 +39,21 @@ namespace InterchangeArchitect.Panel
                 Trigger("close", () => _tool.Close());
                 Trigger("clearArea", () => _tool.ClearArea());
                 Trigger("undo", () => _tool.Undo());
+                Trigger("build", () => _tool.Build());
+                Trigger("removeLast", () => _tool.RemoveLast());
+                Trigger("nextDesign", () => _tool.NextDesign());
+                // Plan settings: clamped here, saved, then the tool plans again with them.
+                Trigger<string>("setPriority", name =>
+                {
+                    if (!Enum.TryParse(name ?? "", false, out Core.Priority priority) || !Enum.IsDefined(typeof(Core.Priority), priority)) return;
+                    SavePlanSetting(settings => settings.Priority = priority);
+                });
+                Trigger<double>("setSize", value =>
+                {
+                    if (double.IsNaN(value) || double.IsInfinity(value)) return;
+                    SavePlanSetting(settings => settings.Size = (float)Math.Max(0, Math.Min(1, Math.Round(value * 10) / 10)));
+                });
+                Trigger<bool>("setShapeGround", value => SavePlanSetting(settings => settings.ShapeGround = value));
                 AddBinding(new TriggerBinding<double, double>(Group, "setPanelPlace", (x, y) => Safe("setPanelPlace", () => SavePanel(settings =>
                 {
                     if (double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(y) || double.IsInfinity(y)) return;
@@ -71,6 +86,16 @@ namespace InterchangeArchitect.Panel
         {
             try { action(); }
             catch (Exception exception) { Mod.Logger.Error(exception, "Interchange Architect: panel trigger '" + name + "' failed"); }
+        }
+
+        private void SavePlanSetting(Action<InterchangeSettings> write)
+        {
+            var settings = Mod.Settings;
+            if (settings == null) return;
+            string before = settings.PlanSignature();
+            write(settings);
+            settings.ApplyAndSave();
+            if (settings.PlanSignature() != before) _tool.SettingsChanged();
         }
 
         // The panel's place and fold: saved like a setting, but no plan depends on them.
@@ -115,6 +140,9 @@ namespace InterchangeArchitect.Panel
             var json = new StringBuilder("{\"panelX\":").Append(Number(settings.PanelX));
             json.Append(",\"panelY\":").Append(Number(settings.PanelY));
             json.Append(",\"panelCollapsed\":").Append(settings.PanelCollapsed ? "true" : "false");
+            json.Append(",\"priority\":"); String(json, settings.Priority.ToString());
+            json.Append(",\"size\":").Append(Number(settings.Size));
+            json.Append(",\"shapeGround\":").Append(settings.ShapeGround ? "true" : "false");
             return json.Append('}').ToString();
         }
 
@@ -126,16 +154,37 @@ namespace InterchangeArchitect.Panel
             json.Append(",\"areaClosed\":").Append(state.AreaClosed ? "true" : "false");
             json.Append(",\"areaSquareMetres\":").Append(Number(state.AreaSquareMetres));
             json.Append(",\"openEnds\":").Append(Integer(state.OpenEnds));
+            json.Append(",\"endsLine\":"); String(json, state.EndsLine);
             json.Append(",\"summary\":"); String(json, state.Summary);
-            json.Append(",\"messages\":[");
-            var messages = state.Messages ?? Array.Empty<string>();
-            for (int index = 0; index < messages.Length; index++)
+            json.Append(",\"label\":"); String(json, state.Label);
+            json.Append(",\"reason\":"); String(json, state.Reason);
+            json.Append(",\"description\":"); String(json, state.Description);
+            json.Append(",\"design\":").Append(Integer(state.Design));
+            json.Append(",\"designs\":").Append(Integer(state.Designs));
+            json.Append(",\"ramps\":").Append(Integer(state.Ramps));
+            json.Append(",\"bridges\":").Append(Integer(state.Bridges));
+            json.Append(",\"levels\":").Append(Integer(state.Levels));
+            json.Append(",\"progress\":").Append(Number(state.Progress));
+            json.Append(",\"canBuild\":").Append(state.CanBuild ? "true" : "false");
+            json.Append(",\"canRemove\":").Append(state.CanRemove ? "true" : "false");
+            json.Append(",\"removeSummary\":"); String(json, state.RemoveSummary);
+            json.Append(",\"warning\":"); String(json, state.Warning);
+            json.Append(",\"report\":"); Strings(json, state.Report);
+            json.Append(",\"messages\":"); Strings(json, state.Messages);
+            json.Append(",\"discord\":").Append(InterchangeSettings.DiscordAddress.Length > 0 ? "true" : "false");
+            return json.Append(",\"settings\":").Append(settingsJson).Append('}').ToString();
+        }
+
+        private static void Strings(StringBuilder json, string[] values)
+        {
+            json.Append('[');
+            var list = values ?? Array.Empty<string>();
+            for (int index = 0; index < list.Length; index++)
             {
                 if (index > 0) json.Append(',');
-                String(json, messages[index]);
+                String(json, list[index]);
             }
-            json.Append("],\"discord\":").Append(InterchangeSettings.DiscordAddress.Length > 0 ? "true" : "false");
-            return json.Append(",\"settings\":").Append(settingsJson).Append('}').ToString();
+            json.Append(']');
         }
 
         private static string Integer(int value) => value.ToString(CultureInfo.InvariantCulture);

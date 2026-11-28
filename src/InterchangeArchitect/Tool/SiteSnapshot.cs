@@ -7,9 +7,11 @@ using Colossal.Mathematics;
 using Game.City;
 using Game.Common;
 using Game.Net;
+using Transform = Game.Objects.Transform;
 using Game.Prefabs;
 using Game.Simulation;
 using Game.Tools;
+using InterchangeArchitect.Build;
 using InterchangeArchitect.Core;
 using Unity.Collections;
 using Unity.Entities;
@@ -18,18 +20,34 @@ using Unity.Mathematics;
 namespace InterchangeArchitect.Tool
 {
     /// <summary>
-    /// The roads of the drawn area, copied on the main thread: ECS and the terrain are main-thread only, and the planner runs on
-    /// a worker. Immutable once taken.
+    /// The roads, ground and obstacles of the drawn area, copied on the main thread: ECS and the terrain are main-thread only,
+    /// and the planner runs on a worker. Immutable once taken.
     /// </summary>
     internal sealed class SiteSnapshot
     {
+        // The planner grades up to its corridors' banks and keeps ramps clear of what stands just outside the area.
+        private const float Margin = 150f;
+        // The planner grades on a 4 m grid; the same grid here keeps its "original" ground the game's own.
+        private const float GroundCell = 4f;
+        private const int MostGroundSamples = 300000;
+        private const float WaterCell = 16f;
+
         public readonly OpenEnd[] Ends;
+
+        /// <summary>Each end's road prefab entity, by index: what a build uses, since Road Builder renames its roads on edit.</summary>
+        public readonly Entity[] EndPrefabs;
+
         public readonly bool LeftHandTraffic;
+        public readonly HeightGrid Terrain;
+        public readonly Obstacle[] Obstacles;
 
         /// <summary>Road edges reaching into the area's box.</summary>
         public readonly int RoadEdges;
 
-        /// <summary>Changes when a road reaching into the area is added, removed, moved or replaced.</summary>
+        /// <summary>Open ends whose node carries the Traffic mod's own lane connections or priorities, which a join resets.</summary>
+        public readonly int CustomisedEnds;
+
+        /// <summary>Changes when a road reaching into the area is added, removed, moved, replaced or changes prefab.</summary>
         public readonly long Fingerprint;
 
         private SiteSnapshot(EntityManager entities, World world, float2[] boundary)
@@ -38,7 +56,8 @@ namespace InterchangeArchitect.Tool
             var prefabs = world.GetOrCreateSystemManaged<PrefabSystem>();
             var heights = world.GetOrCreateSystemManaged<TerrainSystem>().GetHeightData();
             LeftHandTraffic = world.GetOrCreateSystemManaged<CityConfigurationSystem>().leftHandTraffic;
-            var ends = new List<OpenEnd>();
+            var ends = new List<(OpenEnd End, Entity Prefab)>();
+            var roads = new List<(Entity Edge, Bezier4x3 Curve)>();
             long fingerprint = 17;
             // A building's own roads (an Owner) belong to the building, not to the network the player drew.
             using (var query = entities.CreateEntityQuery(new EntityQueryDesc
@@ -52,23 +71,37 @@ namespace InterchangeArchitect.Tool
                 {
                     var curve = entities.GetComponentData<Curve>(edge).m_Bezier;
                     var box = MathUtils.Bounds(curve);
+                    if (math.any(box.max.xz < low - Margin) || math.any(box.min.xz > high + Margin)) continue;
+                    roads.Add((edge, curve));
                     if (math.any(box.max.xz < low) || math.any(box.min.xz > high)) continue;
                     RoadEdges++;
-                    // A sum, so the order the game lists its edges in doesn't change it.
+                    var prefabRef = entities.GetComponentData<PrefabRef>(edge);
+                    // A sum, so the order the game lists its edges in doesn't change it; the prefab, because Road Builder can
+                    // swap a road's prefab under the same edge.
                     fingerprint += math.hash(new int4((int2)math.round(curve.a.xz), (int2)math.round(curve.d.xz)))
-                        + (long)math.hash(new int2(edge.Index, edge.Version)) * 31;
+                        + (long)math.hash(new int2(edge.Index, edge.Version)) * 31 + (long)math.hash(new int2(prefabRef.m_Prefab.Index, prefabRef.m_Prefab.Version)) * 7;
                     var nodes = entities.GetComponentData<Edge>(edge);
                     foreach (bool atStart in new[] { true, false })
                     {
                         var end = OpenEndAt(entities, prefabs, ref heights, boundary, edge, curve, atStart ? nodes.m_Start : nodes.m_End, atStart);
-                        if (end != null) ends.Add(end);
+                        if (end != null) ends.Add((end, prefabRef.m_Prefab));
                     }
                 }
             // By place, so the planner sees the same list whatever order the game keeps its entities in.
-            ends.Sort((first, second) => first.Position.x != second.Position.x ? first.Position.x.CompareTo(second.Position.x)
-                : first.Position.z.CompareTo(second.Position.z));
-            Ends = ends.ToArray();
+            ends.Sort((first, second) => first.End.Position.x != second.End.Position.x ? first.End.Position.x.CompareTo(second.End.Position.x)
+                : first.End.Position.z.CompareTo(second.End.Position.z));
+            Ends = new OpenEnd[ends.Count];
+            EndPrefabs = new Entity[ends.Count];
+            for (int index = 0; index < ends.Count; index++) { Ends[index] = ends[index].End; EndPrefabs[index] = ends[index].Prefab; }
             Fingerprint = fingerprint;
+            CustomisedEnds = TrafficModCheck.CustomisedNodes(entities, Ends);
+
+            Terrain = Ground(ref heights, low - Margin, high + Margin);
+            var obstacles = new List<Obstacle>();
+            RoadObstacles(entities, roads, obstacles);
+            Buildings(entities, low - Margin, high + Margin, obstacles);
+            Water(world, low - Margin, high + Margin, obstacles);
+            Obstacles = obstacles.ToArray();
         }
 
         internal static SiteSnapshot Capture(EntityManager entities, World world, float2[] boundary)
@@ -151,6 +184,134 @@ namespace InterchangeArchitect.Tool
             MathUtils.Distance(edgeCurve.xz, point.xz, out float t);
             float2 along = math.normalizesafe(MathUtils.Tangent(edgeCurve, t).xz);
             return math.dot(point.xz - MathUtils.Position(edgeCurve, t).xz, new float2(along.y, -along.x));
+        }
+
+        // ── ground and obstacles ──
+
+        private static HeightGrid Ground(ref TerrainHeightData heights, float2 low, float2 high)
+        {
+            float cell = GroundCell;
+            while ((math.ceil((high.x - low.x) / cell) + 1) * (math.ceil((high.y - low.y) / cell) + 1) > MostGroundSamples) cell *= 1.25f;
+            var grid = new HeightGrid
+            {
+                Origin = low, Cell = cell,
+                Columns = (int)math.ceil((high.x - low.x) / cell) + 1,
+                Rows = (int)math.ceil((high.y - low.y) / cell) + 1,
+            };
+            grid.Heights = new float[grid.Columns * grid.Rows];
+            for (int row = 0; row < grid.Rows; row++)
+                for (int column = 0; column < grid.Columns; column++)
+                {
+                    float2 point = low + new float2(column, row) * cell;
+                    float height = TerrainUtils.SampleHeight(ref heights, new float3(point.x, 0f, point.y));
+                    grid.Heights[row * grid.Columns + column] = math.isfinite(height) ? height : 0f;
+                }
+            return grid;
+        }
+
+        /// <summary>
+        /// Every road and track round the area but the open ends' own roads (followed out from each end until they leave the box
+        /// or branch): the planner crosses the others only by bridge.
+        /// </summary>
+        private void RoadObstacles(EntityManager entities, List<(Entity Edge, Bezier4x3 Curve)> roads, List<Obstacle> obstacles)
+        {
+            var own = new HashSet<Entity>();
+            var inBox = new HashSet<Entity>();
+            foreach (var road in roads) inBox.Add(road.Edge);
+            foreach (var end in Ends)
+            {
+                var edge = Unpack(end.Edge);
+                var node = Unpack(end.Node);
+                while (edge != Entity.Null && inBox.Contains(edge) && own.Add(edge))
+                {
+                    var ends = entities.GetComponentData<Edge>(edge);
+                    node = ends.m_Start == node ? ends.m_End : ends.m_Start;
+                    var next = Entity.Null;
+                    int others = 0;
+                    if (entities.HasBuffer<ConnectedEdge>(node))
+                        foreach (var connected in entities.GetBuffer<ConnectedEdge>(node, true))
+                            if (connected.m_Edge != edge) { others++; next = connected.m_Edge; }
+                    edge = others == 1 ? next : Entity.Null;
+                }
+            }
+            foreach (var (edge, curve) in roads)
+                if (!own.Contains(edge)) obstacles.Add(Line(entities, edge, curve, ObstacleKind.Road));
+            // Tracks: anything the planner must bridge too.
+            float2 low = Terrain.Origin, high = Terrain.Origin + new float2(Terrain.Columns - 1, Terrain.Rows - 1) * Terrain.Cell;
+            using (var query = entities.CreateEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>(), ComponentType.ReadOnly<Composition>() },
+                Any = new[] { ComponentType.ReadOnly<TrainTrack>(), ComponentType.ReadOnly<TramTrack>(), ComponentType.ReadOnly<SubwayTrack>() },
+                None = new[] { ComponentType.ReadOnly<Road>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() },
+            }))
+            using (var tracks = query.ToEntityArray(Allocator.Temp))
+                foreach (var track in tracks)
+                {
+                    var curve = entities.GetComponentData<Curve>(track).m_Bezier;
+                    var box = MathUtils.Bounds(curve);
+                    if (math.any(box.max.xz < low) || math.any(box.min.xz > high)) continue;
+                    obstacles.Add(Line(entities, track, curve, ObstacleKind.Rail));
+                }
+        }
+
+        private static Obstacle Line(EntityManager entities, Entity edge, Bezier4x3 curve, ObstacleKind kind)
+        {
+            int steps = math.clamp((int)math.ceil(MathUtils.Length(curve) / 8f), 2, 32);
+            var points = new float3[steps + 1];
+            for (int step = 0; step <= steps; step++) points[step] = MathUtils.Position(curve, step / (float)steps);
+            var composition = entities.GetComponentData<Composition>(edge).m_Edge;
+            float width = entities.HasComponent<NetCompositionData>(composition) ? entities.GetComponentData<NetCompositionData>(composition).m_Width : 8f;
+            return new Obstacle { Kind = kind, Points = points, HalfWidth = width * 0.5f };
+        }
+
+        private static void Buildings(EntityManager entities, float2 low, float2 high, List<Obstacle> obstacles)
+        {
+            using (var query = entities.CreateEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Game.Buildings.Building>(), ComponentType.ReadOnly<Transform>(), ComponentType.ReadOnly<PrefabRef>() },
+                None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() },
+            }))
+            using (var buildings = query.ToEntityArray(Allocator.Temp))
+                foreach (var building in buildings)
+                {
+                    var transform = entities.GetComponentData<Transform>(building);
+                    if (math.any(transform.m_Position.xz < low) || math.any(transform.m_Position.xz > high)) continue;
+                    var prefab = entities.GetComponentData<PrefabRef>(building).m_Prefab;
+                    if (!entities.HasComponent<ObjectGeometryData>(prefab)) continue;
+                    var bounds = entities.GetComponentData<ObjectGeometryData>(prefab).m_Bounds;
+                    var outline = new float3[4];
+                    var corners = new[] { bounds.min.xz, new float2(bounds.max.x, bounds.min.z), bounds.max.xz, new float2(bounds.min.x, bounds.max.z) };
+                    for (int index = 0; index < 4; index++)
+                        outline[index] = transform.m_Position + math.rotate(transform.m_Rotation, new float3(corners[index].x, 0f, corners[index].y));
+                    obstacles.Add(new Obstacle
+                    {
+                        Kind = ObstacleKind.Building, Points = outline,
+                        Homes = entities.HasComponent<Game.Buildings.ResidentialProperty>(building),
+                    });
+                }
+        }
+
+        /// <summary>Water as strips of the cells it covers, merged along each row.</summary>
+        private static void Water(World world, float2 low, float2 high, List<Obstacle> obstacles)
+        {
+            var water = world.GetOrCreateSystemManaged<WaterSystem>().GetSurfacesData(out var dependencies);
+            dependencies.Complete();
+            for (float z = low.y; z < high.y; z += WaterCell)
+            {
+                float start = float.NaN;
+                for (float x = low.x; x <= high.x + WaterCell * 0.5f; x += WaterCell)
+                {
+                    bool wet = x <= high.x && WaterUtils.SampleDepth(ref water, new float3(x + WaterCell * 0.5f, 0f, z + WaterCell * 0.5f)) > 0.2f;
+                    if (wet && float.IsNaN(start)) start = x;
+                    if (wet || float.IsNaN(start)) continue;
+                    obstacles.Add(new Obstacle
+                    {
+                        Kind = ObstacleKind.Water,
+                        Points = new[] { new float3(start, 0f, z), new float3(x, 0f, z), new float3(x, 0f, z + WaterCell), new float3(start, 0f, z + WaterCell) },
+                    });
+                    start = float.NaN;
+                }
+            }
         }
 
         public static long Pack(Entity entity) => ((long)entity.Version << 32) | (uint)entity.Index;

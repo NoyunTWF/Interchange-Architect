@@ -12,8 +12,10 @@ async function stateModule() {
 }
 
 const CLOSED = {
-    stage: "Closed", corners: 0, areaClosed: false, areaSquareMetres: 0, openEnds: 0, summary: "", messages: [], discord: false,
-    settings: { panelX: -1, panelY: -1, panelCollapsed: false },
+    stage: "Closed", corners: 0, areaClosed: false, areaSquareMetres: 0, openEnds: 0, endsLine: "", summary: "", label: "",
+    reason: "", description: "", design: 0, designs: 0, ramps: 0, bridges: 0, levels: 0, progress: 0, canBuild: false,
+    canRemove: false, removeSummary: "", report: [], warning: "", messages: [], discord: false,
+    settings: { panelX: -1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true },
 };
 
 test("missing, broken or non-object state reads as a closed tool with the defaults", async () => {
@@ -21,11 +23,12 @@ test("missing, broken or non-object state reads as a closed tool with the defaul
     for (const value of [null, undefined, "", "{", "null", "[]", 12, true]) assert.deepEqual(readState(value), CLOSED);
 });
 
-test("an unknown stage reads as closed, and a known one from a JSON string is kept", async () => {
+test("an unknown stage reads as closed, and every known one from a JSON string is kept", async () => {
     const { readState } = await stateModule();
     assert.equal(readState({ stage: "Hovering" }).stage, "Closed");
     assert.equal(readState({ stage: 3 }).stage, "Closed");
-    assert.equal(readState('{"stage":"Planning"}').stage, "Planning");
+    for (const stage of ["Closed", "Drawing", "Planning", "Planned", "Building", "Built", "Failed"])
+        assert.equal(readState(`{"stage":"${stage}"}`).stage, stage);
 });
 
 test("fields of the wrong type fall back, and numbers are clamped and whole where they count", async () => {
@@ -41,7 +44,52 @@ test("fields of the wrong type fall back, and numbers are clamped and whole wher
     assert.equal(state.summary, "");
     assert.deepEqual(state.messages, ["a", "b"]);
     assert.equal(state.discord, false);
-    assert.deepEqual(state.settings, { panelX: 1, panelY: -1, panelCollapsed: false });
+    assert.deepEqual(state.settings, { panelX: 1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true });
+});
+
+test("the design, build and removal fields are read, clamped and fall back by type", async () => {
+    const { readState } = await stateModule();
+    const good = readState(JSON.stringify({
+        stage: "Planned", endsLine: "4 open ends: two highways crossing at 72°", label: "Trumpet B", reason: "Cheapest for this angle",
+        description: "one loop, 2 levels", design: 2, designs: 4, ramps: 6, bridges: 3, levels: 2, progress: 0.4, canBuild: true,
+        canRemove: true, removeSummary: "14 pieces and the ground", report: ["Built: 14 ramps", 7], warning: "Traffic lanes lost",
+    }));
+    assert.equal(good.endsLine, "4 open ends: two highways crossing at 72°");
+    assert.equal(good.label, "Trumpet B");
+    assert.equal(good.reason, "Cheapest for this angle");
+    assert.equal(good.description, "one loop, 2 levels");
+    assert.deepEqual([good.design, good.designs, good.ramps, good.bridges, good.levels], [2, 4, 6, 3, 2]);
+    assert.equal(good.progress, 0.4);
+    assert.equal(good.canBuild, true);
+    assert.equal(good.canRemove, true);
+    assert.equal(good.removeSummary, "14 pieces and the ground");
+    assert.deepEqual(good.report, ["Built: 14 ramps"]);
+    assert.equal(good.warning, "Traffic lanes lost");
+
+    const bad = readState({
+        endsLine: 4, label: null, reason: [], description: {}, design: 2.6, designs: 5000, ramps: -3, bridges: "2", levels: 1e9,
+        progress: 7, canBuild: "true", canRemove: 1, removeSummary: false, report: "Built", warning: 0,
+    });
+    assert.deepEqual([bad.endsLine, bad.label, bad.reason, bad.description, bad.removeSummary, bad.warning], ["", "", "", "", "", ""]);
+    assert.deepEqual([bad.design, bad.designs, bad.ramps, bad.bridges, bad.levels], [3, 1000, 0, 0, 10000]);
+    assert.equal(bad.progress, 1);
+    assert.equal(bad.canBuild, false);
+    assert.equal(bad.canRemove, false);
+    assert.deepEqual(bad.report, []);
+    assert.equal(readState({ progress: -1 }).progress, 0);
+});
+
+test("the settings: a known priority is kept, anything else is Balanced; size is clamped to 0..1", async () => {
+    const { readState, PRIORITIES } = await stateModule();
+    for (const { id } of PRIORITIES) assert.equal(readState({ settings: { priority: id } }).settings.priority, id);
+    for (const priority of ["Fastest", "balanced", 3, null]) assert.equal(readState({ settings: { priority } }).settings.priority, "Balanced");
+    assert.equal(readState({ settings: { size: 0.25 } }).settings.size, 0.25);
+    assert.equal(readState({ settings: { size: -2 } }).settings.size, 0);
+    assert.equal(readState({ settings: { size: 3 } }).settings.size, 1);
+    assert.equal(readState({ settings: { size: "big" } }).settings.size, 0.5);
+    assert.equal(readState({ settings: { shapeGround: false } }).settings.shapeGround, false);
+    assert.equal(readState({ settings: { shapeGround: "no" } }).settings.shapeGround, true);
+    assert.equal(PRIORITIES.length, 10);
 });
 
 test("the status line follows the drawing, then the tool's own summary", async () => {
@@ -50,8 +98,31 @@ test("the status line follows the drawing, then the tool's own summary", async (
     assert.equal(statusLine(readState({ stage: "Drawing", corners: 2 })), "Click the first corner to close the area");
     assert.equal(statusLine(readState({ stage: "Drawing", corners: 4, areaClosed: true, summary: "4 open road ends, 5 ways through." })),
         "4 open road ends, 5 ways through.");
-    assert.equal(statusLine(readState({ stage: "Planning", corners: 4, areaClosed: true })), "Reading the area...");
+    assert.equal(statusLine(readState({ stage: "Planning", corners: 4, areaClosed: true })), "Designing the interchange...");
+    assert.equal(statusLine(readState({ stage: "Building" })), "Building...");
+    assert.equal(statusLine(readState({ stage: "Building", summary: "Building the roads..." })), "Building the roads...");
+    assert.equal(statusLine(readState({ stage: "Built" })), "Built");
+    assert.equal(statusLine(readState({ stage: "Built", summary: "Built: 14 ramps, 6 bridges, 3 levels" })), "Built: 14 ramps, 6 bridges, 3 levels");
     assert.equal(statusLine(readState({ stage: "Closed" })), "");
+});
+
+test("the design counter, the priority stepper and the size words", async () => {
+    const { designLine, priorityInfo, stepPriority, sizeLine } = await stateModule();
+    assert.equal(designLine(1, 4), "1 of 4");
+    assert.equal(designLine(0, 4), "");
+    assert.equal(designLine(1, 0), "");
+    assert.equal(designLine(9, 4), "4 of 4");
+    assert.equal(priorityInfo("LowProfile").label, "Low profile");
+    assert.equal(priorityInfo("nonsense").id, "Balanced");
+    assert.equal(stepPriority("Balanced", 1), "TrafficFlow");
+    assert.equal(stepPriority("Balanced", -1), "Safety");
+    assert.equal(stepPriority("Safety", 1), "Balanced");
+    assert.equal(stepPriority("nonsense", 1), "TrafficFlow");
+    assert.equal(sizeLine(0), "Compact");
+    assert.equal(sizeLine(1), "Realistic");
+    assert.equal(sizeLine(0.5), "Middle");
+    assert.equal(sizeLine(0.3), "Nearer compact");
+    assert.equal(sizeLine(0.8), "Nearer realistic");
 });
 
 test("a moved panel stays fully on screen, and a saved place survives a new resolution", async () => {

@@ -24,15 +24,27 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 
 | Field | Type | Meaning |
 |---|---|---|
-| `stage` | string | `Closed`, `Drawing`, `Planning`, `Planned` or `Failed` |
+| `stage` | string | `Closed`, `Drawing`, `Planning`, `Planned`, `Building`, `Built` or `Failed` |
 | `corners` | number | Corners placed, 0-1000 |
 | `areaClosed` | boolean | The area is closed |
 | `areaSquareMetres` | number | The area's size |
 | `openEnds` | number | Open road ends found in the area, 0-10000 |
-| `summary` | string | The planner's result in plain words |
+| `endsLine` | string | What the ends make, e.g. "4 open ends: two highways crossing at 72°" |
+| `summary` | string | The tool's result in plain words (the status line once the area is closed) |
+| `label` | string | The shown design's nearest named type, e.g. "Trumpet B" |
+| `reason` | string | One line: why this design |
+| `description` | string | What the design is made of |
+| `design`, `designs` | number | The shown design (1-based, 0 = none) and how many Next design cycles through, 0-1000 |
+| `ramps`, `bridges`, `levels` | number | The shown design's counts, 0-10000 |
+| `progress` | number | 0-1 while building |
+| `canBuild` | boolean | Build would start |
+| `canRemove` | boolean | There is a last interchange to remove |
+| `removeSummary` | string | What Remove last interchange would take away |
+| `report` | string[] | The last build's or removal's report, in plain words |
+| `warning` | string | One warning shown apart (e.g. Traffic mod lane connections); empty when none |
 | `messages` | string[] | Things the player should know |
 | `discord` | boolean | A Discord link is set, so its buttons show |
-| `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, below 0 for its usual place), `panelCollapsed` |
+| `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, -1-1, below 0 for its usual place), `panelCollapsed`; `priority` (one of `Balanced`, `TrafficFlow`, `Looks`, `Compact`, `Cheapest`, `LowProfile`, `Quiet`, `FitsTheLand`, `RoomToGrow`, `Safety`; anything else reads as `Balanced`), `size` (0 Compact to 1 Realistic, 0.5 by default), `shapeGround` (true by default) |
 
 | Trigger | Argument | Does |
 |---|---|---|
@@ -40,6 +52,12 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `close` | none | Closes the tool |
 | `clearArea` | none | Clears the area (Ctrl+Z brings it back) |
 | `undo` | none | Undoes the last change to the area |
+| `build` | none | Builds the shown design |
+| `removeLast` | none | Removes the last interchange built |
+| `nextDesign` | none | Shows the next design, back to the first after the last |
+| `setPriority` | string | One of the ten priority names; re-plans |
+| `setSize` | number | 0-1 in steps of 0.1, sent once when a drag ends; re-plans |
+| `setShapeGround` | boolean | Shape the ground on or off; re-plans |
 | `setPanelPlace` | number, number | Saves the panel's place; below 0 puts it back |
 | `setPanelCollapsed` | boolean | Folds or unfolds the panel |
 | `openLink` | `bug` or `discord` | Opens that link; any other key does nothing |
