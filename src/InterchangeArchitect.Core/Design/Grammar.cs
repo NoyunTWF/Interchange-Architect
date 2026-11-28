@@ -619,7 +619,8 @@ namespace InterchangeArchitect.Core.Design
                         if (mainOut[movement.To] == strand) loopOn = true;
                     }
                     if (!(loopOff && loopOn)) continue;
-                    float at = context.Middle[strand.Id], reach = near + 2.5f * standards.LoopRadius + standards.ExitLead;
+                    // Far enough out that the loops leave and join it a nose spacing from its own ends.
+                    float at = context.Middle[strand.Id], reach = near + 2.5f * standards.LoopRadius + standards.ExitLead + standards.SpacingSame;
                     var collector = new RampSpec
                     {
                         Name = "a collector road", Form = RampForm.Collector, Role = Role.Collector, Radius = standards.ConnectorRadius * 2f,
@@ -822,7 +823,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Turns a shared-terminal anchor into its node once the first ramp has placed it.</summary>
-        private static void Resolve(Layout layout, Strand crossroad, Anchor anchor, bool start)
+        internal static void Resolve(Layout layout, Strand crossroad, Anchor anchor, bool start)
         {
             if (anchor.Kind != AnchorKind.Terminal || anchor.Share < 0 || !layout.ShareNodes.TryGetValue(anchor.Share, out int node)) return;
             float2 road = Plan.Direction(crossroad.Path.AngleAt(layout.Nodes[node].HostStation));
@@ -834,7 +835,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Where one road's path crosses another's: stations on each.</summary>
-        private static bool Crossing(Strand a, Strand b, out float stationA, out float stationB)
+        internal static bool Crossing(Strand a, Strand b, out float stationA, out float stationB)
         {
             stationA = stationB = 0f;
             for (int i = 0; i + 1 < a.Points.Length; i++)

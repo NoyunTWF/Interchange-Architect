@@ -51,6 +51,12 @@ namespace InterchangeArchitect.Core.Design
     {
         private const int ExhaustiveDecisions = 8;
 
+        /// <summary>The road whose profile last failed to fit on this thread (a network leaves out its link).</summary>
+        [ThreadStatic] internal static int FailedStrand;
+
+        /// <summary>Tests' window into profiles that didn't fit (filled only while <see cref="Layout.Diagnose"/> is on).</summary>
+        internal static readonly List<string> Failures = new List<string>();
+
         public static List<Crossing> Find(Layout layout)
         {
             var crossings = new List<Crossing>();
@@ -190,8 +196,8 @@ namespace InterchangeArchitect.Core.Design
         {
             // A main line keeps its level for a street or a path too: they go over it (a path over it is a footbridge).
             bool aMain = a.Role == Role.Mainline || a.Role == Role.Collector, bMain = b.Role == Role.Mainline || b.Role == Role.Collector;
-            if (aMain && (b.Role == Role.Street || b.Role == Role.Path)) { aOver = false; return true; }
-            if (bMain && (a.Role == Role.Street || a.Role == Role.Path)) { aOver = true; return true; }
+            if (aMain && (b.Role == Role.Street || b.Role == Role.Path || b.Role == Role.Ring)) { aOver = false; return true; }
+            if (bMain && (a.Role == Role.Street || a.Role == Role.Path || a.Role == Role.Ring)) { aOver = true; return true; }
             // Tracks, streets and paths anywhere else: whichever the cost prefers (a track climbs far at its grade, so it
             // mostly stays down).
             if (IsNetwork(a.Role) || IsNetwork(b.Role)) { aOver = false; return false; }
@@ -202,7 +208,7 @@ namespace InterchangeArchitect.Core.Design
             return aThrough != bThrough && (a.Role == Role.Mainline || b.Role == Role.Mainline || a.Role == Role.Collector || b.Role == Role.Collector);
         }
 
-        private static bool IsNetwork(Role role) => role == Role.Street || role == Role.Path || role == Role.Track;
+        private static bool IsNetwork(Role role) => role == Role.Street || role == Role.Path || role == Role.Track || role == Role.Ring;
 
         private static void Orient(Layout layout, List<Crossing> crossings, bool[] choice)
         {
@@ -319,6 +325,20 @@ namespace InterchangeArchitect.Core.Design
             for (int k = count - 2; k >= 0; k--) lower[k] = math.max(lower[k], lower[k + 1] - grade * (stations[k + 1] - stations[k]));
             float start = NodeHeight(layout, strand.StartNode, strand.Id, out bool pinnedStart);
             float end = NodeHeight(layout, strand.EndNode, strand.Id, out bool pinnedEnd);
+            // A road whose crossing stretch reaches back to its node on this one holds that node up too (a single point's ramps
+            // cross the highway right beside it).
+            foreach (var attachment in strand.Attachments)
+                foreach (var other in layout.Strands)
+                {
+                    if (other.Id == strand.Id) continue;
+                    bool starts = other.StartNode == attachment.Node, ends = other.EndNode == attachment.Node;
+                    if (!starts && !ends) continue;
+                    foreach (var (from, to, required) in HeldStretches(layout, other, crossings, true))
+                    {
+                        if (!(starts && from <= 0.01f) && !(ends && to >= other.Path.Length - 0.01f)) continue;
+                        for (int k = 0; k < count; k++) lower[k] = math.max(lower[k], required - grade * math.abs(stations[k] - attachment.Station));
+                    }
+                }
             // A junction another road hosts holds this one at its height there, the grade either way.
             foreach (var attachment in strand.Attachments)
             {
@@ -337,13 +357,20 @@ namespace InterchangeArchitect.Core.Design
                 if (pinnedStart) { lower[k] = math.max(lower[k], start - grade * stations[k]); upper[k] = math.min(upper[k], start + grade * stations[k]); }
                 float toEnd = stations[count - 1] - stations[k];
                 if (pinnedEnd) { lower[k] = math.max(lower[k], end - grade * toEnd); upper[k] = math.min(upper[k], end + grade * toEnd); }
-                if (lower[k] > upper[k] + 0.05f) return false;
+                if (lower[k] > upper[k] + 0.05f)
+                {
+                    FailedStrand = strand.Id;
+                    if (Layout.Diagnose) lock (Failures) Failures.Add($"{strand.Role} {strand.Id} at {stations[k]:0}/{stations[count - 1]:0}: lower {lower[k]:0.0} upper {upper[k]:0.0} start {start:0.0}{(pinnedStart ? "" : "?")} end {end:0.0}{(pinnedEnd ? "" : "?")} grade {grade:0.000}");
+                    return false;
+                }
             }
             var heights = strand.Heights;
             var previous = (float[])heights.Clone();
             for (int k = 0; k < count; k++) heights[k] = math.clamp(strand.Original[k], lower[k], math.max(lower[k], upper[k]));
             if (pinnedStart) heights[0] = start;
             if (pinnedEnd) heights[count - 1] = end;
+            // A closed road (a ring) meets itself: both ends at the start's height.
+            if (strand.StartNode == strand.EndNode) heights[count - 1] = heights[0];
             // Limit the grade between neighbours both ways; the bounds above are themselves within the grade, so this stays inside them.
             for (int pass = 0; pass < 6; pass++)
             {
@@ -465,8 +492,15 @@ namespace InterchangeArchitect.Core.Design
             stretches.Sort((x, y) => x.From.CompareTo(y.From));
             // A through road doesn't dip between bridges this close: its vertical curves need longer, and the dip reads as a
             // roller coaster.
-            bool through = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Collector;
+            bool through = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Collector || strand.Role == Role.Ring;
             float gap = through ? math.max(minimum, ThroughDip) : minimum;
+            // A ring lifted anywhere is lifted all round: one level, as a rotary's deck is.
+            if (strand.Role == Role.Ring)
+            {
+                float most = float.MinValue;
+                foreach (var stretch in stretches) most = math.max(most, stretch.Required);
+                return new List<(float From, float To, float Required)> { (0f, strand.Path.Length, most) };
+            }
             var merged = new List<(float From, float To, float Required)> { stretches[0] };
             for (int i = 1; i < stretches.Count; i++)
             {

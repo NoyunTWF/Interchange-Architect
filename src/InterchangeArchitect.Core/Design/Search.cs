@@ -155,6 +155,9 @@ namespace InterchangeArchitect.Core.Design
                 Levels.MarkBridges(layout, crossings);
                 result.Crossings = crossings;
                 result.Metrics = Score.Measure(layout, crossings, design);
+                // Never more levels than the cap (fewer under Low profile).
+                int most = Standards.MostLevelsFor(site.Request.Priority);
+                if (result.Metrics[(int)Term.Levels] > most) { result.Failure = "it would stack " + (int)result.Metrics[(int)Term.Levels] + " levels (the most is " + most + ")"; return result; }
                 result.Metrics[(int)Term.Safety] += steeper;
                 result.Score = Score.Total(result.Metrics, weights);
             }

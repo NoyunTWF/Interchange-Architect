@@ -87,7 +87,7 @@ namespace InterchangeArchitect.Core.Design
         }
     }
 
-    internal enum AnchorKind { Exit, Entry, Node, Terminal, Branch }
+    internal enum AnchorKind { Exit, Entry, Node, Terminal, Branch, Carriage }
 
     /// <summary>Where a ramp may start or end: a stretch of a road to leave or join, a node already there, or a stretch of crossroad.</summary>
     internal sealed class Anchor
@@ -109,6 +109,11 @@ namespace InterchangeArchitect.Core.Design
         public static Anchor Exit(int host, float from, float to) => new Anchor { Kind = AnchorKind.Exit, Host = host, From = from, To = to };
         public static Anchor Entry(int host, float from, float to) => new Anchor { Kind = AnchorKind.Entry, Host = host, From = from, To = to };
         public static Anchor At(int node, float angle) => new Anchor { Kind = AnchorKind.Node, Node = node, Angle = angle };
+
+        /// <summary>A carriageway's open end: the ramp starts (inbound) or ends (outbound) there, through its approach if it has one.</summary>
+        public static Anchor OpenEnd(Carriageway carriage) => new Anchor { Kind = AnchorKind.Carriage, Carriage = carriage };
+
+        public Carriageway Carriage;
 
         /// <summary>
         /// A branch of a stem's fork (or merge): the movement that crosses the through road carries straight on, the other
@@ -147,6 +152,12 @@ namespace InterchangeArchitect.Core.Design
         public int Movement = -1;
         public Anchor Start, End;
         public float Radius;
+
+        /// <summary>Lanes the ramp carries (0: one, as the grammar's ramps).</summary>
+        public int Lanes;
+
+        /// <summary>What each road it crosses costs, in metres of road (a bridge, and a level more to look at).</summary>
+        public float CrossingCost = 90f;
     }
 
     /// <summary>
@@ -466,6 +477,20 @@ namespace InterchangeArchitect.Core.Design
                     }
                     break;
                 }
+                case AnchorKind.Carriage:
+                {
+                    // Through the two-way road's split where there is one, else straight on from the end for a few metres.
+                    var carriage = anchor.Carriage;
+                    const float straight = 10f;
+                    var lead = carriage.Approach ?? (start ? Path.From(carriage.Node, carriage.Angle).Line(straight)
+                        : Path.From(carriage.Node - Plan.Direction(carriage.Angle) * straight, carriage.Angle).Line(straight));
+                    poses.Add(new Pose
+                    {
+                        NodePoint = carriage.Node, Station = float.NaN, LeadPath = lead, Lead = lead.Length,
+                        Point = start ? lead.EndPoint : lead.StartPoint, Angle = start ? lead.EndAngle : lead.StartAngle,
+                    });
+                    break;
+                }
                 case AnchorKind.Node:
                 {
                     var node = Nodes[anchor.Node];
@@ -562,7 +587,8 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Places a ramp; false (with <see cref="Failure"/> set) when no candidate passes.</summary>
         public Strand Place(RampSpec spec)
         {
-            float halfWidth = Standards.OneWayWidth(1) * 0.5f;
+            int lanes = math.max(1, spec.Lanes);
+            float halfWidth = Standards.OneWayWidth(lanes) * 0.5f;
             bool loop = spec.Form == RampForm.Loop;
             var starts = Poses(spec.Start, true, halfWidth, loop);
             var ends = Poses(spec.End, false, halfWidth, loop);
@@ -633,7 +659,7 @@ namespace InterchangeArchitect.Core.Design
                     continue;
                 }
                 passed++;
-                float cost = candidate.Cost + crossings * CrossingCost;
+                float cost = candidate.Cost + crossings * spec.CrossingCost;
                 if (cost < bestCost) { bestCost = cost; bestPath = path; bestCandidate = c; }
             }
             Placements++;
@@ -644,18 +670,18 @@ namespace InterchangeArchitect.Core.Design
                 var b = ends[candidate.End];
                 int startNode = NodeFor(spec.Start, a, true);
                 int endNode = NodeFor(spec.End, b, false);
-                best = AddStrand(spec.Role, bestPath, startNode, endNode, 1, halfWidth * 2f, OneWayPrefab(1), Strands.Count + 100);
+                best = AddStrand(spec.Role, bestPath, startNode, endNode, lanes, halfWidth * 2f, OneWayPrefab(lanes), Strands.Count + 100);
                 best.LeadStart = a.Lead;
                 best.LeadEnd = b.Lead;
+                // A two-way road's halves part on their own approach: built as Split pieces, never cut.
+                if (spec.Start.Kind == AnchorKind.Carriage && spec.Start.Carriage.Approach != null) best.SplitStart = spec.Start.Carriage.Approach.Length;
+                if (spec.End.Kind == AnchorKind.Carriage && spec.End.Carriage.Approach != null) best.SplitEnd = spec.End.Carriage.Approach.Length;
                 best.Movement = spec.Movement;
                 best.DesignRadius = candidate.Radius;
                 Log.Add(new Placement { Role = spec.Role, Path = bestPath, StartNode = startNode, EndNode = endNode, LeadStart = a.Lead, LeadEnd = b.Lead, Radius = candidate.Radius, Movement = spec.Movement });
             }
             return best;
         }
-
-        /// <summary>A bridge costs about as much as this much more road (guess, to tune with the score).</summary>
-        private const float CrossingCost = 90f;
 
         private static bool KindAllowed(RampForm form, int first, int second)
         {
@@ -701,6 +727,7 @@ namespace InterchangeArchitect.Core.Design
             switch (anchor.Kind)
             {
                 case AnchorKind.Node: case AnchorKind.Branch: return anchor.Node;
+                case AnchorKind.Carriage: return EndNode(anchor.Carriage);
                 case AnchorKind.Exit: return AddNode(NodeKind.Diverge, pose.NodePoint, anchor.Host, pose.Station).Id;
                 case AnchorKind.Entry: return AddNode(NodeKind.Merge, pose.NodePoint, anchor.Host, pose.Station).Id;
                 default:
@@ -824,8 +851,17 @@ namespace InterchangeArchitect.Core.Design
         private bool Spacing(int host, float station, bool exit, bool loop, float lead, int self = -1)
         {
             bool system = Site.Kind != SiteKind.Service4;
-            float piece = Standards.MinimumPiece(Strands[host].Width);
-            foreach (var (other, node, kind) in Strands[host].Attachments)
+            var road = Strands[host];
+            float piece = Standards.MinimumPiece(road.Width);
+            var noses = road.Attachments;
+            // A collector road's own ends are noses on it too: it leaves its main line where it starts and joins it where it ends.
+            if (road.Role == Role.Collector)
+            {
+                noses = new List<(float Station, int Node, NodeKind Kind)>(road.Attachments);
+                noses.Add((0f, road.StartNode, NodeKind.Diverge));
+                noses.Add((road.Path.Length, road.EndNode, NodeKind.Merge));
+            }
+            foreach (var (other, node, kind) in noses)
             {
                 if (node == self) continue;
                 float gap = math.abs(other - station);
