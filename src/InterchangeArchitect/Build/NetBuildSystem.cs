@@ -563,6 +563,10 @@ namespace InterchangeArchitect.Build
                 if (!edge.Mixed) { report.Renewed++; continue; }
                 var middle = edge.Samples[edge.Samples.Count / 2];
                 report.CityRoadsGone.Add($"a road at ({middle.x:0}, {middle.z:0}) partly along the plan that the build can't take back");
+                // What the merge left, for the log: where this edge runs, and each open end's old edge and how far off its line.
+                var ends = EntityManager.GetComponentData<Edge>(edge.Edge);
+                Mod.Logger.Warn($"Interchange Architect roads: unmatched edge from ({edge.Samples[0].x:0.0}, {edge.Samples[0].z:0.0}) to ({edge.Samples[edge.Samples.Count - 1].x:0.0}, {edge.Samples[edge.Samples.Count - 1].z:0.0}), nodes {ends.m_Start}/{ends.m_End}; open ends: "
+                    + string.Join("; ", _openEnds.Select(open => $"node {open.Node} old edge {open.Edge} {(EntityManager.Exists(open.Edge) && !EntityManager.HasComponent<Deleted>(open.Edge) ? "kept" : "gone")} from ({open.Curve.a.x:0.0}, {open.Curve.a.z:0.0}) to ({open.Curve.d.x:0.0}, {open.Curve.d.z:0.0}), nearest sample {edge.Samples.Min(sample => MathUtils.Distance(open.Curve.xz, sample.xz, out _)):0.0} m")));
             }
             foreach (var node in appearedNodes)
             {
