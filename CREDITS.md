@@ -1,0 +1,46 @@
+# Credits
+
+Interchange Architect is made by **[TevBenji](https://github.com/TevBenji)** and released under the
+[GNU General Public License v3.0](LICENSE).
+
+## Projects this mod builds on
+
+| Project | Author | Licence | What it contributed |
+|---|---|---|---|
+| [Placemaker](https://github.com/jackwrichards/placemaker) (commit `e654b32`) | jackwrichards | GPL-3.0 | Net course and delete definitions, the invisible build tool, the road-cull crash guard, the world snapshot pattern, the test runner's new city and camera, and the panel's UI plumbing |
+| ParkManager | tomkpunkt | GPL-3.0 | The net course definition pattern, credited through Placemaker |
+| Grid Road Generator | Ti4goc | GPL-3.0 | Course positions and UI registration patterns, credited through Placemaker |
+| [CS2-NetworkTools](https://github.com/lucarager/CS2-NetworkTools) | Luca Rager | MIT | The lookup of the game's own UI components, credited through Placemaker |
+| [Stepped Streets](https://github.com/TevBenji/Stepped-Streets) | TevBenji | GPL-3.0 | The area tool (drawing, reshaping, undo, the right-click gesture), planning on a worker thread, the preview, the build and removal steps, the settings and the publishing script |
+| [Footbridge Builder](https://github.com/TevBenji/Footbridge-Builder) | TevBenji | GPL-3.0 | Raised pieces (each end's own elevation, forced elevation, the game's own pricing), the panel that moves and folds, the hotkey listener |
+| [Big City Performance](https://github.com/TevBenji/Big-City-Performance) | TevBenji | GPL-3.0 | The crash check, the Options page's Help buttons and the start-up registration that names what failed |
+
+## Adapted files
+
+All from [Placemaker](https://github.com/jackwrichards/placemaker) by jackwrichards, GPL-3.0, commit `e654b32`, by way of
+Stepped Streets and Footbridge Builder.
+
+| File | Adapted from | What changed |
+|---|---|---|
+| `src/InterchangeArchitect/Build/NetBuildSystem.cs` | The net course path of `Game/Build/BuildService.Emit.cs`, including `Elevate` | Any road prefab by name, each end's own elevation and the forced-elevation flags, ends joined to existing nodes, nothing applied when the game refuses a piece, built edges found by their ends |
+| `src/InterchangeArchitect/Build/RemoveBuildSystem.cs` | The delete definitions of `Game/Suite/SuiteFixture.cs` and the clearing in `BuildService.Owner.cs` | A standalone removal of edges and loose nodes, in batches, counting what is gone |
+| `src/InterchangeArchitect/Build/BuildToolSystem.cs` | `Game/Build/BuildToolSystem.cs` and the tool hand-off in `BuildService.cs` | Own activation, one Clear at the start, previous-tool restoration |
+| `src/InterchangeArchitect/Build/TerrainCullGuard.cs` | `Game/Build/TerrainCullGuard.cs` | Copied; namespace and log lines changed |
+| `src/InterchangeArchitect/Panel/PanelSystem.cs` | The JSON binding and trigger pattern of `Game/UI/PlacemakerUISystem.cs` | One state value with the area and its open road ends; the panel's place and fold |
+| `src/InterchangeArchitect/InterchangeArchitect.csproj` | `Placemaker.csproj` | Standalone game references and the UI bundle step |
+| `src/InterchangeArchitect.UI/src/components/ToolbarButton.tsx` | `UI/src/components/ToolbarButton.tsx` | Own icon and toggle; sits beside other mods' buttons without moving them |
+| `src/InterchangeArchitect.UI/src/lib/*` (`vanilla.ts`, `bindings.ts`, `errorBoundary.tsx`, `tips.tsx`), `src/index.tsx`, `types/*.d.ts`, `webpack.config.js`, `tools/css-lint.js`, `tools/css-presence.js` | The matching Placemaker UI files | Trimmed to this mod's panel; credits Grid Road Generator and CS2-NetworkTools |
+
+Every adapted file keeps its original header and adds a line naming its source and what changed:
+`Adapted from Placemaker (jackwrichards, GPL-3.0). Modified by TevBenji, <date>: <changes>.`
+
+## Original work
+
+Original work by TevBenji (2026), GPL-3.0: the open-end reading (`src/InterchangeArchitect/Tool/SiteSnapshot.cs`), the
+planner's starting API and the movements between ends (`src/InterchangeArchitect.Core/`), the tool, preview, settings,
+crash check and panel, and the icon.
+
+## Game data
+
+Cities: Skylines II, its assets and its modding API belong to Colossal Order and Paradox Interactive. Interchange Architect
+is an independent mod and is not made or endorsed by them.

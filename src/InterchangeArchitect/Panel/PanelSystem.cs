@@ -1,0 +1,165 @@
+// Placemaker — UI bindings, exactly as UI/src/contract.ts defines them (group "Placemaker").
+//
+// Each value is a ValueBinding<string> carrying JSON (never string[] — that broke mod load in
+// PLT; RESEARCH-NOTES rule 22). The UI parses it (JSON.parse). The value is rebuilt only when
+// its inputs changed (version stamps) and pushed only when the JSON actually differs
+// (ValueBinding compares) — not ~100 bindings per frame like GRG.
+// Adapted from Placemaker (jackwrichards, GPL-3.0). Modified by TevBenji, 2026-11: one Interchange Architect state value with the
+// area and its open road ends, and the panel's place and fold saved without touching the plan; by way of Stepped Streets and
+// Footbridge Builder.
+using System;
+using System.Globalization;
+using System.Text;
+using Colossal.UI.Binding;
+using Game.UI;
+using InterchangeArchitect.Settings;
+using InterchangeArchitect.Tool;
+using UnityEngine.Scripting;
+
+namespace InterchangeArchitect.Panel
+{
+    public sealed partial class PanelSystem : UISystemBase
+    {
+        private const string Group = "InterchangeArchitect";
+        private InterchangeToolSystem _tool;
+        private ValueBinding<string> _state;
+        private bool _published, _updateFailed;
+        private int _version;
+        private string _settingsJson = "";
+
+        [Preserve]
+        protected override void OnCreate()
+        {
+            try
+            {
+                base.OnCreate();
+                _tool = World.GetOrCreateSystemManaged<InterchangeToolSystem>();
+                AddBinding(_state = new ValueBinding<string>(Group, "state", "{}"));
+                Trigger("toggleTool", () => _tool.Toggle());
+                Trigger("close", () => _tool.Close());
+                Trigger("clearArea", () => _tool.ClearArea());
+                Trigger("undo", () => _tool.Undo());
+                AddBinding(new TriggerBinding<double, double>(Group, "setPanelPlace", (x, y) => Safe("setPanelPlace", () => SavePanel(settings =>
+                {
+                    if (double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(y) || double.IsInfinity(y)) return;
+                    bool usual = x < 0 || y < 0;
+                    settings.PanelX = usual ? -1f : (float)Math.Min(1, x);
+                    settings.PanelY = usual ? -1f : (float)Math.Min(1, y);
+                }))));
+                Trigger<bool>("setPanelCollapsed", value => SavePanel(settings => settings.PanelCollapsed = value));
+                // A key, never an address, so the panel can only open these two.
+                Trigger<string>("openLink", key =>
+                {
+                    string link = key == "bug" ? InterchangeSettings.BugReportAddress : key == "discord" ? InterchangeSettings.DiscordAddress : "";
+                    if (link.Length > 0) UnityEngine.Application.OpenURL(link);
+                });
+            }
+            catch (Exception exception)
+            {
+                Enabled = false;
+                Mod.Logger.Error(exception, "Interchange Architect: panel initialization failed");
+            }
+        }
+
+        private void Trigger(string name, Action action) =>
+            AddBinding(new TriggerBinding(Group, name, () => Safe(name, action)));
+
+        private void Trigger<T>(string name, Action<T> action) =>
+            AddBinding(new TriggerBinding<T>(Group, name, value => Safe(name, () => action(value))));
+
+        private static void Safe(string name, Action action)
+        {
+            try { action(); }
+            catch (Exception exception) { Mod.Logger.Error(exception, "Interchange Architect: panel trigger '" + name + "' failed"); }
+        }
+
+        // The panel's place and fold: saved like a setting, but no plan depends on them.
+        private static void SavePanel(Action<InterchangeSettings> write)
+        {
+            var settings = Mod.Settings;
+            if (settings == null) return;
+            write(settings);
+            settings.ApplyAndSave();
+        }
+
+        [Preserve]
+        protected override void OnUpdate()
+        {
+            try
+            {
+                base.OnUpdate();
+                var settings = Mod.Settings;
+                if (settings == null || _state == null || _tool == null) return;
+                var state = _tool.State;
+                bool current = _published && _version == state.Version;
+                // The panel is hidden while the tool is closed and opening it moves the version, so until then there is nothing to rebuild.
+                if (current && state.Stage == ToolStage.Closed) return;
+                string settingsJson = SettingsJson(settings);
+                if (current && settingsJson == _settingsJson) return;
+                _state.Update(StateJson(state, settingsJson));
+                _version = state.Version;
+                _settingsJson = settingsJson;
+                _published = true;
+                _updateFailed = false;
+            }
+            catch (Exception exception)
+            {
+                // A repeated failure must remain visible in the log without flooding it every frame.
+                if (!_updateFailed) Mod.Logger.Error(exception, "Interchange Architect: panel update failed");
+                _updateFailed = true;
+            }
+        }
+
+        private static string SettingsJson(InterchangeSettings settings)
+        {
+            var json = new StringBuilder("{\"panelX\":").Append(Number(settings.PanelX));
+            json.Append(",\"panelY\":").Append(Number(settings.PanelY));
+            json.Append(",\"panelCollapsed\":").Append(settings.PanelCollapsed ? "true" : "false");
+            return json.Append('}').ToString();
+        }
+
+        private static string StateJson(ToolState state, string settingsJson)
+        {
+            var json = new StringBuilder("{\"stage\":");
+            String(json, state.Stage.ToString());
+            json.Append(",\"corners\":").Append(Integer(state.Corners));
+            json.Append(",\"areaClosed\":").Append(state.AreaClosed ? "true" : "false");
+            json.Append(",\"areaSquareMetres\":").Append(Number(state.AreaSquareMetres));
+            json.Append(",\"openEnds\":").Append(Integer(state.OpenEnds));
+            json.Append(",\"summary\":"); String(json, state.Summary);
+            json.Append(",\"messages\":[");
+            var messages = state.Messages ?? Array.Empty<string>();
+            for (int index = 0; index < messages.Length; index++)
+            {
+                if (index > 0) json.Append(',');
+                String(json, messages[index]);
+            }
+            json.Append("],\"discord\":").Append(InterchangeSettings.DiscordAddress.Length > 0 ? "true" : "false");
+            return json.Append(",\"settings\":").Append(settingsJson).Append('}').ToString();
+        }
+
+        private static string Integer(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+        private static string Number(float value) => float.IsNaN(value) || float.IsInfinity(value)
+            ? "null" : value.ToString("R", CultureInfo.InvariantCulture);
+
+        private static void String(StringBuilder json, string value)
+        {
+            json.Append('"');
+            foreach (char character in value ?? "")
+            {
+                switch (character)
+                {
+                    case '"': json.Append("\\\""); break;
+                    case '\\': json.Append("\\\\"); break;
+                    default:
+                        if (character < 32 || char.IsSurrogate(character) || character == '\u2028' || character == '\u2029')
+                            json.Append("\\u").Append(((int)character).ToString("x4", CultureInfo.InvariantCulture));
+                        else json.Append(character);
+                        break;
+                }
+            }
+            json.Append('"');
+        }
+    }
+}

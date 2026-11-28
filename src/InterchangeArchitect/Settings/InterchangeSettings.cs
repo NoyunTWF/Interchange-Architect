@@ -1,0 +1,90 @@
+// Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
+using System.Collections.Generic;
+using Colossal.IO.AssetDatabase;
+using Colossal.Json;
+using Colossal.Localization;
+using Game.Input;
+using Game.Modding;
+using Game.Settings;
+
+namespace InterchangeArchitect.Settings
+{
+    /// <summary>Saved settings and the Options page. Property names are save format: name them once and keep them.</summary>
+    [FileLocation("ModsSettings/InterchangeArchitect/InterchangeArchitect")]
+    [SettingsUIKeyboardAction(ToggleToolAction, ActionType.Button)]
+    [SettingsUIShowGroupName(HelpGroup)]
+    public sealed class InterchangeSettings : ModSetting
+    {
+        public const string ToggleToolAction = "ToggleInterchangeTool";
+        public const string BugReportAddress = "https://github.com/TevBenji/Interchange-Architect/issues/new";
+        // TODO: this mod's own Discord thread. While it is empty, the Discord buttons stay hidden here and in the panel.
+        public const string DiscordAddress = "";
+
+        private const string Section = "Main";
+        private const string ToolGroup = "Tool";
+        private const string HelpGroup = "Help";
+
+        public InterchangeSettings(IMod mod) : base(mod)
+        {
+            SetDefaults();
+        }
+
+        // Ctrl+Shift+J: J is free in the game's own key map (I opens info views), and Stepped Streets has Ctrl+Shift+S and
+        // Footbridge Builder Ctrl+Shift+F.
+        [SettingsUIKeyboardBinding(BindingKeyboard.J, ToggleToolAction, ctrl: true, shift: true)]
+        [SettingsUISection(Section, ToolGroup)]
+        public ProxyBinding ToggleToolBinding { get; set; }
+
+        // The panel's top-left corner as a fraction of the screen, so a new resolution can't lose it; below 0 is its usual
+        // place. Set from the panel, so not on the Options page.
+        [SettingsUIHidden] public float PanelX { get; set; }
+        [SettingsUIHidden] public float PanelY { get; set; }
+        [SettingsUIHidden] public bool PanelCollapsed { get; set; }
+
+        [Exclude]
+        [SettingsUIButton]
+        [SettingsUISection(Section, HelpGroup)]
+        public bool ReportBug { set => UnityEngine.Application.OpenURL(BugReportAddress); }
+
+        [Exclude]
+        [SettingsUIButton]
+        [SettingsUISection(Section, HelpGroup)]
+        [SettingsUIHideByCondition(typeof(InterchangeSettings), nameof(NoDiscordAddress))]
+        public bool Discord { set => UnityEngine.Application.OpenURL(DiscordAddress); }
+
+        public bool NoDiscordAddress() => DiscordAddress.Length == 0;
+
+        public override void SetDefaults()
+        {
+            PanelX = PanelY = -1f;
+            PanelCollapsed = false;
+        }
+
+        /// <summary>
+        /// English labels for the Options page. The game builds its label ids from type and property names, so without these
+        /// the page shows the raw ids.
+        /// </summary>
+        public MemorySource Labels()
+        {
+            var labels = new Dictionary<string, string>
+            {
+                [GetSettingsLocaleID()] = "Interchange Architect",
+                [GetOptionTabLocaleID(Section)] = "Interchange Architect",
+                [GetOptionGroupLocaleID(ToolGroup)] = "Tool",
+                [GetOptionGroupLocaleID(HelpGroup)] = "Help",
+                [GetBindingMapLocaleID()] = "Interchange Architect",
+                [GetBindingKeyLocaleID(ToggleToolAction)] = "Open Interchange Architect",
+            };
+            void Label(string property, string label, string description)
+            {
+                labels[GetOptionLabelLocaleID(property)] = label;
+                labels[GetOptionDescLocaleID(property)] = description;
+            }
+
+            Label(nameof(ToggleToolBinding), "Open Interchange Architect", "Opens or closes the Interchange Architect tool.");
+            Label(nameof(ReportBug), "Report a bug", "Opens a new issue on GitHub. Add a screenshot and your InterchangeArchitect.log.");
+            Label(nameof(Discord), "Discord", "Questions, ideas and news.");
+            return new MemorySource(labels);
+        }
+    }
+}

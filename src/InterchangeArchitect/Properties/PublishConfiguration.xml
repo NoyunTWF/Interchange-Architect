@@ -1,0 +1,54 @@
+<Publish>
+	<!--Empty for the first upload. The publisher prints "Mod published with Id=NNNNNN": it goes here, or the next upload makes a second listing-->
+	<ModId Value="" />
+	<DisplayName Value="Interchange Architect" />
+	<ShortDescription Value="Draw an area over the open ends of your highways, and the mod designs the interchange that joins them and builds it with the game's own roads. In development." />
+	<!--Every upload sends exactly this page: change it here, not on the website, or the next upload overwrites the website-->
+	<LongDescription>
+Building a good interchange by hand takes hours of careful ramp work. Interchange Architect will do it for you: draw an area over the open ends of the highways you want to join, look at the preview, and press Build.
+
+### In development
+
+This early version draws the area and finds the open road ends inside it. It doesn't design or build interchanges yet.
+
+### What it will do
+
+- **Read each open end**: where it is, which way it points, how high it sits, and how many lanes come in and go out
+- **Design the interchange that fits**, from engineering rules and a score, at any angle, on hills, for left- or right-hand traffic
+- **Show it before it is built**, then build it with the game's own roads and bridges
+- **Keep your Road Builder roads** as they are
+- **No other mods needed**, Anarchy included
+- **Undo** the last build
+
+### How to use it
+
+1. Press **Ctrl+Shift+J**, or the button in the toolbar.
+2. Click corners on the map, then click the first corner to close the area.
+3. The panel shows how many open road ends are inside it.
+
+Built for game version **1.6.***.
+
+### Found a bug?
+
+Open an issue at https://github.com/TevBenji/Interchange-Architect/issues with a screenshot and your InterchangeArchitect.log, or press **Report a bug** in the mod's Options page.
+
+### More mods by me
+
+- **Big City Performance**: a million-person city runs at about normal speed instead of crawling. https://mods.paradoxplaza.com/mods/166756/Windows
+- **Footbridge Builder**: point at a road and it builds a pedestrian bridge that cims use. https://mods.paradoxplaza.com/mods/166416/Windows
+- **Stepped Streets**: draw an area on a hillside and it builds a whole neighbourhood. https://mods.paradoxplaza.com/mods/166090/Windows
+
+### Credits
+
+The tool, panel and build steps started from my own mods Stepped Streets, Footbridge Builder and Big City Performance. Parts of the build code are adapted from **Placemaker** by jackwrichards (GPL-3.0), which in turn credits ParkManager and Grid Road Generator. Interchange Architect is GPL-3.0 too; the full source is on GitHub (link on this page).
+	</LongDescription>
+	<!--A missing picture is silently replaced by a default one: add Properties/Thumbnail.png and screenshots before the first upload.
+	At most 10 screenshots, each under 2.1 MB: Paradox Mods refuses more-->
+	<Tag Value="Code Mod" />
+	<ModVersion Value="0.1.0" />
+	<GameVersion Value="1.6.*" />
+	<ChangeLog Value="- First version: draw an area and see the open road ends inside it." />
+	<ExternalLink Type="github" Url="https://github.com/TevBenji/Interchange-Architect" />
+	<!--Public, Unlisted or Private, exactly as written. Private until the mod designs and builds interchanges.-->
+	<AccessLevel Value="Private" />
+</Publish>
