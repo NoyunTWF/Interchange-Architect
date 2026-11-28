@@ -156,9 +156,9 @@ namespace InterchangeArchitect.Build
                 {
                     if (!_order.Prefabs.TryGetValue(piece.Prefab, out var prefab))
                     {
-                        var road = RoadCatalog.Find(EntityManager, prefabs, piece.Prefab);
-                        if (road == null) { Finish($"no road prefab named '{piece.Prefab}'"); return; }
-                        _order.Prefabs[piece.Prefab] = prefab = road.Prefab;
+                        prefab = RoadCatalog.FindNet(EntityManager, prefabs, piece.Prefab);
+                        if (prefab == Entity.Null) { Finish($"no net prefab named '{piece.Prefab}'"); return; }
+                        _order.Prefabs[piece.Prefab] = prefab;
                     }
                     _prefabOf[piece] = prefab;
                 }

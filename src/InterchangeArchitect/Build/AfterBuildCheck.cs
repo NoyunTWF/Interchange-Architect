@@ -36,7 +36,7 @@ namespace InterchangeArchitect.Build
             public bool Passed => Missing == 0 && AtGrade == 0 && LowCrossings == 0 && Unreachable == 0;
         }
 
-        public static Result Run(EntityManager entities, PrefabSystem prefabs, InterchangePlan plan, OpenEnd[] ends, NetBuildReport report)
+        public static Result Run(EntityManager entities, PrefabSystem prefabs, InterchangePlan plan, OpenEnd[] ends, string[] endClasses, NetBuildReport report)
         {
             var result = new Result();
             float2 low = float.MaxValue, high = float.MinValue;
@@ -71,8 +71,9 @@ namespace InterchangeArchitect.Build
                 : $"{result.Missing} of {report.Pieces} planned pieces are missing.");
 
             Crossings(entities, edges, ours, result);
-            AtGrade(entities, edges, ours, plan, ends, result);
-            Ways(entities, edges, plan, ends, result);
+            // A city road merged with our first piece runs on into the leg as before: its far node is the city's own.
+            AtGrade(entities, edges, new HashSet<Entity>(report.Edges), plan, ends, result);
+            Ways(entities, edges, plan, ends, endClasses, result);
             foreach (var gone in report.CityRoadsGone) result.Lines.Add("A city road changed: " + gone + ".");
             return result;
         }
@@ -149,8 +150,16 @@ namespace InterchangeArchitect.Build
                 : $"Joined at grade where the plan crosses: {string.Join(", ", places)}.");
         }
 
-        /// <summary>Every designed way through, followed on the game's own lane graph from the end it arrives at to the end it leaves by.</summary>
-        private static void Ways(EntityManager entities, List<Entity> edges, InterchangePlan plan, OpenEnd[] ends, Result result)
+        private enum LaneKind { Car, Track, Pedestrian }
+
+        private static LaneKind KindOf(string endClass) =>
+            endClass == "Train" || endClass == "Tram" || endClass == "Subway" ? LaneKind.Track : endClass == "Path" || endClass == "BikePath" ? LaneKind.Pedestrian : LaneKind.Car;
+
+        /// <summary>
+        /// Every designed way through, followed on the game's own lane graph from the end it arrives at to the end it leaves by:
+        /// car lanes for roads (one way, as they run), track lanes for tracks and pedestrian lanes for paths (both ways).
+        /// </summary>
+        private static void Ways(EntityManager entities, List<Entity> edges, InterchangePlan plan, OpenEnd[] ends, string[] endClasses, Result result)
         {
             var graph = new BuildChecks.LaneGraph();
             var keys = new Dictionary<PathNode, long>();
@@ -160,7 +169,7 @@ namespace InterchangeArchitect.Build
                 if (!keys.TryGetValue(node, out long key)) keys[node] = key = keys.Count;
                 return key;
             }
-            var laneOf = new Dictionary<Entity, int>();
+            var laneOf = new Dictionary<Entity, (LaneKind Kind, int Forward, int Back)>();
             var owners = new HashSet<Entity>();
             foreach (var edge in edges)
             {
@@ -175,9 +184,13 @@ namespace InterchangeArchitect.Build
                 foreach (var subLane in entities.GetBuffer<Game.Net.SubLane>(owner, true))
                 {
                     var lane = subLane.m_SubLane;
-                    if ((subLane.m_PathMethods & PathMethod.Road) == 0 || !entities.HasComponent<Game.Net.CarLane>(lane) || !entities.HasComponent<Lane>(lane)) continue;
+                    if (!entities.HasComponent<Lane>(lane)) continue;
                     var data = entities.GetComponentData<Lane>(lane);
-                    laneOf[lane] = graph.Add(Key(data.m_StartNode), Key(data.m_EndNode));
+                    if ((subLane.m_PathMethods & PathMethod.Road) != 0 && entities.HasComponent<Game.Net.CarLane>(lane))
+                        laneOf[lane] = (LaneKind.Car, graph.Add(Key(data.m_StartNode), Key(data.m_EndNode)), -1);
+                    else if (entities.HasComponent<Game.Net.TrackLane>(lane) || entities.HasComponent<Game.Net.PedestrianLane>(lane))
+                        laneOf[lane] = (entities.HasComponent<Game.Net.TrackLane>(lane) ? LaneKind.Track : LaneKind.Pedestrian,
+                            graph.Add(Key(data.m_StartNode), Key(data.m_EndNode)), graph.Add(Key(data.m_EndNode), Key(data.m_StartNode)));
                 }
             }
 
@@ -188,6 +201,7 @@ namespace InterchangeArchitect.Build
                 entryLanes[index] = new List<int>();
                 exitLanes[index] = new HashSet<int>();
                 var end = ends[index];
+                var kind = KindOf(endClasses != null && index < endClasses.Length ? endClasses[index] : "");
                 float2 heading = math.normalizesafe(end.Direction.xz);
                 float2 back = end.Position.xz - heading * BackFromEnd;
                 foreach (var edge in edges)
@@ -196,12 +210,21 @@ namespace InterchangeArchitect.Build
                     if (MathUtils.Distance(curve.xz, back, out _) > end.Width * 0.5f + 2f || !entities.HasBuffer<Game.Net.SubLane>(edge)) continue;
                     foreach (var subLane in entities.GetBuffer<Game.Net.SubLane>(edge, true))
                     {
-                        if (!laneOf.TryGetValue(subLane.m_SubLane, out int lane)) continue;
+                        if (!laneOf.TryGetValue(subLane.m_SubLane, out var lane) || lane.Kind != kind) continue;
                         var laneCurve = entities.GetComponentData<Curve>(subLane.m_SubLane).m_Bezier;
                         if (MathUtils.Distance(laneCurve.xz, back, out float t) > end.Width * 0.5f + 1f) continue;
+                        if (kind != LaneKind.Car)
+                        {
+                            // Both ways: a track or path end is entered and left by the same lanes.
+                            entryLanes[index].Add(lane.Forward);
+                            entryLanes[index].Add(lane.Back);
+                            exitLanes[index].Add(lane.Forward);
+                            exitLanes[index].Add(lane.Back);
+                            continue;
+                        }
                         float along = math.dot(math.normalizesafe(MathUtils.Tangent(laneCurve, t).xz), heading);
-                        if (along > 0.3f) entryLanes[index].Add(lane);
-                        else if (along < -0.3f) exitLanes[index].Add(lane);
+                        if (along > 0.3f) entryLanes[index].Add(lane.Forward);
+                        else if (along < -0.3f) exitLanes[index].Add(lane.Forward);
                     }
                 }
             }

@@ -37,6 +37,9 @@ namespace InterchangeArchitect.Tool
         /// <summary>Each end's road prefab entity, by index: what a build uses, since Road Builder renames its roads on edit.</summary>
         public readonly Entity[] EndPrefabs;
 
+        /// <summary>Each end's class by index, the planner's LegClass names: Highway, Arterial, Local, BusRoad, BikeRoad, Path, BikePath, Train, Tram, Subway.</summary>
+        public readonly string[] EndClasses;
+
         public readonly bool LeftHandTraffic;
         public readonly HeightGrid Terrain;
         public readonly Obstacle[] Obstacles;
@@ -56,7 +59,7 @@ namespace InterchangeArchitect.Tool
             var prefabs = world.GetOrCreateSystemManaged<PrefabSystem>();
             var heights = world.GetOrCreateSystemManaged<TerrainSystem>().GetHeightData();
             LeftHandTraffic = world.GetOrCreateSystemManaged<CityConfigurationSystem>().leftHandTraffic;
-            var ends = new List<(OpenEnd End, Entity Prefab)>();
+            var ends = new List<(OpenEnd End, Entity Prefab, string Class)>();
             var roads = new List<(Entity Edge, Bezier4x3 Curve)>();
             long fingerprint = 17;
             // A building's own roads (an Owner) belong to the building, not to the network the player drew.
@@ -84,7 +87,7 @@ namespace InterchangeArchitect.Tool
                     foreach (bool atStart in new[] { true, false })
                     {
                         var end = OpenEndAt(entities, prefabs, ref heights, boundary, edge, curve, atStart ? nodes.m_Start : nodes.m_End, atStart);
-                        if (end != null) ends.Add((end, prefabRef.m_Prefab));
+                        if (end != null) ends.Add((end, prefabRef.m_Prefab, NetClasses.Of(entities, edge, prefabRef.m_Prefab)));
                     }
                 }
             // By place, so the planner sees the same list whatever order the game keeps its entities in.
@@ -92,7 +95,8 @@ namespace InterchangeArchitect.Tool
                 : first.End.Position.z.CompareTo(second.End.Position.z));
             Ends = new OpenEnd[ends.Count];
             EndPrefabs = new Entity[ends.Count];
-            for (int index = 0; index < ends.Count; index++) { Ends[index] = ends[index].End; EndPrefabs[index] = ends[index].Prefab; }
+            EndClasses = new string[ends.Count];
+            for (int index = 0; index < ends.Count; index++) { Ends[index] = ends[index].End; EndPrefabs[index] = ends[index].Prefab; EndClasses[index] = ends[index].Class; }
             Fingerprint = fingerprint;
             CustomisedEnds = TrafficModCheck.CustomisedNodes(entities, Ends);
 

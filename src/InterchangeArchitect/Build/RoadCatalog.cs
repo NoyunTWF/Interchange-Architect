@@ -50,6 +50,17 @@ namespace InterchangeArchitect.Build
             return roads;
         }
 
+        /// <summary>Any net prefab with exactly this name (a road, a track or a path), or Null.</summary>
+        public static Entity FindNet(EntityManager entities, PrefabSystem prefabs, string name)
+        {
+            using (var query = entities.CreateEntityQuery(ComponentType.ReadOnly<NetGeometryData>(), ComponentType.ReadOnly<PrefabData>()))
+            using (var list = query.ToEntityArray(Allocator.Temp))
+                foreach (var entity in list)
+                    if (prefabs.TryGetPrefab<PrefabBase>(entities.GetComponentData<PrefabData>(entity), out var prefab) && prefab != null
+                        && string.Equals(prefab.name, name, StringComparison.OrdinalIgnoreCase)) return entity;
+            return Entity.Null;
+        }
+
         /// <summary>The road with exactly this name, or null: an interchange built from a stand-in road would be the wrong one.</summary>
         public static Road Find(EntityManager entities, PrefabSystem prefabs, string name)
         {

@@ -96,11 +96,30 @@ namespace InterchangeArchitect.Tool
                 var terrain = World.GetOrCreateSystemManaged<TerrainBuildSystem>();
                 // The ground as it is now, wherever the plan changes it: what Remove puts back.
                 run.Undo = raster.Undo(terrain.HeightAt);
+                LogGround(raster, run.Undo);
                 State.Summary = "Shaping the ground...";
                 Touch();
                 terrain.Begin(raster, AfterGround);
             }
             catch (Exception exception) { BuildFailed(exception, "The build could not start. Nothing was changed."); }
+        }
+
+        /// <summary>How much ground the build moves, and the biggest change and where: a target far off the ground is a planning slip.</summary>
+        private static void LogGround(TerraformRaster raster, TerraformRaster undo)
+        {
+            int count = 0;
+            float low = float.MaxValue, high = float.MinValue, biggest = 0f;
+            float2 at = float2.zero;
+            for (int index = 0; index < raster.Target.Length; index++)
+            {
+                if (!math.isfinite(raster.Target[index]) || !math.isfinite(undo.Target[index])) continue;
+                count++;
+                low = math.min(low, raster.Target[index]);
+                high = math.max(high, raster.Target[index]);
+                float change = raster.Target[index] - undo.Target[index];
+                if (math.abs(change) > math.abs(biggest)) { biggest = change; at = raster.Center(index % raster.Width, index / raster.Width); }
+            }
+            Log(Invariant($"ground: {count} of {raster.Count} texels at {raster.Cell:0.#} m change, targets {low:0.0} to {high:0.0} m, the biggest change {biggest:+0.0;-0.0} m at ({at.x:0}, {at.y:0})"));
         }
 
         private void AfterGround(TerrainBuildReport ground)
@@ -189,7 +208,7 @@ namespace InterchangeArchitect.Tool
                     FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
                     return;
                 }
-                var checks = AfterBuildCheck.Run(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), run.Plan, run.Snapshot.Ends, roads);
+                var checks = AfterBuildCheck.Run(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), run.Plan, run.Snapshot.Ends, run.Snapshot.EndClasses, roads);
                 LastChecks = checks;
                 var (ramps, bridges, levels) = BuildChecks.Count(run.Plan);
                 string summary = $"Built: {BuildChecks.Words(ramps, "ramp")}, {BuildChecks.Words(bridges, "bridge")}, {BuildChecks.Words(levels, "level")}.";
