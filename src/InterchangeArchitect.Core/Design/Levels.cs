@@ -351,10 +351,26 @@ namespace InterchangeArchitect.Core.Design
             var lower = new float[count];
             var upper = new float[count];
             for (int k = 0; k < count; k++) { lower[k] = float.MinValue; upper[k] = float.MaxValue; }
-            foreach (var (from, to, required) in HeldStretches(layout, strand, crossings, true))
+            var stretches = HeldStretches(layout, strand, crossings, true);
+            foreach (var (from, to, required) in stretches)
                 // One sample further each way, so the stretch's exact edges (between samples) are at full height too.
                 for (int k = 0; k < count; k++)
                     if (stations[k] >= from - Layout.Step && stations[k] <= to + Layout.Step) lower[k] = math.max(lower[k], required);
+            // No sag on the way up to a crossing or down from it: between an end and its nearest crossing the road stays at
+            // least as high as the lower of the two, over a dip in the hill (a ramp that dips after its diverge and climbs
+            // again, a street that sags past its bridge and climbs the hill: beauty review, 29 November 2026).
+            if (stretches.Count > 0 && strand.Role != Role.Ring)
+            {
+                float startHeight = NodeHeight(layout, strand.StartNode, strand.Id, out _), endHeight = NodeHeight(layout, strand.EndNode, strand.Id, out _);
+                var (firstFrom, _, firstRequired) = stretches[0];
+                var (_, lastTo, lastRequired) = stretches[stretches.Count - 1];
+                bool upClear = !Passes(crossings, strand, 0f, firstFrom), downClear = !Passes(crossings, strand, lastTo, strand.Path.Length);
+                for (int k = 0; k < count; k++)
+                {
+                    if (upClear && stations[k] < firstFrom) lower[k] = math.max(lower[k], math.min(startHeight, firstRequired));
+                    if (downClear && stations[k] > lastTo) lower[k] = math.max(lower[k], math.min(endHeight, lastRequired));
+                }
+            }
             // Cones: no lower bound may need a climb steeper than the grade.
             for (int k = 1; k < count; k++) lower[k] = math.max(lower[k], lower[k - 1] - grade * (stations[k] - stations[k - 1]));
             for (int k = count - 2; k >= 0; k--) lower[k] = math.max(lower[k], lower[k + 1] - grade * (stations[k + 1] - stations[k]));
