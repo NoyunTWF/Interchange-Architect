@@ -774,7 +774,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>CSC length and turns without building the path (the search tries thousands).</summary>
-        private static bool CscLength(float2 from, float fromAngle, float2 to, float toAngle, float radius0, float radius1,
+        internal static bool CscLength(float2 from, float fromAngle, float2 to, float toAngle, float radius0, float radius1,
             out float length, out float turn, out float first, out float second)
         {
             length = turn = first = second = 0f;

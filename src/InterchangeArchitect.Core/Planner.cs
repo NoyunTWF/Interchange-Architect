@@ -290,7 +290,8 @@ namespace InterchangeArchitect.Core
             bool ring = plan.DesignKey.StartsWith("Hub", System.StringComparison.Ordinal) && plan.Label.Contains("otary");
             // Highways that cross with no interchange between them serve nobody who wants to change highway.
             bool none = plan.Metrics.TryGetValue("interchange", out float joined) && joined == 0f && plan.Messages.Exists(m => m.StartsWith("The highways cross without", System.StringComparison.Ordinal));
-            return 10 * plan.Unconnected.Count + (ring ? 5 : 0) + (none ? 100 : 0) + 3 * plan.LeftOut.Count;
+            // A ring for highway traffic is the last resort (TevBenji's rule): it weighs more than a few ways left out.
+            return 10 * plan.Unconnected.Count + (ring ? 50 : 0) + (none ? 100 : 0) + 2 * plan.LeftOut.Count;
         }
 
         private static InterchangePlan PlanAt(PlanRequest request, CancellationToken cancel)

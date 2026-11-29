@@ -31,14 +31,20 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Tests' window into the frame chosen.</summary>
         internal static System.Action<string> Note;
 
+        private enum FitKind { None, Along, Arc, Reverse }
+
+        /// <summary>How a leg's middle line reaches its frame line; the path itself is built only for the frame chosen.</summary>
         private struct Fit
         {
             public bool Ok;
+            public FitKind Kind;
 
-            /// <summary>The leg's middle line from its open end onto the frame (null: already on it).</summary>
-            public Path Path;
-            public float Bend, Radius, Room;
+            /// <summary>Arc: the straight before the arc, the signed turn. Reverse: the circles' signs. Both: the radius.</summary>
+            public float Line, Turn, Radius;
+            public int First, Second;
+            public float Bend, Room;
             public float2 Core;
+            public Path Path;
         }
 
         /// <summary>Swings the highway legs onto the best frame, when they aren't on a clean one already.</summary>
@@ -88,7 +94,8 @@ namespace InterchangeArchitect.Core.Design
             // and loops); short of it, every metre counts far more than how the approaches bend.
             float need = math.lerp(200f, 420f, Standards.Size);
             var angles = new List<float>();
-            for (float swing = -30f; swing <= 30.01f; swing += 6f) angles.Add(math.radians(swing));
+            float swingStep = free.Count > 1 ? 10f : 6f;
+            for (float swing = -30f; swing <= 30.01f; swing += swingStep) angles.Add(math.radians(swing));
             int count = Legs.Count;
             var outward = new float2[count];
             var fits = new Fit[count];
@@ -188,6 +195,7 @@ namespace InterchangeArchitect.Core.Design
                 // Already along it: fine when it is on the line too.
                 if (math.abs(off) > 1.5f) return Reverse(fit, mouth, heading, centre, outward, design, least);
                 fit.Ok = true;
+                fit.Kind = FitKind.Along;
                 fit.Core = mouth;
                 fit.Radius = float.PositiveInfinity;
                 fit.Room = along;
@@ -201,18 +209,17 @@ namespace InterchangeArchitect.Core.Design
             // The arc as wide as the road's own radius, as the corner's room allows, never tighter than a main line may be.
             float radius = math.min(design, math.min(t, s * 0.6f) / tangent);
             if (radius < least || s - radius * tangent < MinimumReach) return Reverse(fit, mouth, heading, centre, outward, design, least);
-            fit.Path = Path.From(mouth, Plan.Angle(heading)).Line(t - radius * tangent).Arc(math.sign(turn) / radius, radius * math.abs(turn));
-            return Finish(fit, s - radius * tangent, radius, math.abs(turn));
-        }
-
-        private Fit Finish(Fit fit, float reach, float radius, float bend)
-        {
-            fit.Core = fit.Path.EndPoint;
-            if (!Inside(fit.Core) || !Inside(fit.Path.PointAt(fit.Path.Length * 0.5f))) return fit;
+            float reachArc = s - radius * tangent;
+            fit.Core = centre + outward * reachArc;
+            float2 corner = mouth + heading * t;
+            if (!Inside(fit.Core) || !Inside(corner + (mouth - corner) * 0.25f)) return Reverse(fit, mouth, heading, centre, outward, design, least);
             fit.Ok = true;
+            fit.Kind = FitKind.Arc;
+            fit.Line = t - radius * tangent;
+            fit.Turn = turn;
             fit.Radius = radius;
-            fit.Bend = bend;
-            fit.Room = fit.Path.Length + reach;
+            fit.Bend = math.abs(turn);
+            fit.Room = fit.Line + radius * math.abs(turn) + reachArc;
             return fit;
         }
 
@@ -227,20 +234,37 @@ namespace InterchangeArchitect.Core.Design
             for (float reach = most - math.sqrt(shift * (4f * radius - shift)); reach >= MinimumReach; reach -= 10f)
             {
                 float2 core = centre + outward * reach;
+                if (!Inside(core) || !Inside((core + mouth) * 0.5f)) continue;
                 foreach (var (s0, s1) in ReverseKinds)
                 {
-                    var path = Path.Csc(mouth, start, core, end, s0 * radius, s1 * radius);
-                    if (path == null || math.abs(path.Turn - expected) > 0.05f) continue;
-                    float turning = 0f;
-                    foreach (var segment in path.Segments) turning += math.abs(segment.Curvature) * segment.Length;
+                    if (!Layout.CscLength(mouth, start, core, end, s0 * radius, s1 * radius, out float length, out float turn, out float first, out float second)) continue;
+                    if (math.abs(turn - expected) > 0.05f) continue;
+                    float turning = math.abs(first) + math.abs(second);
                     if (turning > math.abs(expected) + math.radians(2f * MostSwingDegrees)) continue;
-                    fit.Path = path;
-                    var finished = Finish(fit, reach, radius, turning);
-                    if (finished.Ok) return finished;
+                    fit.Ok = true;
+                    fit.Kind = FitKind.Reverse;
+                    fit.First = s0;
+                    fit.Second = s1;
+                    fit.Radius = radius;
+                    fit.Core = core;
+                    fit.Bend = turning;
+                    fit.Room = length + reach;
+                    return fit;
                 }
             }
-            fit.Path = null;
             return fit;
+        }
+
+        /// <summary>The chosen fit's middle line, from the leg's open end onto the frame.</summary>
+        private static Path Build(Leg leg, Fit fit, float2 heading)
+        {
+            float start = Plan.Angle(leg.Heading);
+            switch (fit.Kind)
+            {
+                case FitKind.Arc: return Path.From(leg.Mouth, start).Line(fit.Line).Arc(math.sign(fit.Turn) / fit.Radius, fit.Radius * math.abs(fit.Turn));
+                case FitKind.Reverse: return Path.Csc(leg.Mouth, start, fit.Core, Plan.Angle(heading), fit.First * fit.Radius, fit.Second * fit.Radius);
+                default: return null;
+            }
         }
 
         private static readonly (int, int)[] ReverseKinds = { (1, -1), (-1, 1) };
@@ -262,7 +286,7 @@ namespace InterchangeArchitect.Core.Design
                 room = math.min(room, fit.Room);
                 shortfall += math.max(0f, need - fit.Room);
                 bends += math.degrees(fit.Bend);
-                if (fit.Path != null) tight += design / fit.Radius - 1f;
+                if (fit.Kind == FitKind.Arc || fit.Kind == FitKind.Reverse) tight += design / fit.Radius - 1f;
             }
             var bearings = new List<float>();
             foreach (var direction in outward) bearings.Add(Plan.Angle(direction));
@@ -282,6 +306,7 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private void Swing(Leg leg, Fit fit, float2 heading, Dictionary<Carriageway, float> offsets)
         {
+            fit.Path = Build(leg, fit, heading);
             if (fit.Path == null && math.abs(offsets[leg.In] - offsets[leg.Out]) < 0.05f && OnLine(leg, offsets)) return;
             leg.Realigned = true;
             leg.Mouth = fit.Core;

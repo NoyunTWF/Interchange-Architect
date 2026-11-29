@@ -83,10 +83,10 @@ namespace InterchangeArchitect.Core.Design
                 else if (partialSolved.Count == 0) results = partial;
             }
 
-            if (best == null)
+            if (best == null && site.Tight)
             {
-                // None of the one-interchange designs fits all the legs at once: the network's builder tries smaller cores with
-                // the other legs joined by ramps of their own before anything is given up.
+                // None of the one-interchange designs fits all the legs at once, even on the tight try: the network's builder
+                // tries smaller cores with the other legs joined by ramps of their own before anything is given up.
                 var network = new InterchangePlan();
                 network.Movements.AddRange(plan.Movements);
                 Network.Run(request, network, cancel);
@@ -108,6 +108,9 @@ namespace InterchangeArchitect.Core.Design
                     plan.DesignsPassed = network.DesignsPassed;
                     return;
                 }
+            }
+            if (best == null)
+            {
                 plan.SummaryLine = ends + ": no design fits.";
                 plan.Messages.Add(Short(site) ?? Explain(results, refused));
                 return;
