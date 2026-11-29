@@ -52,7 +52,7 @@ namespace InterchangeArchitect.Core.Design
     ///   between ground and bridge, the 2-4 m stretch joining the bridge for up to 8 m. The part beyond shares no node with the
     ///   roads at the joint, so it must part from them first and keep clear of them after. A raised split between highways
     ///   (7 m and more up) whose branch comes down to the ground in one piece was refused every time.
-    /// - Height gaps at a merge or split: two roads meeting at a node side by side, one for a raised end (1.25 m and up) and
+    /// - Height gaps at a merge or split: two highway pieces meeting at a node side by side, one for a raised end (1.25 m and up) and
     ///   one on the ground, more than 1 m apart in height where they still overlap, are judged as crossing: NotEnoughClearance
     ///   (a main line left 1.5-3.6 m over the ground where the fill under it ended, beside a ramp on the ground, up to 2 m
     ///   apart: refused). Roads parting on banks of shaped ground at different heights built every time.
@@ -478,7 +478,8 @@ namespace InterchangeArchitect.Core.Design
         private static bool Taper(PlannedPiece a, Track ta, int partA, PlannedPiece b, Track tb, int partB, int node, out GameRefusal refusal, int i, int j)
         {
             refusal = default;
-            if (Modes.FamilyOf(a.Class) != Family.Motor || Modes.FamilyOf(b.Class) != Family.Motor) return false;
+            // Seen between highway pieces only; streets meeting at a junction make an intersection of their own.
+            if (!Highway(a) || !Highway(b)) return false;
             bool aStart = a.StartJoint == node, bStart = b.StartJoint == node;
             // One leaves the node for a raised end (1.25 m and more up, as the narrow wedge rule) beside the other on the ground:
             // roads on banks of shaped ground parting side by side at different heights built every time, and so did ends 0.9-1.1 m up.
