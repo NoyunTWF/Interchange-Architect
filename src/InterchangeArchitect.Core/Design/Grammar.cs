@@ -351,7 +351,12 @@ namespace InterchangeArchitect.Core.Design
                 // round is looked at too. The main lines it must cross cost every candidate alike.
                 spec.CrossingCost = 400f;
                 spec.CentreCost = 4f;
-                spec.Candidates = 10;
+                // A trumpet's flyover that cuts across its loop's climb stacks a third level at the stem (beauty review, 29
+                // November 2026): the bell round the loop is far longer, so many more candidates are looked at for it.
+                spec.RampCrossingCost = 800f;
+                spec.Candidates = movement.Form == RampForm.SemiDirect || movement.Form == RampForm.Sweep ? 40 : 10;
+                // Where even the longer way round doesn't fit (a sweep's wider radius), the design is left to the tighter flyover.
+                spec.ClearOfLoops = true;
                 if (movement.To == c.Index)
                 {
                     var main = Main(movement.From);

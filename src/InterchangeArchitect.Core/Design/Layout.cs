@@ -182,6 +182,15 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         public float CentreCost;
 
+        /// <summary>What crossing another ramp costs on top of <see cref="CrossingCost"/>, in metres of road (a level more where they stack).</summary>
+        public float RampCrossingCost;
+
+        /// <summary>
+        /// Refuses a path that crosses a loop already placed: a flyover that cuts across a trumpet's loop needs a long bridge of
+        /// its own over the loop's climb, where the flyover round the outside shares the loop's crossing of the main line.
+        /// </summary>
+        public bool ClearOfLoops;
+
         /// <summary>Candidates that pass the checks compared on their crossings before the best is kept.</summary>
         public int Candidates = 3;
 
@@ -733,8 +742,9 @@ namespace InterchangeArchitect.Core.Design
                     if (Diagnose) { Reasons.TryGetValue(why, out int seen); Reasons[why] = seen + 1; }
                     continue;
                 }
-                passed++;
-                float cost = candidate.Cost + crossings * spec.CrossingCost + (spec.CentreCost > 0f ? CrossingSpread(path) * spec.CentreCost : 0f);
+                // One that crosses another ramp where that is dear doesn't end the search: a dearer way round may be cheaper in all.
+                if (rampCrossings == 0 || spec.RampCrossingCost == 0f) passed++;
+                float cost = candidate.Cost + crossings * spec.CrossingCost + rampCrossings * spec.RampCrossingCost + (spec.CentreCost > 0f ? CrossingSpread(path) * spec.CentreCost : 0f);
                 if (cost < bestCost) { bestCost = cost; bestPath = path; bestCandidate = c; }
             }
             Placements++;
@@ -855,6 +865,12 @@ namespace InterchangeArchitect.Core.Design
             return spread;
         }
 
+        /// <summary>How many of the last checked path's crossings were of ramps rather than through roads (Clear).</summary>
+        private int rampCrossings;
+
+        /// <summary>How many of the last checked path's crossings were of loops (Clear).</summary>
+        private int loopCrossings;
+
         /// <summary>Why a ramp path can't be built here, or null; counts the roads it crosses.</summary>
         private string Check(Path path, float halfWidth, RampSpec spec, Pose start, Pose end, out int crossings)
         {
@@ -867,8 +883,10 @@ namespace InterchangeArchitect.Core.Design
             if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end)) return "too close to another junction";
             // Room to climb from each end: past its lead (no piece ends there) and a piece, then the climb itself.
             float piece = Standards.MinimumPiece(2f * halfWidth) + Step;
-            return Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings,
+            string why = Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings,
                 spec.Climb > 0f ? start.Lead + piece + spec.Climb : 0f, spec.Climb > 0f ? end.Lead + piece + spec.Climb : 0f);
+            if (why == null && spec.ClearOfLoops && loopCrossings > 0) return "it would cross a loop";
+            return why;
         }
 
         /// <summary>
@@ -879,6 +897,8 @@ namespace InterchangeArchitect.Core.Design
             float climbStart = 0f, float climbEnd = 0f)
         {
             crossings = 0;
+            rampCrossings = 0;
+            loopCrossings = 0;
             var points = path.Sample(Step, out var stations);
             int count = points.Length;
             float length = path.Length;
@@ -919,6 +939,8 @@ namespace InterchangeArchitect.Core.Design
                         if (sine < math.sin(math.radians(Standards.MinimumCrossingDegrees))) return "it would cross " + Words(strand.Role) + " too shallowly";
                         float station = math.lerp(stations[i], stations[i + 1], along);
                         crossingsAt.Add((station, (halfWidth + strand.HalfWidth + 1f) / sine + Step));
+                        if (strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Collector && strand.Role != Role.Split) rampCrossings++;
+                        if (strand.Role == Role.Loop) loopCrossings++;
                         if ((climbStart > 0f && station < climbStart) || (climbEnd > 0f && station > length - climbEnd))
                         {
                             // Low here, so the other road must be the one above: not a main line, nor a ramp near its own ends.
