@@ -382,15 +382,17 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>
-        /// The four-way designs' ramps need about this much highway on every side of the crossing at the most compact size: two
-        /// three-lane highways crossing square on plan with their legs 300 m long, not with 250 m (tests, 28 November 2026).
+        /// Highway the designs' ramps need on every side of the middle at the most compact size, measured on square sites of
+        /// three-lane highways (tests, 28 November 2026): two highways crossing plan with legs 300 m long, not 250 m; a T plans a
+        /// trumpet with legs 254 m long, only a ring with 204 m.
         /// </summary>
-        private const float FourWayRoom = 300f;
+        private const float FourWayRoom = 300f, ThreeWayRoom = 250f;
 
-        /// <summary>A highway that ends too near the crossing for any four-way design, named, with what to change.</summary>
+        /// <summary>A highway that ends too near the middle for any design of its site, named, with what to change.</summary>
         private static string Short(Site site)
         {
-            if (site.Kind != SiteKind.System4) return null;
+            if (site.Kind != SiteKind.System4 && site.Kind != SiteKind.System3) return null;
+            float need = site.Kind == SiteKind.System4 ? FourWayRoom : ThreeWayRoom;
             Leg shortest = null;
             float least = float.MaxValue;
             foreach (var leg in site.Legs)
@@ -398,10 +400,10 @@ namespace InterchangeArchitect.Core.Design
                 float room = math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre);
                 if (room < least) { least = room; shortest = leg; }
             }
-            if (shortest == null || least >= FourWayRoom) return null;
+            if (shortest == null || least >= need) return null;
             return string.Format(CultureInfo.InvariantCulture,
-                "No four-way design fits: the highway from the {0} ends only {1:0} m from where the highways cross, and even the most compact designs need about {2:0} m of highway on every side for their ramps. End the highways further from the crossing to make room.",
-                Network.Compass(site, shortest), least, FourWayRoom);
+                "No {0} design fits: the highway from the {1} ends only {2:0} m from where the highways {3}, and even the most compact designs need about {4:0} m of highway on every side for their ramps. End the highways further from the middle to make room.",
+                site.Kind == SiteKind.System4 ? "four-way" : "three-way", Network.Compass(site, shortest), least, site.Kind == SiteKind.System4 ? "cross" : "meet", need);
         }
 
         /// <summary>Why nothing fits, in plain words: the most common reason, with what to do about it.</summary>
