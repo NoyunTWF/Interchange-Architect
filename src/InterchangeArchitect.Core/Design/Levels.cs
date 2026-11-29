@@ -53,6 +53,9 @@ namespace InterchangeArchitect.Core.Design
     {
         private const int ExhaustiveDecisions = 8;
 
+        /// <summary>How far a ramp's lead may sit above or below the road beside it.</summary>
+        private const float LeadTolerance = 0.25f;
+
         /// <summary>The road whose profile last failed to fit on this thread (a network leaves out its link).</summary>
         [ThreadStatic] internal static int FailedStrand;
 
@@ -385,6 +388,25 @@ namespace InterchangeArchitect.Core.Design
                     float away = math.abs(stations[k] - attachment.Station);
                     lower[k] = math.max(lower[k], held - grade * away);
                     upper[k] = math.min(upper[k], held + grade * away);
+                }
+            }
+            // Along its lead a ramp lies beside the road it leaves or joins, the two overlapping: it keeps that road's height there,
+            // so a merge on a main line still coming down off its bridge doesn't meet it at another slope (the game refused a
+            // ramp climbing at 3 % into a main line falling at 6 % as NotEnoughClearance and InvalidShape, run 20261129-154505).
+            foreach (bool atStart in new[] { true, false })
+            {
+                var node = layout.Nodes[atStart ? strand.StartNode : strand.EndNode];
+                float lead = atStart ? strand.LeadStart : strand.LeadEnd;
+                if ((node.Kind != NodeKind.Diverge && node.Kind != NodeKind.Merge) || node.Host < 0 || node.Host == strand.Id || lead <= 0f) continue;
+                var host = layout.Strands[node.Host];
+                float length = stations[count - 1];
+                for (int k = 0; k < count; k++)
+                {
+                    float along = atStart ? stations[k] : length - stations[k];
+                    if (along > lead) continue;
+                    float beside = HeightAt(host, math.clamp(node.HostStation + (atStart ? along : -along), 0f, host.Path.Length));
+                    lower[k] = math.max(lower[k], beside - LeadTolerance);
+                    upper[k] = math.min(upper[k], beside + LeadTolerance);
                 }
             }
             for (int k = 0; k < count; k++)
