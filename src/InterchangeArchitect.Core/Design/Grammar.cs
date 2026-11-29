@@ -671,6 +671,10 @@ namespace InterchangeArchitect.Core.Design
             if (right && wide) near += WrapExtra(standards);
             // A stack's flyovers cross the highways over the middle, stacked; a turbine's sweep round it by design.
             if (movement.Form == RampForm.SemiDirect) spec.CentreCost = 2f;
+            // A flyover crossing the road it joins comes down to it before running beside it (Levels.Beside): room to drop a
+            // level at its grade between the crossing and its lead (docs/PLANNER-REQUESTS 11).
+            if (movement.Form == RampForm.SemiDirect || movement.Form == RampForm.Sweep)
+                spec.Climb = (Standards.CrossingGap + 0.4f) / standards.Grade(Role.SemiDirect);
             spec.Role = movement.Form == RampForm.Loop ? Role.Loop : movement.Form == RampForm.Direct ? Role.Direct : Role.SemiDirect;
             spec.Radius = movement.Form == RampForm.Windmill ? WindmillRadius(standards) : standards.Radius(spec.Role) * (movement.Form == RampForm.Sweep ? SweepScale : 1f);
             // Ramps that leave before the crossing (or join after it) have their leads towards it: they keep a lead's length
@@ -921,13 +925,14 @@ namespace InterchangeArchitect.Core.Design
                 // stub); loops reach out as far as they need.
                 float bridgeEnd = (Standards.CrossingGap + 0.4f) / math.max(0.02f, crossroad.Grade);
                 float first = near + bridgeEnd + (design.Spread ? standards.SpreadExtra : 0f), last = first + standards.TightTerminal;
-                float loopLast = near + 4f * standards.LoopRadius + standards.TightTerminal;
+                // A loop's terminal too is off the bridge (a loop hooking onto the deck was every parclo's flaw in review).
+                float loopNear = near + bridgeEnd, loopLast = math.max(near + 4f * standards.LoopRadius, loopNear) + standards.TightTerminal;
                 // A loop that slips onto or off the crossroad runs beside it for its taper: the diagonals' junction may sit out past it.
                 if (design.Off[d] == ServiceForm.Both || design.On[d] == ServiceForm.Both) last = math.max(last, loopLast);
                 // With collector roads the loops sit further out along it: the diagonals' junctions may too.
                 if (design.Collectors) last += 2f * standards.TightTerminal;
                 float from = math.min(middle + outward * first, middle + outward * last), to = math.max(middle + outward * first, middle + outward * last);
-                float loopFrom = math.min(middle + outward * near, middle + outward * loopLast), loopTo = math.max(middle + outward * near, middle + outward * loopLast);
+                float loopFrom = math.min(middle + outward * loopNear, middle + outward * loopLast), loopTo = math.max(middle + outward * loopNear, middle + outward * loopLast);
                 float before = station - near, after = station + near;
                 if (design.SinglePoint)
                 {

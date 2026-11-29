@@ -456,9 +456,10 @@ namespace InterchangeArchitect.Core.Design
         /// then runs straight out to the deceleration length (GAME-FACTS 6: a ramp curving away builds from a 3° departure).
         /// An entry's lead is the same, mirrored, ending at the merge.
         /// </summary>
-        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt, float side = -1f, bool parallel = false, float radius = Standards.LeadRadius)
+        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt, float side = -1f, bool parallel = false, float radius = Standards.LeadRadius,
+            float departureDegrees = Standards.DepartureDegrees)
         {
-            float departure = math.radians(Standards.DepartureDegrees);
+            float departure = math.radians(departureDegrees);
             float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
             exempt = arc + 2f;
             if (parallel)
@@ -470,10 +471,11 @@ namespace InterchangeArchitect.Core.Design
             return Path.From(node, angle + side * departure).Arc(side / radius, arc).Line(math.max(0f, total - arc));
         }
 
-        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt, bool parallel = false, float side = -1f, float radius = Standards.LeadRadius)
+        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt, bool parallel = false, float side = -1f, float radius = Standards.LeadRadius,
+            float departureDegrees = Standards.DepartureDegrees)
         {
             // Built backwards from the merge as a left-curving path, then turned round.
-            float departure = math.radians(Standards.DepartureDegrees);
+            float departure = math.radians(departureDegrees);
             float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
             exempt = arc + 2f;
             if (parallel)
@@ -491,6 +493,13 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>Forks and merges of two ramps: straight branches 10° either side, 20° apart (GAME-FACTS 6: 12° is the least).</summary>
         public const float BranchDegrees = 10f;
+
+        /// <summary>
+        /// Where a ramp splits in two (or two join), the branch that peels off leaves 13° off the other: the game refused two
+        /// ramps parting 5° apart even with one curving away (docs/PLANNER-REQUESTS 10, t-hill-two-way and t-compact-next); its
+        /// 3° allowance was measured only beside a straight main line (GAME-FACTS 6).
+        /// </summary>
+        public const float SplitDepartureDegrees = Standards.StraightSplitDegrees + 1f;
 
         /// <summary>
         /// A loop's lead curves away on the loop's own side at twice its radius, so the loop eases in and out like a spiral (a
@@ -528,8 +537,8 @@ namespace InterchangeArchitect.Core.Design
                     }
                     else
                     {
-                        var lead = start ? ExitLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out float exempt)
-                            : EntryLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out exempt);
+                        var lead = start ? ExitLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out float exempt, departureDegrees: SplitDepartureDegrees)
+                            : EntryLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out exempt, departureDegrees: SplitDepartureDegrees);
                         poses.Add(new Pose
                         {
                             NodePoint = node.Position, Station = float.NaN, LeadPath = lead, Lead = exempt,
@@ -583,8 +592,8 @@ namespace InterchangeArchitect.Core.Design
                         float length = !exit && !float.IsNaN(anchor.LeadFrom) ? math.max(total, station - anchor.LeadFrom) : total;
                         var lead = loop ? (exit ? ExitLead(point, heading, clear, 0f, out exempt, -1f, false, LoopLeadRadius(loopRadius))
                                 : EntryLead(point, heading, clear, 0f, out exempt, false, -1f, LoopLeadRadius(loopRadius)))
-                            : exit ? ExitLead(point, heading, clear, length, out exempt, anchor.LeadSide, anchor.Parallel)
-                            : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom) || anchor.Parallel, anchor.LeadSide);
+                            : exit ? ExitLead(point, heading, clear, length, out exempt, anchor.LeadSide, anchor.Parallel, departureDegrees: anchor.Splits ? SplitDepartureDegrees : Standards.DepartureDegrees)
+                            : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom) || anchor.Parallel, anchor.LeadSide, departureDegrees: anchor.Splits ? SplitDepartureDegrees : Standards.DepartureDegrees);
                         poses.Add(new Pose
                         {
                             NodePoint = point, Station = station, LeadPath = lead, Lead = exempt,

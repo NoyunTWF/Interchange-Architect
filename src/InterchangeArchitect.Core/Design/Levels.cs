@@ -387,6 +387,7 @@ namespace InterchangeArchitect.Core.Design
                     upper[k] = math.min(upper[k], held + grade * away);
                 }
             }
+            Beside(layout, strand, lower, upper);
             for (int k = 0; k < count; k++)
             {
                 if (pinnedStart) { lower[k] = math.max(lower[k], start - grade * stations[k]); upper[k] = math.min(upper[k], start + grade * stations[k]); }
@@ -449,6 +450,42 @@ namespace InterchangeArchitect.Core.Design
             }
             for (int k = 0; k < count; k++) change = math.max(change, math.abs(heights[k] - previous[k]));
             return true;
+        }
+
+        /// <summary>How far a ramp may be above or below the road beside it along its lead (under the game's 3.5 m join band).</summary>
+        private const float BesideBand = 3f;
+
+        /// <summary>
+        /// Along its lead, a ramp stays within <see cref="BesideBand"/> of the road it leaves or joins
+        /// beside it, or of the other branch at a fork or join (held at the node's height). The game splits a raised piece where
+        /// it nears the ground, and the part no longer sharing the node is judged as crossing the road beside it: 4-9 m apart
+        /// was refused NotEnoughClearance (docs/PLANNER-REQUESTS 11, t-compact-next; 12, loops leaving a raised main line).
+        /// </summary>
+        private static void Beside(Layout layout, Strand strand, float[] lower, float[] upper)
+        {
+            var stations = strand.Stations;
+            float length = strand.Path.Length;
+            foreach (bool start in new[] { true, false })
+            {
+                var node = layout.Nodes[start ? strand.StartNode : strand.EndNode];
+                bool split = start ? node.Kind == NodeKind.Diverge || node.Kind == NodeKind.Fork : node.Kind == NodeKind.Merge || node.Kind == NodeKind.Join;
+                if (!split || node.Host == strand.Id) continue;
+                // Its lead parts from the other road as it ends (it curves away until clear, Layout.ExitLead), and its first
+                // piece ends a node offset past that at the earliest: the game builds that piece's height as a straight line.
+                float reach = (start ? strand.LeadStart : strand.LeadEnd) + GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 2f;
+                var host = node.Host >= 0 ? layout.Strands[node.Host] : null;
+                float held = host == null ? NodeHeight(layout, node.Id, strand.Id, out _) : 0f;
+                for (int k = 0; k < stations.Length; k++)
+                {
+                    float along = start ? stations[k] : length - stations[k];
+                    if (along > reach) continue;
+                    // An exit runs on ahead beside its host, an entry came along beside it.
+                    float beside = host != null ? HeightAt(host, node.HostStation + (start ? along : -along)) : held;
+                    // Never against a crossing's own bound: there the rule check turns the design down instead.
+                    lower[k] = math.max(lower[k], math.min(beside - BesideBand, upper[k]));
+                    upper[k] = math.min(upper[k], math.max(beside + BesideBand, lower[k]));
+                }
+            }
         }
 
         /// <summary>

@@ -17,6 +17,9 @@ namespace InterchangeArchitect.Core.Design
     {
         private const float MaximumTurn = math.PI / 3f;
 
+        /// <summary>The shortest piece a street (or path, or track) starts with at its open end.</summary>
+        private const float StreetEndPiece = 40f;
+
         public static void Emit(Layout layout, List<Crossing> crossings, Ground ground, InterchangePlan plan)
         {
             var site = layout.Site;
@@ -72,6 +75,10 @@ namespace InterchangeArchitect.Core.Design
                 }
                 Room(0f, strand.StartNode);
                 Room(length, strand.EndNode);
+                // A street's first piece at its open end: the game folded 12-24 m ones (docs/PLANNER-REQUESTS 9, service4 sites).
+                if (strand.Class != LegClass.Highway)
+                    foreach (var (station, node) in new[] { (0f, strand.StartNode), (length, strand.EndNode) })
+                        if (layout.Nodes[node].Kind == NodeKind.OpenEnd) rooms[station] = math.max(rooms[station], math.min(StreetEndPiece, length));
                 foreach (var attachment in strand.Attachments) Room(attachment.Station, attachment.Node);
                 float RoomAt(float station) => rooms.TryGetValue(station, out float room) ? room : minimum;
                 // Two sets of no-break zones: the hard ones (leads, splits, over a road below) bind every cut; the soft ones also
@@ -126,6 +133,20 @@ namespace InterchangeArchitect.Core.Design
                     bool clear = edge > RoomAt(0f) && edge < length - RoomAt(length) && !InZone(edge, true);
                     foreach (float other in hard) if (math.abs(other - edge) < RoomAt(other)) clear = false;
                     if (clear) hard.Add(edge);
+                }
+                // A ramp's first piece ends as soon as it has parted from the road beside it, where it is still within the
+                // join band of it (Levels.Beside): the game builds the piece's height as a straight line, and a longer one
+                // would rise out of the band beside the other road (docs/PLANNER-REQUESTS 11, 12).
+                foreach (bool first in new[] { true, false })
+                {
+                    var end = layout.Nodes[first ? strand.StartNode : strand.EndNode];
+                    bool split = first ? end.Kind == NodeKind.Diverge || end.Kind == NodeKind.Fork : end.Kind == NodeKind.Merge || end.Kind == NodeKind.Join;
+                    if (!split || end.Host == strand.Id) continue;
+                    float parted = (first ? strand.LeadStart : strand.LeadEnd) + own + 2f;
+                    float station = first ? parted : length - parted;
+                    bool clear = parted < length * 0.5f && !InZone(station);
+                    foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
+                    if (clear) hard.Add(station);
                 }
                 hard.Sort();
 
