@@ -89,8 +89,21 @@ namespace InterchangeArchitect.Core.Design
                     var a = pieces[i];
                     var b = pieces[j];
                     if (i == j || a.Strand == b.Strand) continue;
-                    if (a.StartJoint == b.StartJoint || a.StartJoint == b.EndJoint || a.EndJoint == b.StartJoint || a.EndJoint == b.EndJoint) continue;
+                    bool shared = a.StartJoint == b.StartJoint || a.StartJoint == b.EndJoint || a.EndJoint == b.StartJoint || a.EndJoint == b.EndJoint;
                     if (boxes[i].Max.x < boxes[j].Min.x || boxes[j].Max.x < boxes[i].Min.x || boxes[i].Max.y < boxes[j].Min.y || boxes[j].Max.y < boxes[i].Min.y) continue;
+                    if (shared)
+                    {
+                        // Highway pieces leaving one joint side by side: the game splits a raised one where it nears the ground,
+                        // and the part beyond is judged as crossing the other (docs/PLANNER-REQUESTS 11, 12). Within the join band,
+                        // or a full gap. (Streets meeting at a junction weren't seen refused this way.)
+                        if (i < j && a.Class == LegClass.Highway && b.Class == LegClass.Highway && Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, out float3 at, out float apart, Standards.JoinBand))
+                        {
+                            Blame(i);
+                            Blame(j);
+                            Mark(string.Format(CultureInfo.InvariantCulture, "two roads leaving one joint run side by side at {0} {1:0.0} m apart in height ({2} and {3})", At(at), apart, a.Role, b.Role));
+                        }
+                        continue;
+                    }
                     if (Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, out float3 where, out float gap))
                     {
                         Blame(i);
@@ -261,7 +274,8 @@ namespace InterchangeArchitect.Core.Design
         /// Whether a piece's deck (its centre and both edges, sample by sample) lies over the other's footprint less than the
         /// crossing gap apart in height.
         /// </summary>
-        private static bool Overlap(float3[] a, float halfA, LegClass classA, float3[] b, float halfB, LegClass classB, out float3 where, out float gap)
+        /// <param name="band">Gaps under this are fine too (roads meeting at a joint), 0: none.</param>
+        private static bool Overlap(float3[] a, float halfA, LegClass classA, float3[] b, float halfB, LegClass classB, out float3 where, out float gap, float band = 0f)
         {
             where = default;
             gap = 0f;
@@ -284,7 +298,7 @@ namespace InterchangeArchitect.Core.Design
                         float under = math.lerp(b[q].y, b[q + 1].y, fraction);
                         gap = math.abs(a[p].y - under);
                         float need = a[p].y >= under ? Modes.Gap(classA, classB) : Modes.Gap(classB, classA);
-                        if (gap >= need - 0.05f) continue;
+                        if (gap >= need - 0.05f || gap < band) continue;
                         where = new float3(point.x, a[p].y, point.y);
                         return true;
                     }

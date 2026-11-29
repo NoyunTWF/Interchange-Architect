@@ -351,10 +351,26 @@ namespace InterchangeArchitect.Core.Design
             var lower = new float[count];
             var upper = new float[count];
             for (int k = 0; k < count; k++) { lower[k] = float.MinValue; upper[k] = float.MaxValue; }
-            foreach (var (from, to, required) in HeldStretches(layout, strand, crossings, true))
+            var stretches = HeldStretches(layout, strand, crossings, true);
+            foreach (var (from, to, required) in stretches)
                 // One sample further each way, so the stretch's exact edges (between samples) are at full height too.
                 for (int k = 0; k < count; k++)
                     if (stations[k] >= from - Layout.Step && stations[k] <= to + Layout.Step) lower[k] = math.max(lower[k], required);
+            // No sag on the way up to a crossing or down from it: between an end and its nearest crossing the road stays at
+            // least as high as the lower of the two, over a dip in the hill (a ramp that dips after its diverge and climbs
+            // again, a street that sags past its bridge and climbs the hill: beauty review, 29 November 2026).
+            if (stretches.Count > 0 && strand.Role != Role.Ring)
+            {
+                float startHeight = NodeHeight(layout, strand.StartNode, strand.Id, out _), endHeight = NodeHeight(layout, strand.EndNode, strand.Id, out _);
+                var (firstFrom, _, firstRequired) = stretches[0];
+                var (_, lastTo, lastRequired) = stretches[stretches.Count - 1];
+                bool upClear = !Passes(crossings, strand, 0f, firstFrom), downClear = !Passes(crossings, strand, lastTo, strand.Path.Length);
+                for (int k = 0; k < count; k++)
+                {
+                    if (upClear && stations[k] < firstFrom) lower[k] = math.max(lower[k], math.min(startHeight, firstRequired));
+                    if (downClear && stations[k] > lastTo) lower[k] = math.max(lower[k], math.min(endHeight, lastRequired));
+                }
+            }
             // Cones: no lower bound may need a climb steeper than the grade.
             for (int k = 1; k < count; k++) lower[k] = math.max(lower[k], lower[k - 1] - grade * (stations[k] - stations[k - 1]));
             for (int k = count - 2; k >= 0; k--) lower[k] = math.max(lower[k], lower[k + 1] - grade * (stations[k + 1] - stations[k]));
@@ -387,6 +403,7 @@ namespace InterchangeArchitect.Core.Design
                     upper[k] = math.min(upper[k], held + grade * away);
                 }
             }
+            Beside(layout, strand, lower, upper);
             for (int k = 0; k < count; k++)
             {
                 if (pinnedStart) { lower[k] = math.max(lower[k], start - grade * stations[k]); upper[k] = math.min(upper[k], start + grade * stations[k]); }
@@ -426,6 +443,10 @@ namespace InterchangeArchitect.Core.Design
                 }
                 if (!moved) break;
             }
+            // A road something passes over keeps its corners: a curve there is built as chords that can rise under the deck.
+            bool under = false;
+            foreach (var crossing in crossings) under |= crossing.Fixed == null && crossing.Under == strand.Id;
+            if (!under) Round(heights, lower, upper, pinnedStart, pinnedEnd);
             // Where the road can't break, the game builds one straight piece: plan it straight, so a road crossing over it is
             // set against the height it really has. Its ends stay where they were, inside every bound the grade allows.
             // Kept as it was where a straight line would break a bound (a zone running out of a held stretch).
@@ -445,6 +466,68 @@ namespace InterchangeArchitect.Core.Design
             }
             for (int k = 0; k < count; k++) change = math.max(change, math.abs(heights[k] - previous[k]));
             return true;
+        }
+
+        /// <summary>How far a ramp may be above or below the road beside it along its lead (under the game's 3.5 m join band).</summary>
+        private const float BesideBand = 3f;
+
+        /// <summary>
+        /// Along its lead, a ramp stays within <see cref="BesideBand"/> of the road it leaves or joins
+        /// beside it, or of the other branch at a fork or join (held at the node's height). The game splits a raised piece where
+        /// it nears the ground, and the part no longer sharing the node is judged as crossing the road beside it: 4-9 m apart
+        /// was refused NotEnoughClearance (docs/PLANNER-REQUESTS 11, t-compact-next; 12, loops leaving a raised main line).
+        /// </summary>
+        private static void Beside(Layout layout, Strand strand, float[] lower, float[] upper)
+        {
+            var stations = strand.Stations;
+            float length = strand.Path.Length;
+            foreach (bool start in new[] { true, false })
+            {
+                var node = layout.Nodes[start ? strand.StartNode : strand.EndNode];
+                bool split = start ? node.Kind == NodeKind.Diverge || node.Kind == NodeKind.Fork : node.Kind == NodeKind.Merge || node.Kind == NodeKind.Join;
+                if (!split || node.Host == strand.Id) continue;
+                // Its lead parts from the other road as it ends (it curves away until clear, Layout.ExitLead), and its first
+                // piece ends a node offset past that at the earliest: the game builds that piece's height as a straight line.
+                float reach = (start ? strand.LeadStart : strand.LeadEnd) + GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 2f;
+                var host = node.Host >= 0 ? layout.Strands[node.Host] : null;
+                float held = host == null ? NodeHeight(layout, node.Id, strand.Id, out _) : 0f;
+                for (int k = 0; k < stations.Length; k++)
+                {
+                    float along = start ? stations[k] : length - stations[k];
+                    if (along > reach) continue;
+                    // An exit runs on ahead beside its host, an entry came along beside it.
+                    float beside = host != null ? HeightAt(host, node.HostStation + (start ? along : -along)) : held;
+                    // Never against a crossing's own bound: there the rule check turns the design down instead.
+                    lower[k] = math.max(lower[k], math.min(beside - BesideBand, upper[k]));
+                    upper[k] = math.min(upper[k], math.max(beside + BesideBand, lower[k]));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Vertical curves: the profile's corners (a ramp meeting the hill at full grade, a sag between two slopes) are rounded
+        /// with a running mean about 40 m wide, three times over, inside the same bounds. A V where two grades meet reads as a
+        /// kink (beauty review, 28 November 2026: "V-shaped profile dips"); real crests and sags are curves.
+        /// </summary>
+        private static void Round(float[] heights, float[] lower, float[] upper, bool pinnedStart, bool pinnedEnd)
+        {
+            int count = heights.Length;
+            if (count < 5) return;
+            const int half = 5;
+            var sums = new float[count + 1];
+            for (int pass = 0; pass < 3; pass++)
+            {
+                sums[0] = 0f;
+                for (int k = 0; k < count; k++) sums[k + 1] = sums[k] + heights[k];
+                for (int k = 0; k < count; k++)
+                {
+                    if ((k == 0 && pinnedStart) || (k == count - 1 && pinnedEnd)) continue;
+                    // The window shrinks near the ends, so a pinned end stays where it is and its neighbours lean towards it.
+                    int reach = math.min(half, math.min(k, count - 1 - k));
+                    float mean = (sums[k + reach + 1] - sums[k - reach]) / (2 * reach + 1);
+                    heights[k] = math.clamp(mean, lower[k], math.max(lower[k], upper[k]));
+                }
+            }
         }
 
         /// <summary>
@@ -531,6 +614,12 @@ namespace InterchangeArchitect.Core.Design
             // A through road doesn't dip between bridges this close: its vertical curves need longer, and the dip reads as a
             // roller coaster.
             bool through = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Collector || strand.Role == Role.Ring;
+            // Nor does a flyover (or a crossroad) between two of its crossings unless it can come all the way down and run on the
+            // ground a while: a deck that dips and climbs again reads as two bridges with a sag (beauty review, 28 November 2026).
+            bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Crossroad;
+            // ponytail: not where two highways cross: there a held deck runs over the main lines beside it long enough that no
+            // pillar can stand under it (pieces over 80 m). Upgrade: hold the deck only where it is clear of the roads below.
+            bool held = layout.Site.Kind != SiteKind.System4;
             float gap = through ? math.max(minimum, ThroughDip) : minimum;
             // A highway ring (a network's hub) lifted anywhere is lifted all round: one level, as a rotary's deck is. A street
             // roundabout follows the land between the roads it crosses, as any road does.
@@ -545,6 +634,17 @@ namespace InterchangeArchitect.Core.Design
             {
                 var last = merged[merged.Count - 1];
                 if (stretches[i].From - last.To < gap) merged[merged.Count - 1] = (last.From, math.max(last.To, stretches[i].To), math.max(last.Required, stretches[i].Required));
+                // A flyover too close to come down between two crossings stays up between them, its deck running straight from
+                // one crossing's height to the other's (held in steps the grade smooths; each crossing keeps its own height, so
+                // neither end is held higher than it was).
+                else if (ramp && held && stretches[i].From - last.To < RampDip(strand) && !Passes(crossings, strand, last.To, stretches[i].From))
+                {
+                    const int steps = 4;
+                    for (int k = 0; k < steps; k++)
+                        merged.Add((math.lerp(last.To, stretches[i].From, k / (float)steps), math.lerp(last.To, stretches[i].From, (k + 1) / (float)steps),
+                            math.lerp(last.Required, stretches[i].Required, k / (float)(steps - 1))));
+                    merged.Add(stretches[i]);
+                }
                 else merged.Add(stretches[i]);
             }
             // Nodes and the leads beside them: a ramp's lead runs beside this road from its node, and no piece may end there, so
@@ -585,6 +685,17 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>The least run of a through road between two of its bridges for it to come down in between.</summary>
         private const float ThroughDip = 150f;
+
+        /// <summary>Whether a road passes under another between two of its stations (then it comes down between its bridges).</summary>
+        private static bool Passes(List<Crossing> crossings, Strand strand, float from, float to)
+        {
+            foreach (var crossing in crossings)
+                if (crossing.Under == strand.Id && crossing.Fixed == null && crossing.UnderStation > from && crossing.UnderStation < to) return true;
+            return false;
+        }
+
+        /// <summary>The least run of a ramp between two of its bridges for it to come down in between: down and up at its grade, and 60 m on the ground.</summary>
+        private static float RampDip(Strand strand) => 2f * (Standards.CrossingGap + PlanningMargin) / math.max(0.02f, strand.Grade) + 60f;
 
         /// <summary>The cost of a vertical choice: bridge deck, height, earth moved, levels, weighted by the Priority.</summary>
         private static float VerticalCost(Layout layout, List<Crossing> crossings, Weights weights)

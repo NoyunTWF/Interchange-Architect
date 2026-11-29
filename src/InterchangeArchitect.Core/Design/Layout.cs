@@ -48,6 +48,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Lanes change to the given count from each station on (one lane at a time).</summary>
         public readonly List<(float Station, int Lanes)> LaneChanges = new List<(float, int)>();
 
+        /// <summary>How many of <see cref="LaneChanges"/> are a two-lane ramp's exit-only lane or added lane (Lanes.Balance), not a lane drop of their own.</summary>
+        public int RampLaneChanges;
+
         /// <summary>Nodes part-way along this road, in station order: (station, node, true for an exit or false for an entry or other).</summary>
         public readonly List<(float Station, int Node, NodeKind Kind)> Attachments = new List<(float, int, NodeKind)>();
 
@@ -173,6 +176,21 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>What each road it crosses costs, in metres of road (a bridge, and a level more to look at).</summary>
         public float CrossingCost = 90f;
 
+        /// <summary>
+        /// Metres of road each metre costs by which a crossing of a through road lies further from the junction's middle than
+        /// its carriageways' reach (0: not counted): flyovers stack over the middle (PRD FR-12a), they don't cross out on the legs.
+        /// </summary>
+        public float CentreCost;
+
+        /// <summary>What crossing another ramp costs on top of <see cref="CrossingCost"/>, in metres of road (a level more where they stack).</summary>
+        public float RampCrossingCost;
+
+        /// <summary>
+        /// Refuses a path that crosses a loop already placed: a flyover that cuts across a trumpet's loop needs a long bridge of
+        /// its own over the loop's climb, where the flyover round the outside shares the loop's crossing of the main line.
+        /// </summary>
+        public bool ClearOfLoops;
+
         /// <summary>Candidates that pass the checks compared on their crossings before the best is kept.</summary>
         public int Candidates = 3;
 
@@ -209,6 +227,9 @@ namespace InterchangeArchitect.Core.Design
         public string Failure;
         public int Placements;
 
+        /// <summary>The design's movements whose ramps are one lane wide whatever the lane rule says (Lanes.Balance found no balance for two).</summary>
+        internal HashSet<int> Narrow;
+
         /// <summary>Each road's cut at each of its nodes (GameShapes.Cut), once the layout is done; keyed by strand and node.</summary>
         internal readonly Dictionary<long, float> Cuts = new Dictionary<long, float>();
 
@@ -222,6 +243,7 @@ namespace InterchangeArchitect.Core.Design
             public Path Path;
             public int StartNode, EndNode, Movement;
             public float LeadStart, LeadEnd, Radius;
+            public int Lanes = 1;
         }
 
         internal readonly List<Placement> Log = new List<Placement>();
@@ -230,7 +252,7 @@ namespace InterchangeArchitect.Core.Design
         /// Adds another layout's placed ramps to this one. Both share the same base (the first <paramref name="baseNodes"/>
         /// nodes and the strands they hang off); nodes the other layout made are made again here.
         /// </summary>
-        public void Replay(Layout source, int baseNodes, int firstPlacement = 0)
+        public void Replay(Layout source, int baseNodes, int firstPlacement = 0, int lastPlacement = int.MaxValue)
         {
             var map = new Dictionary<int, int>();
             int Map(int id)
@@ -242,11 +264,11 @@ namespace InterchangeArchitect.Core.Design
                 map[id] = added.Id;
                 return added.Id;
             }
-            float width = Standards.OneWayWidth(1);
-            for (int i = firstPlacement; i < source.Log.Count; i++)
+            for (int i = firstPlacement; i < source.Log.Count && i <= lastPlacement; i++)
             {
                 var placed = source.Log[i];
-                var strand = AddStrand(placed.Role, placed.Path, Map(placed.StartNode), Map(placed.EndNode), 1, width, OneWayPrefab(1), Strands.Count + 100);
+                int lanes = math.max(1, placed.Lanes);
+                var strand = AddStrand(placed.Role, placed.Path, Map(placed.StartNode), Map(placed.EndNode), lanes, Standards.OneWayWidth(lanes), OneWayPrefab(lanes), Strands.Count + 100);
                 strand.LeadStart = placed.LeadStart;
                 strand.LeadEnd = placed.LeadEnd;
                 strand.Movement = placed.Movement;
@@ -443,9 +465,10 @@ namespace InterchangeArchitect.Core.Design
         /// then runs straight out to the deceleration length (GAME-FACTS 6: a ramp curving away builds from a 3° departure).
         /// An entry's lead is the same, mirrored, ending at the merge.
         /// </summary>
-        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt, float side = -1f, bool parallel = false)
+        private static Path ExitLead(float2 node, float angle, float clear, float total, out float exempt, float side = -1f, bool parallel = false, float radius = Standards.LeadRadius,
+            float departureDegrees = Standards.DepartureDegrees)
         {
-            float departure = math.radians(Standards.DepartureDegrees), radius = Standards.LeadRadius;
+            float departure = math.radians(departureDegrees);
             float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
             exempt = arc + 2f;
             if (parallel)
@@ -457,10 +480,11 @@ namespace InterchangeArchitect.Core.Design
             return Path.From(node, angle + side * departure).Arc(side / radius, arc).Line(math.max(0f, total - arc));
         }
 
-        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt, bool parallel = false, float side = -1f)
+        private static Path EntryLead(float2 node, float angle, float clear, float total, out float exempt, bool parallel = false, float side = -1f, float radius = Standards.LeadRadius,
+            float departureDegrees = Standards.DepartureDegrees)
         {
             // Built backwards from the merge as a left-curving path, then turned round.
-            float departure = math.radians(Standards.DepartureDegrees), radius = Standards.LeadRadius;
+            float departure = math.radians(departureDegrees);
             float arc = radius * (math.acos(math.clamp(math.cos(departure) - clear / radius, -1f, 1f)) - departure);
             exempt = arc + 2f;
             if (parallel)
@@ -480,22 +504,20 @@ namespace InterchangeArchitect.Core.Design
         public const float BranchDegrees = 10f;
 
         /// <summary>
-        /// A loop leaves (or joins) on a short straight 20° off the main road: a long, gentle lead would carry the loop so far
-        /// along that its own tail comes back across the lead.
+        /// Where a ramp splits in two (or two join), the branch that peels off leaves 13° off the other: the game refused two
+        /// ramps parting 5° apart even with one curving away (docs/PLANNER-REQUESTS 10, t-hill-two-way and t-compact-next); its
+        /// 3° allowance was measured only beside a straight main line (GAME-FACTS 6).
         /// </summary>
-        public const float LoopLeadDegrees = 20f;
+        public const float SplitDepartureDegrees = Standards.StraightSplitDegrees + 1f;
 
-        private static Path StraightLead(float2 node, float angle, bool exit, float clear, out float exempt)
-        {
-            float departure = math.radians(LoopLeadDegrees);
-            float length = clear / math.sin(departure) + 2f;
-            exempt = length;
-            if (exit) return Path.From(node, angle - departure).Line(length);
-            float2 start = node - Plan.Direction(angle + departure) * length;
-            return Path.From(start, angle + departure).Line(length);
-        }
+        /// <summary>
+        /// A loop's lead curves away on the loop's own side at twice its radius, so the loop eases in and out like a spiral (a
+        /// straight lead at an angle made every loop a rounded square: beauty review, 28 November 2026). It leaves at the usual 5°
+        /// and curves away (GAME-FACTS 6: a curving branch builds from 3°).
+        /// </summary>
+        public static float LoopLeadRadius(float loopRadius) => math.max(2f * loopRadius, 70f);
 
-        private List<Pose> Poses(Anchor anchor, bool start, float clearHalfWidth, bool loop)
+        private List<Pose> Poses(Anchor anchor, bool start, float clearHalfWidth, bool loop, float loopRadius = 0f)
         {
             var poses = new List<Pose>();
             switch (anchor.Kind)
@@ -509,7 +531,9 @@ namespace InterchangeArchitect.Core.Design
                         // Straight on, as far as the ramp needs before it turns: across the through road, round a loop.
                         float2 direction = Plan.Direction(anchor.Angle);
                         // At least as long as the other branch takes to peel clear, so their second pieces never sit side by side.
-                        foreach (float extra in new[] { 0f, 80f, 170f, 280f })
+                        // Every 30 m, so a loop starts its circle just past the road it crosses (a trumpet's loop is round); a
+                        // flyover may run on far enough to pass a loop on the far side and wrap round it (a trumpet's bell).
+                        for (float extra = 0f; extra <= (loop ? 300f : 520f); extra += 30f)
                         {
                             float lead = math.max(Standards.ForkLead, 60f) + extra;
                             float2 far = start ? node.Position + direction * lead : node.Position - direction * lead;
@@ -522,8 +546,8 @@ namespace InterchangeArchitect.Core.Design
                     }
                     else
                     {
-                        var lead = start ? ExitLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out float exempt)
-                            : EntryLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out exempt);
+                        var lead = start ? ExitLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out float exempt, departureDegrees: SplitDepartureDegrees)
+                            : EntryLead(node.Position, anchor.Angle, clear, Standards.ForkLead, out exempt, departureDegrees: SplitDepartureDegrees);
                         poses.Add(new Pose
                         {
                             NodePoint = node.Position, Station = float.NaN, LeadPath = lead, Lead = exempt,
@@ -575,9 +599,10 @@ namespace InterchangeArchitect.Core.Design
                         float heading = host.Path.AngleAt(station);
                         float exempt;
                         float length = !exit && !float.IsNaN(anchor.LeadFrom) ? math.max(total, station - anchor.LeadFrom) : total;
-                        var lead = loop ? StraightLead(point, heading, exit, clear, out exempt)
-                            : exit ? ExitLead(point, heading, clear, length, out exempt, anchor.LeadSide, anchor.Parallel)
-                            : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom) || anchor.Parallel, anchor.LeadSide);
+                        var lead = loop ? (exit ? ExitLead(point, heading, clear, 0f, out exempt, -1f, false, LoopLeadRadius(loopRadius))
+                                : EntryLead(point, heading, clear, 0f, out exempt, false, -1f, LoopLeadRadius(loopRadius)))
+                            : exit ? ExitLead(point, heading, clear, length, out exempt, anchor.LeadSide, anchor.Parallel, departureDegrees: anchor.Splits ? SplitDepartureDegrees : Standards.DepartureDegrees)
+                            : EntryLead(point, heading, clear, length, out exempt, !float.IsNaN(anchor.LeadFrom) || anchor.Parallel, anchor.LeadSide, departureDegrees: anchor.Splits ? SplitDepartureDegrees : Standards.DepartureDegrees);
                         poses.Add(new Pose
                         {
                             NodePoint = point, Station = station, LeadPath = lead, Lead = exempt,
@@ -647,8 +672,8 @@ namespace InterchangeArchitect.Core.Design
             int lanes = math.max(1, spec.Lanes);
             float halfWidth = Standards.OneWayWidth(lanes) * 0.5f;
             bool loop = spec.Form == RampForm.Loop;
-            var starts = Poses(spec.Start, true, halfWidth, loop);
-            var ends = Poses(spec.End, false, halfWidth, loop);
+            var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius);
+            var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius);
             if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
             float minimum = Standards.MinimumRadius(spec.Role);
             var radii = new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f) };
@@ -675,7 +700,8 @@ namespace InterchangeArchitect.Core.Design
                             // Any other ramp turns the way it is going, with at most a gentle reverse: two arcs that nearly cancel
                             // would swing it round a needless circle.
                             if (spec.Form != RampForm.Loop && math.abs(first) + math.abs(second) > math.abs(turn) + spec.ExtraTurn) continue;
-                            float cost = length + a.LeadPath.Length + b.LeadPath.Length + (r == 1 ? -20f : r == 2 ? 30f : 0f);
+                            float cost = length + a.LeadPath.Length + b.LeadPath.Length + (r == 1 ? -20f : r == 2 ? 30f : 0f)
+                                + Shape(spec.Form, first, second, turn, length - math.abs(first * radii[r]) - math.abs(second * radii[r]), radii[r]);
                             if (spec.MostLength > 0f && length + a.LeadPath.Length + b.LeadPath.Length > spec.MostLength) continue;
                             candidates.Add(new Candidate { Cost = cost, Start = s, End = e, Radius = radii[r], Kind = kind });
                         }
@@ -716,8 +742,9 @@ namespace InterchangeArchitect.Core.Design
                     if (Diagnose) { Reasons.TryGetValue(why, out int seen); Reasons[why] = seen + 1; }
                     continue;
                 }
-                passed++;
-                float cost = candidate.Cost + crossings * spec.CrossingCost;
+                // One that crosses another ramp where that is dear doesn't end the search: a dearer way round may be cheaper in all.
+                if (rampCrossings == 0 || spec.RampCrossingCost == 0f) passed++;
+                float cost = candidate.Cost + crossings * spec.CrossingCost + rampCrossings * spec.RampCrossingCost + (spec.CentreCost > 0f ? CrossingSpread(path) * spec.CentreCost : 0f);
                 if (cost < bestCost) { bestCost = cost; bestPath = path; bestCandidate = c; }
             }
             Placements++;
@@ -736,9 +763,25 @@ namespace InterchangeArchitect.Core.Design
                 if (spec.End.Kind == AnchorKind.Carriage && spec.End.Carriage.Approach != null) best.SplitEnd = spec.End.Carriage.Approach.Length;
                 best.Movement = spec.Movement;
                 best.DesignRadius = candidate.Radius;
-                Log.Add(new Placement { Role = spec.Role, Path = bestPath, StartNode = startNode, EndNode = endNode, LeadStart = a.Lead, LeadEnd = b.Lead, Radius = candidate.Radius, Movement = spec.Movement });
+                Log.Add(new Placement { Role = spec.Role, Path = bestPath, StartNode = startNode, EndNode = endNode, LeadStart = a.Lead, LeadEnd = b.Lead, Radius = candidate.Radius, Movement = spec.Movement, Lanes = lanes });
             }
             return best;
+        }
+
+        /// <summary>Metres of road a radian of reverse curve is worth: an S costs about what 200 m more of a clean sweep would.</summary>
+        internal const float ReverseCost = 200f;
+
+        /// <summary>
+        /// What a candidate's shape costs beyond its length, in metres: real ramps are one sweep (a reverse curve wastes turning
+        /// and reads as an S; beauty reviews of 28 November 2026 turned down S-shaped tails, elbows and bulges), and a loop is one
+        /// round curve (a straight between its arcs makes a racetrack or a hook).
+        /// </summary>
+        internal static float Shape(RampForm form, float first, float second, float turn, float straight, float radius)
+        {
+            float wasted = math.max(0f, math.abs(first) + math.abs(second) - math.abs(turn));
+            float cost = wasted * ReverseCost;
+            if (form == RampForm.Loop) cost += 2f * math.max(0f, straight - 0.3f * radius);
+            return cost;
         }
 
         private static bool KindAllowed(RampForm form, int first, int second)
@@ -797,6 +840,37 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
+        /// <summary>
+        /// How far, summed, the path's crossings of through roads (main lines, trunks, collector roads) lie beyond the
+        /// carriageways' reach from the junction's middle.
+        /// </summary>
+        private float CrossingSpread(Path path)
+        {
+            float spread = 0f;
+            var points = path.Sample(Step, out _);
+            var seen = new HashSet<(int, int)>();
+            for (int i = 0; i + 1 < points.Length; i++)
+            {
+                near.Clear();
+                index.Within((points[i] + points[i + 1]) * 0.5f, Step, near);
+                foreach (var (other, segment) in near)
+                {
+                    var strand = Strands[other];
+                    if (strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Collector) continue;
+                    if (!Plan.Intersect(points[i], points[i + 1], strand.Points[segment], strand.Points[segment + 1], out float along, out _) || !seen.Add((other, segment))) continue;
+                    float free = Standards.CarriagewayGap(strand.Width) + strand.Width + 20f;
+                    spread += math.max(0f, math.distance(math.lerp(points[i], points[i + 1], along), Site.Centre) - free);
+                }
+            }
+            return spread;
+        }
+
+        /// <summary>How many of the last checked path's crossings were of ramps rather than through roads (Clear).</summary>
+        private int rampCrossings;
+
+        /// <summary>How many of the last checked path's crossings were of loops (Clear).</summary>
+        private int loopCrossings;
+
         /// <summary>Why a ramp path can't be built here, or null; counts the roads it crosses.</summary>
         private string Check(Path path, float halfWidth, RampSpec spec, Pose start, Pose end, out int crossings)
         {
@@ -809,8 +883,10 @@ namespace InterchangeArchitect.Core.Design
             if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end)) return "too close to another junction";
             // Room to climb from each end: past its lead (no piece ends there) and a piece, then the climb itself.
             float piece = Standards.MinimumPiece(2f * halfWidth) + Step;
-            return Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings,
+            string why = Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings,
                 spec.Climb > 0f ? start.Lead + piece + spec.Climb : 0f, spec.Climb > 0f ? end.Lead + piece + spec.Climb : 0f);
+            if (why == null && spec.ClearOfLoops && loopCrossings > 0) return "it would cross a loop";
+            return why;
         }
 
         /// <summary>
@@ -821,6 +897,8 @@ namespace InterchangeArchitect.Core.Design
             float climbStart = 0f, float climbEnd = 0f)
         {
             crossings = 0;
+            rampCrossings = 0;
+            loopCrossings = 0;
             var points = path.Sample(Step, out var stations);
             int count = points.Length;
             float length = path.Length;
@@ -861,6 +939,8 @@ namespace InterchangeArchitect.Core.Design
                         if (sine < math.sin(math.radians(Standards.MinimumCrossingDegrees))) return "it would cross " + Words(strand.Role) + " too shallowly";
                         float station = math.lerp(stations[i], stations[i + 1], along);
                         crossingsAt.Add((station, (halfWidth + strand.HalfWidth + 1f) / sine + Step));
+                        if (strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Collector && strand.Role != Role.Split) rampCrossings++;
+                        if (strand.Role == Role.Loop) loopCrossings++;
                         if ((climbStart > 0f && station < climbStart) || (climbEnd > 0f && station > length - climbEnd))
                         {
                             // Low here, so the other road must be the one above: not a main line, nor a ramp near its own ends.

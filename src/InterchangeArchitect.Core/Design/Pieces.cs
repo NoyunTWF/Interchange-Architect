@@ -17,6 +17,9 @@ namespace InterchangeArchitect.Core.Design
     {
         private const float MaximumTurn = math.PI / 3f;
 
+        /// <summary>The shortest piece a street (or path, or track) starts with at its open end.</summary>
+        private const float StreetEndPiece = 40f;
+
         public static void Emit(Layout layout, List<Crossing> crossings, Ground ground, InterchangePlan plan)
         {
             var site = layout.Site;
@@ -72,6 +75,10 @@ namespace InterchangeArchitect.Core.Design
                 }
                 Room(0f, strand.StartNode);
                 Room(length, strand.EndNode);
+                // A street's first piece at its open end: the game folded 12-24 m ones (docs/PLANNER-REQUESTS 9, service4 sites).
+                if (strand.Class != LegClass.Highway)
+                    foreach (var (station, node) in new[] { (0f, strand.StartNode), (length, strand.EndNode) })
+                        if (layout.Nodes[node].Kind == NodeKind.OpenEnd) rooms[station] = math.max(rooms[station], math.min(StreetEndPiece, length));
                 foreach (var attachment in strand.Attachments) Room(attachment.Station, attachment.Node);
                 float RoomAt(float station) => rooms.TryGetValue(station, out float room) ? room : minimum;
                 // Two sets of no-break zones: the hard ones (leads, splits, over a road below) bind every cut; the soft ones also
@@ -126,6 +133,20 @@ namespace InterchangeArchitect.Core.Design
                     bool clear = edge > RoomAt(0f) && edge < length - RoomAt(length) && !InZone(edge, true);
                     foreach (float other in hard) if (math.abs(other - edge) < RoomAt(other)) clear = false;
                     if (clear) hard.Add(edge);
+                }
+                // A ramp's first piece ends as soon as it has parted from the road beside it, where it is still within the
+                // join band of it (Levels.Beside): the game builds the piece's height as a straight line, and a longer one
+                // would rise out of the band beside the other road (docs/PLANNER-REQUESTS 11, 12).
+                foreach (bool first in new[] { true, false })
+                {
+                    var end = layout.Nodes[first ? strand.StartNode : strand.EndNode];
+                    bool split = first ? end.Kind == NodeKind.Diverge || end.Kind == NodeKind.Fork : end.Kind == NodeKind.Merge || end.Kind == NodeKind.Join;
+                    if (!split || end.Host == strand.Id) continue;
+                    float parted = (first ? strand.LeadStart : strand.LeadEnd) + own + 2f;
+                    float station = first ? parted : length - parted;
+                    bool clear = parted < length * 0.5f && !InZone(station);
+                    foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
+                    if (clear) hard.Add(station);
                 }
                 hard.Sort();
 
@@ -263,30 +284,46 @@ namespace InterchangeArchitect.Core.Design
             Simplify(strand, worst, last, into);
         }
 
-        /// <summary>Evenly cuts a stretch that is too long or turns too much, moving cuts out of no-break zones.</summary>
+        /// <summary>
+        /// Cuts a stretch that is too long or turns too much into even pieces: each cut goes to the free station nearest its even
+        /// place that keeps the piece before it short enough (out of no-break zones, a node's room from the last cut), else to
+        /// the even place itself. (Skipping a cut whose zone had no usable edge, as before, left pieces of 85-130 m beside
+        /// flyovers' leads and pillars.)
+        /// </summary>
         private static void Subdivide(Strand strand, float[] elevation, float a, float b, float minimum, float roomA, float roomB, List<(float From, float To)> zones, List<float> cuts)
         {
             bool elevated = false;
             for (int k = 0; k < strand.Points.Length; k++)
                 if (strand.Stations[k] >= a - 0.1f && strand.Stations[k] <= b + 0.1f && elevation[k] > 0.75f) elevated = true;
-            float longest = elevated ? Modes.LongestRaisedPiece(strand.Class) : Standards.MaximumGroundPiece;
-            float turn = math.abs(strand.Path.TurnBetween(a, b));
-            int pieces = math.max(1, (int)math.max(math.ceil((b - a) / (longest - 0.5f)), math.ceil(turn / MaximumTurn)));
-            float previous = a;
-            for (int p = 1; p < pieces; p++)
+            float limit = (elevated ? Modes.LongestRaisedPiece(strand.Class) : Standards.MaximumGroundPiece) - 0.5f;
+            bool Blocked(float station)
             {
-                float cut = a + (b - a) * p / pieces;
-                foreach (var (from, to) in zones)
-                {
-                    if (cut <= from || cut >= to) continue;
-                    // The nearer edge that keeps the piece before it long enough and not too long.
-                    bool before = from - previous >= (previous == a ? roomA : minimum) && from > a;
-                    bool after = to - previous <= longest && to < b - roomB;
-                    cut = before && (!after || cut - from <= to - cut) ? from : after ? to : cut;
-                }
-                if (cut - previous < (previous == a ? roomA : minimum) || b - cut < roomB) continue;
-                cuts.Add(cut);
-                previous = cut;
+                foreach (var (from, to) in zones) if (station > from + 0.01f && station < to - 0.01f) return true;
+                return false;
+            }
+            float previous = a;
+            for (int guard = 0; guard < 64; guard++)
+            {
+                float rest = b - previous;
+                int left = (int)math.max(math.ceil(rest / limit), math.ceil(math.abs(strand.Path.TurnBetween(previous, b)) / MaximumTurn));
+                if (left <= 1) break;
+                float target = previous + rest / left;
+                float low = previous + (previous == a ? roomA : minimum), high = math.min(previous + limit, b - roomB);
+                // One cubic follows at most MaximumTurn of arc.
+                while (high > low && math.abs(strand.Path.TurnBetween(previous, high)) > MaximumTurn) high -= 1f;
+                // Free stations: every metre, and every zone's edges (between two zones that nearly touch, only the edges are free).
+                var free = new List<float>();
+                for (float station = math.ceil(low); station <= high; station += 1f) free.Add(station);
+                foreach (var (from, to) in zones) { free.Add(from); free.Add(to); }
+                float best = float.NaN;
+                foreach (float station in free)
+                    if (station >= low && station <= high && (float.IsNaN(best) || math.abs(station - target) < math.abs(best - target)) && !Blocked(station)) best = station;
+                // Nothing free within reach: the even place itself, in the zone (most zones keep a margin, and the rule check
+                // judges the pillar and the parting there); a piece over 80 m is refused outright.
+                if (float.IsNaN(best) && target >= low && target <= high) best = target;
+                if (float.IsNaN(best)) break;
+                cuts.Add(best);
+                previous = best;
             }
         }
 

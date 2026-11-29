@@ -40,7 +40,8 @@ namespace InterchangeArchitect.Core.Design
                 if (strand.Role == Role.Diagonal) counts.Diagonals++;
                 if (!IsRamp(strand)) continue;
                 float turn = strand.Path.Turn;
-                if (math.abs(turn) >= LoopTurn)
+                // A sharp right turn (a stem at a shallow angle) may turn as far as a loop, but it turns the way it goes.
+                if (math.abs(turn) >= LoopTurn && strand.Role != Role.Direct)
                 {
                     counts.Loops++;
                     // A loop that ends on the through road carries traffic onto it (A, as parclo A's loops are on-ramps).
