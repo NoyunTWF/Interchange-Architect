@@ -48,10 +48,14 @@ namespace InterchangeArchitect.Core.Design
     ///   of each other) inside the game's first piece from the node, with the next node's room at its other end, and 0.75 m to
     ///   spare (a 60 m ramp parting at 58.5 m built, at 59.8 m it didn't). A branch of a wedge under 12° whose first piece ends
     ///   1.25 m or more up was refused (1.4 m; 0.9 and 1.1 m built).
-    /// - The game's split: it cuts a piece where its deck crosses 2 m above the ground (a ramp rising 12 m over 160 m became a
-    ///   24 m ground piece and two elevated ones). The part beyond shares no node with the roads at the joint, so it must part
-    ///   from them before the cut and keep clear of them after it. A raised split between highways (7 m and more up) whose
-    ///   branch comes down to the ground in one piece was refused every time.
+    /// - The game's split: it cuts a piece that rises to a bridge (6 m and up; one coming off a 4.3 m split built uncut)
+    ///   between ground and bridge, the 2-4 m stretch joining the bridge for up to 8 m. The part beyond shares no node with the
+    ///   roads at the joint, so it must part from them first and keep clear of them after. A raised split between highways
+    ///   (7 m and more up) whose branch comes down to the ground in one piece was refused every time.
+    /// - Height gaps at a merge or split: two roads meeting at a node side by side, one for a raised end (1.25 m and up) and
+    ///   one on the ground, more than 1 m apart in height where they still overlap, are judged as crossing: NotEnoughClearance
+    ///   (a main line left 1.5-3.6 m over the ground where the fill under it ended, beside a ramp on the ground, up to 2 m
+    ///   apart: refused). Roads parting on banks of shaped ground at different heights built every time.
     /// - Clearance where roads share no node: deck to deck 3.6-5.5 m over a highway (5.9 m over a street) is
     ///   NotEnoughClearance; under 3.6 m a crossing is joined at grade without an error, and decks side by side overlap
     ///   (OverlapExisting). From 5.6 m the game lifts the deck and builds; from 7.5 m (8 m over a street) as planned.
@@ -68,8 +72,8 @@ namespace InterchangeArchitect.Core.Design
         public const float StraightWedgeDegrees = 11f, CurvingWedgeDegrees = 1.25f, WedgeDegrees = 12f, PartingDegrees = 40f, StraightOnDegrees = 1.8f;
         public const float PartingMargin = 0.75f;
         public const float WedgeRaisedEnd = 1.25f;
-        public const float SplitHeight = 2f, BridgeHeight = 4f, CapReach = 9.5f, RaisedJoint = 7f;
-        public const float JoinedBelow = 3.6f;
+        public const float SplitHeight = 2f, BridgeHeight = 4f, CutReach = 6f, CapReach = 9.5f, RaisedJoint = 7f;
+        public const float JoinedBelow = 3.6f, TaperGap = 1f, NodeArea = 4f;
         public const float HighwayRefusedBelow = 5.6f, StreetRefusedBelow = 6f;
         private const float Step = 2f;
 
@@ -122,7 +126,9 @@ namespace InterchangeArchitect.Core.Design
             // shorter than the road is wide is dropped, so a cut that close to an end makes none.
             var cuts = new List<float> { 0f };
             float e0 = piece.StartElevation, e1 = piece.EndElevation;
-            if ((e0 < BridgeHeight) != (e1 < BridgeHeight) && math.abs(e1 - e0) > 1e-3f)
+            // Only a piece that rises to a real bridge is counted as cut: one coming off a 4.3 m split built in game
+            // (run 20261129-150656) though the bands put a cut 12 m along it; every refusal of this kind reached 6.8 m or more.
+            if ((e0 < BridgeHeight) != (e1 < BridgeHeight) && math.max(e0, e1) >= CutReach && math.abs(e1 - e0) > 1e-3f)
             {
                 float At(float height) => travelled * math.saturate((height - e0) / (e1 - e0));
                 float bridge = At(BridgeHeight), low = At(SplitHeight);
@@ -393,7 +399,13 @@ namespace InterchangeArchitect.Core.Design
                             // Edges that share a node are exempt, as in the game's own overlap check.
                             int a0 = NodeAt(a, tracks[i], pa, true), a1 = NodeAt(a, tracks[i], pa, false);
                             int b0 = NodeAt(b, tracks[j], pb, true), b1 = NodeAt(b, tracks[j], pb, false);
-                            if ((a0 >= 0 && (a0 == b0 || a0 == b1)) || (a1 >= 0 && (a1 == b0 || a1 == b1))) continue;
+                            int node = a0 >= 0 && (a0 == b0 || a0 == b1) ? a0 : a1 >= 0 && (a1 == b0 || a1 == b1) ? a1 : -1;
+                            if (node >= 0)
+                            {
+                                // Two roads leaving one node side by side keep its exemption only while level with each other.
+                                if (Taper(a, tracks[i], pa, b, tracks[j], pb, node, out var taper, i, j)) { found.Add(taper); goto next; }
+                                continue;
+                            }
                             if (Overlap(a, tracks[i], tracks[i].Cuts[pa], tracks[i].Cuts[pa + 1], b, tracks[j], tracks[j].Cuts[pb], tracks[j].Cuts[pb + 1], shared, out var refusal, i, j))
                             {
                                 found.Add(refusal);
@@ -455,6 +467,50 @@ namespace InterchangeArchitect.Core.Design
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// Two roads meeting at a node and running on side by side from it (a ramp's taper at a merge or a split) at different
+        /// heights: the game judges them as crossing and refuses them, NotEnoughClearance (the main line 1.5-3.6 m over the
+        /// ground where the fill under it ended, beside a ramp on the ground: up to 2 m apart, refused, player sites of run
+        /// 20261129-154505). Within a few metres of the node is the node's own area.
+        /// </summary>
+        private static bool Taper(PlannedPiece a, Track ta, int partA, PlannedPiece b, Track tb, int partB, int node, out GameRefusal refusal, int i, int j)
+        {
+            refusal = default;
+            if (Modes.FamilyOf(a.Class) != Family.Motor || Modes.FamilyOf(b.Class) != Family.Motor) return false;
+            bool aStart = a.StartJoint == node, bStart = b.StartJoint == node;
+            // One leaves the node for a raised end (1.25 m and more up, as the narrow wedge rule) beside the other on the ground:
+            // roads on banks of shaped ground parting side by side at different heights built every time, and so did ends 0.9-1.1 m up.
+            float farA = aStart ? a.EndElevation : a.StartElevation, farB = bStart ? b.EndElevation : b.StartElevation;
+            bool raisedA = farA >= WedgeRaisedEnd, raisedB = farB >= WedgeRaisedEnd;
+            if (raisedA == raisedB || math.max(a.StartElevation, a.EndElevation) >= WedgeRaisedEnd && math.max(b.StartElevation, b.EndElevation) >= WedgeRaisedEnd) return false;
+            float lengthA = ta.Stations[ta.Stations.Length - 1], lengthB = tb.Stations[tb.Stations.Length - 1];
+            float halfA = Rules.Width(a) * 0.5f, halfB = Rules.Width(b) * 0.5f;
+            float worst = 0f;
+            float3 place = default;
+            for (int p = 0; p < ta.Points.Length; p++)
+            {
+                float fromNode = aStart ? ta.Stations[p] : lengthA - ta.Stations[p];
+                if (fromNode < NodeArea || ta.Stations[p] < ta.Cuts[partA] - 0.01f || ta.Stations[p] > ta.Cuts[partA + 1] + 0.01f) continue;
+                for (int q = 0; q + 1 < tb.Points.Length; q++)
+                {
+                    float2 segment = tb.Points[q + 1].xz - tb.Points[q].xz;
+                    float lengthSquared = math.max(1e-6f, math.lengthsq(segment));
+                    float fraction = math.dot(ta.Points[p].xz - tb.Points[q].xz, segment) / lengthSquared;
+                    if (fraction < 0f || fraction > 1f) continue;
+                    float station = math.lerp(tb.Stations[q], tb.Stations[q + 1], fraction);
+                    if ((bStart ? station : lengthB - station) < NodeArea) continue;
+                    if (math.abs(Plan.Cross(segment, ta.Points[p].xz - tb.Points[q].xz)) / math.sqrt(lengthSquared) >= halfA + halfB - 0.5f) continue;
+                    float gap = math.abs(ta.Points[p].y - math.lerp(tb.Points[q].y, tb.Points[q + 1].y, fraction));
+                    if (gap > worst) { worst = gap; place = ta.Points[p]; }
+                }
+            }
+            if (worst < TaperGap || worst >= Kept(a, b)) return false;
+            refusal = new GameRefusal(GameError.NotEnoughClearance, place, i, j, string.Format(CultureInfo.InvariantCulture,
+                "a height gap at the merge: a {0} and a {1} meet side by side but up to {2:0.0} m apart in height where they still overlap, so the game judges them as crossing (keep the raised one's ground under it until they have parted, within {3:0.0} m)",
+                a.Role, b.Role, worst, TaperGap));
+            return true;
         }
 
         /// <summary>Deck to deck the game keeps exactly as planned (GAME-FACTS 2, 10): 7.5 m over a highway, 8 m over a street.</summary>
