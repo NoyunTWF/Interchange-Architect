@@ -281,21 +281,28 @@ namespace InterchangeArchitect.Core.Design
             float radius = Standards.MainlineRadius * 0.5f, shift = gap * 0.5f;
             // A reverse curve of two arcs shifts sideways by s over sqrt(s (4R − s)); a little more leaves the CSC its straight.
             float length = math.sqrt(shift * (4f * radius - shift)) * 1.05f + 1f;
-            float2 right = -Plan.Left(leg.Heading);
-            float angle = Plan.Angle(leg.Heading);
             // The halves part at the node 5° either way and curve apart: the game refuses two branches leaving at 0° (GAME-FACTS 6).
             float part = math.radians(Standards.DepartureDegrees);
-            leg.In.Point = leg.Mouth + leg.Heading * length + right * shift;
-            leg.Out.Point = leg.Mouth + leg.Heading * length - right * shift;
             leg.In.Split = leg.Out.Split = true;
             if (leg.Realigned)
             {
                 // Swung onto the frame: the halves part at the real end and curve round onto the frame's leg in one go.
-                float open = Plan.Angle(leg.OpenHeading);
-                leg.In.Approach = Smooth(leg.OpenMouth, open - part, leg.In.Point, angle, radius);
-                leg.Out.Approach = Smooth(leg.Out.Point, angle + math.PI, leg.OpenMouth, open + math.PI + part, radius);
+                float2 coreRight = -Plan.Left(leg.Heading);
+                float coreAngle = Plan.Angle(leg.Heading), open = Plan.Angle(leg.OpenHeading);
+                leg.In.Point = leg.Mouth + leg.Heading * length + coreRight * shift;
+                leg.Out.Point = leg.Mouth + leg.Heading * length - coreRight * shift;
+                leg.In.Approach = Smooth(leg.OpenMouth, open - part, leg.In.Point, coreAngle, radius);
+                leg.Out.Approach = Smooth(leg.Out.Point, coreAngle + math.PI, leg.OpenMouth, open + math.PI + part, radius);
                 if (leg.In.Approach != null && leg.Out.Approach != null) return;
+                // No curve fits from the real end: the leg stays as drawn.
+                leg.Realigned = false;
+                leg.Mouth = leg.OpenMouth;
+                leg.Heading = leg.OpenHeading;
             }
+            float2 right = -Plan.Left(leg.Heading);
+            float angle = Plan.Angle(leg.Heading);
+            leg.In.Point = leg.Mouth + leg.Heading * length + right * shift;
+            leg.Out.Point = leg.Mouth + leg.Heading * length - right * shift;
             leg.In.Approach = Path.Csc(leg.Mouth, angle - part, leg.In.Point, angle, -radius, radius);
             leg.Out.Approach = Path.Csc(leg.Out.Point, angle + math.PI, leg.Mouth, angle + math.PI + part, radius, -radius);
         }
