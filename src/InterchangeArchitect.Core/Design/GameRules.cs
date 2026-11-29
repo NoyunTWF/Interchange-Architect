@@ -1,0 +1,624 @@
+// Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
+using System.Collections.Generic;
+using System.Globalization;
+using Unity.Mathematics;
+
+namespace InterchangeArchitect.Core.Design
+{
+    /// <summary>What the game says when it refuses a piece: the names of its own error icons, plus the join it makes silently.</summary>
+    internal enum GameError { InvalidShape, NotEnoughClearance, OverlapExisting, SteepSlope, TightCurve, JoinedAtGrade, ElevationRange }
+
+    /// <summary>One piece the game would refuse, where, and why in plain words.</summary>
+    internal readonly struct GameRefusal
+    {
+        public readonly GameError Error;
+        public readonly float3 Position;
+        public readonly int Piece, Other;
+        public readonly string Why;
+
+        public GameRefusal(GameError error, float3 position, int piece, int other, string why)
+        {
+            Error = error;
+            Position = position;
+            Piece = piece;
+            Other = other;
+            Why = why;
+        }
+
+        private const string Opening = "the game would refuse it (";
+
+        /// <summary>The error's name and why, for the player: messages name places by the road ends only, so no position here.</summary>
+        public override string ToString() => Opening + Error + "): " + Why;
+
+        /// <summary>Whether a rule line is one of these.</summary>
+        public static bool Said(string line) => line != null && line.StartsWith(Opening, System.StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Predicts, off-game, what the game would refuse in a planned design, so the search can drop it before it is shown.
+    /// The rules and their numbers were measured in game (the dev runner's experiments in docs/GAME-FACTS.md and every refusal
+    /// it recorded) and re-implemented here from what the game's net validation and course splitting check; no game code is
+    /// used. Only the pieces and joints are read (and the open ends the plan joins), so a test, the search and a design dumped
+    /// from a game run are all judged the same way.
+    /// - Street ends: a street piece that carries a city street straight on with its own prefab (the game merges the two) and
+    ///   is shorter than 40 m folds: InvalidShape (12-24 m pieces were refused on every service site; 40 m is the margin asked).
+    /// - Wedges: two roads leaving one node less than 12° apart fold if they run on straight under 11° (10° refused, 12°
+    ///   built). Curving away helps only where the other road carries a third straight on, or between highways alone: then they
+    ///   build from 1.5° (1° refused). Every road meeting another under 40° also needs room to part from it (their decks clear
+    ///   of each other) inside the game's first piece from the node, with the next node's room at its other end, and 0.75 m to
+    ///   spare (a 60 m ramp parting at 58.5 m built, at 59.8 m it didn't). A branch of a wedge under 12° whose first piece ends
+    ///   1.25 m or more up was refused (1.4 m; 0.9 and 1.1 m built).
+    /// - The game's split: it cuts a piece that rises to a bridge (6 m and up; one coming off a 4.3 m split built uncut)
+    ///   between ground and bridge, the 2-4 m stretch joining the bridge for up to 8 m. The part beyond shares no node with the
+    ///   roads at the joint, so it must part from them first and keep clear of them after. A raised split between highways
+    ///   (7 m and more up) whose branch comes down to the ground in one piece was refused every time.
+    /// - Height gaps at a merge or split: two highway pieces meeting at a node side by side, one for a raised end (1.25 m and up) and
+    ///   one on the ground, more than 1 m apart in height where they still overlap, are judged as crossing: NotEnoughClearance
+    ///   (a main line left 1.5-3.6 m over the ground where the fill under it ended, beside a ramp on the ground, up to 2 m
+    ///   apart: refused). Roads parting on banks of shaped ground at different heights built every time.
+    /// - Clearance where roads share no node: deck to deck 3.6-5.5 m over a highway (5.9 m over a street) is
+    ///   NotEnoughClearance; under 3.6 m a crossing is joined at grade without an error, and decks side by side overlap
+    ///   (OverlapExisting). From 5.6 m the game lifts the deck and builds; from 7.5 m (8 m over a street) as planned.
+    /// - Pillars: a raised node's pillar stands half the lower road's width and 1.75 m from its middle (7.5 m refused, 8 m
+    ///   clear over a 12 m road); the 16 m cap under a 3-lane deck was refused hanging 8.9 m over a road, while the 8 m caps of
+    ///   1-2 lane decks built over roads 8.2-9.2 m below: OverlapExisting.
+    /// - SteepSlope over 20 % (30 % for an alley); TightCurve under 35 m radius for a train track (30 m refused, 40 m built);
+    ///   a road folds tighter than half its width and half a metre; an end past the prefab's ±50 m (±100 m for Road Builder's)
+    ///   from the ground is cut back (ElevationRange, the prefabs' range, not measured).
+    /// </summary>
+    internal static class GameRules
+    {
+        public const float StreetEndPiece = 40f;
+        public const float StraightWedgeDegrees = 11f, CurvingWedgeDegrees = 1.25f, WedgeDegrees = 12f, PartingDegrees = 40f, StraightOnDegrees = 1.8f;
+        public const float PartingMargin = 0.75f;
+        public const float WedgeRaisedEnd = 1.25f;
+        public const float SplitHeight = 2f, BridgeHeight = 4f, CutReach = 6f, CapReach = 9.5f, RaisedJoint = 7f;
+        public const float JoinedBelow = 3.6f, TaperGap = 1f, NodeArea = 4f;
+        public const float HighwayRefusedBelow = 5.6f, StreetRefusedBelow = 6f;
+        private const float Step = 2f;
+
+        private sealed class Track
+        {
+            public float3[] Points;
+            public float[] Stations;
+            public float2 Min, Max;
+            /// <summary>Where the game cuts the piece (stations, ascending, the piece's ends included).</summary>
+            public float[] Cuts;
+        }
+
+        public static List<GameRefusal> Check(PlanRequest request, InterchangePlan plan)
+        {
+            var found = new List<GameRefusal>();
+            var pieces = plan.Pieces;
+            var joints = plan.Joints;
+            var tracks = new Track[pieces.Count];
+            for (int i = 0; i < pieces.Count; i++) tracks[i] = Sample(pieces[i]);
+
+            StreetEnds(pieces, found);
+            Wedges(request, plan, tracks, found);
+            Clearances(pieces, tracks, found);
+            Pillars(pieces, joints, tracks, found);
+            Limits(pieces, tracks, found);
+            return found;
+        }
+
+        // ── the pieces as the game builds them ──
+
+        /// <summary>A piece's centre line every couple of metres, its height a straight line between its ends (GAME-FACTS 3).</summary>
+        private static Track Sample(PlannedPiece piece)
+        {
+            int count = math.max(3, (int)math.ceil(piece.Length / Step) + 1);
+            var track = new Track { Points = new float3[count], Stations = new float[count], Min = float.MaxValue, Max = float.MinValue };
+            float travelled = 0f;
+            for (int k = 0; k < count; k++)
+            {
+                var point = Rules.Bezier(piece, k / (float)(count - 1));
+                if (k > 0) travelled += math.distance(point.xz, track.Points[k - 1].xz);
+                track.Points[k] = point;
+                track.Stations[k] = travelled;
+                track.Min = math.min(track.Min, point.xz);
+                track.Max = math.max(track.Max, point.xz);
+            }
+            for (int k = 0; k < count; k++) track.Points[k].y = math.lerp(piece.Start.y, piece.End.y, travelled > 0f ? track.Stations[k] / travelled : 0f);
+            // Where the game cuts it between ground and bridge (the ground taken as a straight line under the piece): it sorts the
+            // deck into below 2 m, 2-4 m and 4 m up; the 2-4 m stretch next to the bridge joins the bridge for up to 8 m (half
+            // the stretch at most) and the rest the ground, so a piece that never reaches 4 m stays one ground edge. A stretch
+            // shorter than the road is wide is dropped, so a cut that close to an end makes none.
+            var cuts = new List<float> { 0f };
+            float e0 = piece.StartElevation, e1 = piece.EndElevation;
+            // Only a piece that rises to a real bridge is counted as cut: one coming off a 4.3 m split built in game
+            // (run 20261129-150656) though the bands put a cut 12 m along it; every refusal of this kind reached 6.8 m or more.
+            if ((e0 < BridgeHeight) != (e1 < BridgeHeight) && math.max(e0, e1) >= CutReach && math.abs(e1 - e0) > 1e-3f)
+            {
+                float At(float height) => travelled * math.saturate((height - e0) / (e1 - e0));
+                float bridge = At(BridgeHeight), low = At(SplitHeight);
+                float cut = bridge + math.sign(low - bridge) * math.min(8f, math.abs(low - bridge) * 0.5f);
+                if (cut > piece.Width && cut < travelled - piece.Width) cuts.Add(cut);
+            }
+            cuts.Add(travelled);
+            track.Cuts = cuts.ToArray();
+            return track;
+        }
+
+        /// <summary>The game node at a station of a piece: its joints at the ends, a node of its own at a cut, none between.</summary>
+        private static int NodeAt(PlannedPiece piece, Track track, int part, bool start)
+        {
+            int index = start ? part : part + 1;
+            if (index == 0) return piece.StartJoint;
+            if (index == track.Cuts.Length - 1) return piece.EndJoint;
+            return -1;
+        }
+
+        private static bool Highway(PlannedPiece piece) => piece.Class == LegClass.Highway || (piece.Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase);
+
+        private static float2 Away(PlannedPiece piece, bool start)
+        {
+            float2 direction = start ? (piece.StartControl - piece.Start).xz : (piece.EndControl - piece.End).xz;
+            if (math.lengthsq(direction) < 1e-6f) direction = start ? (piece.End - piece.Start).xz : (piece.Start - piece.End).xz;
+            return math.normalizesafe(direction);
+        }
+
+        private static float Degrees(float2 a, float2 b) => math.degrees(math.acos(math.clamp(math.dot(a, b), -1f, 1f)));
+
+        // ── street ends ──
+
+        private static void StreetEnds(List<PlannedPiece> pieces, List<GameRefusal> found)
+        {
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                var piece = pieces[i];
+                if (!piece.MergesWithEnd || Highway(piece) || Modes.FamilyOf(piece.Class) != Family.Motor || piece.Length >= StreetEndPiece) continue;
+                found.Add(new GameRefusal(GameError.InvalidShape, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
+                    "a {0:0} m street piece carries the city's street on where it ends; the game merges it into the street and folds it (keep it {1:0} m or more)", piece.Length, StreetEndPiece)));
+            }
+        }
+
+        // ── narrow wedges ──
+
+        /// <summary>A road at a node: a planned piece leaving it, or the city's road an open end continues.</summary>
+        private struct Member
+        {
+            public int Piece;
+            public bool Start;
+            public float2 Away;
+            public float Width;
+            /// <summary>The road's line from the node outward, and how far along it the game's first node is.</summary>
+            public List<float3> Line;
+            public float FirstEdge;
+            public float RaisedEnd;
+            public bool Highway;
+        }
+
+        private static void Wedges(PlanRequest request, InterchangePlan plan, Track[] tracks, List<GameRefusal> found)
+        {
+            var pieces = plan.Pieces;
+            var joints = plan.Joints;
+            var at = new List<Member>[joints.Count];
+            for (int j = 0; j < joints.Count; j++) at[j] = new List<Member>();
+            for (int i = 0; i < pieces.Count; i++)
+                for (int side = 0; side < 2; side++)
+                {
+                    bool start = side == 0;
+                    var piece = pieces[i];
+                    var track = tracks[i];
+                    // The first edge the game makes from this end: up to the piece's far end or its split.
+                    float length = track.Stations[track.Stations.Length - 1];
+                    float first = start ? track.Cuts[1] : length - track.Cuts[track.Cuts.Length - 2];
+                    var line = Line(pieces, tracks, i, start);
+                    at[start ? piece.StartJoint : piece.EndJoint].Add(new Member
+                    {
+                        Piece = i, Start = start, Away = Away(piece, start), Width = Rules.Width(piece), Line = line, FirstEdge = first,
+                        RaisedEnd = start ? piece.EndElevation : piece.StartElevation, Highway = Highway(piece),
+                    });
+                }
+            var ends = request?.Ends ?? new OpenEnd[0];
+            for (int j = 0; j < joints.Count; j++)
+            {
+                int end = joints[j].End;
+                if (end < 0 || end >= ends.Length) continue;
+                // The city's road runs on outward from its open end, straight for as far as it matters here.
+                float2 away = -math.normalizesafe(ends[end].Direction.xz);
+                var p = joints[j].Position;
+                at[j].Add(new Member
+                {
+                    Piece = -1, Away = away, Width = ends[end].Width, Line = new List<float3> { p, p + new float3(away.x, 0f, away.y) * 200f }, FirstEdge = float.MaxValue,
+                    Highway = ends[end].Highway || (ends[end].Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase),
+                });
+            }
+
+            var cuts = new float[pieces.Count * 2];
+            var partners = new (int Piece, float Apart, int Joint)[pieces.Count * 2];
+            for (int j = 0; j < joints.Count; j++)
+            {
+                var members = at[j];
+                if (members.Count < 2) continue;
+                // A raised split between highways with a branch that comes down to the ground in one piece: refused at every
+                // such split of the cloverleaf on 10 % (7.2-11.2 m up, three planner versions); no built design had one, and
+                // lower splits weren't seen either way.
+                if (members.Count >= 3 && joints[j].Elevation >= RaisedJoint)
+                {
+                    bool highways = true;
+                    foreach (var member in members) highways &= member.Piece >= 0 && member.Highway;
+                    foreach (var member in members)
+                        if (highways && member.RaisedEnd < SplitHeight)
+                        {
+                            found.Add(new GameRefusal(GameError.InvalidShape, joints[j].Position + new float3(member.Away.x, 0f, member.Away.y) * 6f, member.Piece, -1, string.Format(CultureInfo.InvariantCulture,
+                                "a {0} leaves a split {1:0.0} m up and comes down to the ground in one {2:0} m piece; the game cuts it by the node and folds it there",
+                                pieces[member.Piece].Role, joints[j].Elevation, pieces[member.Piece].Length)));
+                            break;
+                        }
+                }
+                for (int a = 0; a < members.Count; a++)
+                    for (int b = a + 1; b < members.Count; b++)
+                    {
+                        var x = members[a];
+                        var y = members[b];
+                        float apart = Degrees(x.Away, y.Away);
+                        if (apart >= PartingDegrees) continue;
+                        float clear = (x.Width + y.Width) * 0.5f;
+                        float partX = Parting(x.Line, y.Line, clear), partY = Parting(y.Line, x.Line, clear);
+                        float2 headingX = Heading(x.Line, partX), headingY = Heading(y.Line, partY);
+                        float later = Degrees(headingX, headingY);
+                        // Curving away only helps when the other road carries a third one straight on (every built 5° ramp did),
+                        // or between highways alone: a two-way highway parting into its halves 10° apart built, a street parting so
+                        // into one-way highways was refused though its halves curved apart.
+                        bool straightOn = true;
+                        foreach (var member in members) straightOn &= member.Highway;
+                        for (int c = 0; c < members.Count; c++)
+                            if (c != a && c != b && (Degrees(members[c].Away, -x.Away) < StraightOnDegrees || Degrees(members[c].Away, -y.Away) < StraightOnDegrees)) straightOn = true;
+                        bool curving = later >= apart + 2f && straightOn;
+                        float3 where = joints[j].Position + new float3((x.Away + y.Away).x, 0f, (x.Away + y.Away).y) * 3f;
+                        int one = x.Piece >= 0 ? x.Piece : y.Piece, other = x.Piece >= 0 ? y.Piece : -1;
+                        if (apart < WedgeDegrees && !curving && apart < StraightWedgeDegrees)
+                        {
+                            found.Add(new GameRefusal(GameError.InvalidShape, where, one, other, string.Format(CultureInfo.InvariantCulture,
+                                "two roads leave a node {0:0.0}° apart and run on side by side; straight branches need about 12°", apart)));
+                            continue;
+                        }
+                        if (apart < WedgeDegrees && curving && apart < CurvingWedgeDegrees)
+                        {
+                            found.Add(new GameRefusal(GameError.InvalidShape, where, one, other, string.Format(CultureInfo.InvariantCulture,
+                                "two roads leave a node only {0:0.0}° apart; even curving away they need 1.5°", apart)));
+                            continue;
+                        }
+                        foreach (var (member, part, partner) in new[] { (x, partX, y.Piece), (y, partY, x.Piece) })
+                        {
+                            if (member.Piece < 0) continue;
+                            // The node takes this much of the road (until the two have parted): the edge must have room for it
+                            // and for its other end's node.
+                            int key = member.Piece * 2 + (member.Start ? 0 : 1);
+                            if (part > cuts[key]) { cuts[key] = part; partners[key] = (partner, apart, j); }
+                            if (apart < WedgeDegrees && member.RaisedEnd >= WedgeRaisedEnd)
+                            {
+                                found.Add(new GameRefusal(GameError.InvalidShape, where, member.Piece, partner, string.Format(CultureInfo.InvariantCulture,
+                                    "two roads leave a node {0:0.0}° apart and the first piece of one ends {1:0.0} m up; a branch this narrow must stay on the ground until it has parted", apart, member.RaisedEnd)));
+                                break;
+                            }
+                        }
+                    }
+            }
+
+            // Each edge the game makes holds the nodes at its ends: a piece cut at its split holds one at each of its two edges.
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                var track = tracks[i];
+                float length = track.Stations[track.Stations.Length - 1];
+                bool split = track.Cuts.Length > 2;
+                float startEdge = split ? track.Cuts[1] : length, endEdge = split ? length - track.Cuts[track.Cuts.Length - 2] : length;
+                float startCut = cuts[i * 2], endCut = cuts[i * 2 + 1];
+                // Only where a node has to part two roads (a cut of 0 is a plain node, which takes nothing).
+                bool tight = split ? (startCut > 0f && startCut + PartingMargin > startEdge) || (endCut > 0f && endCut + PartingMargin > endEdge)
+                    : (startCut > 0f || endCut > 0f) && startCut + endCut + PartingMargin > length;
+                if (!tight) continue;
+                int key = startCut >= endCut ? i * 2 : i * 2 + 1;
+                var (partner, apart, joint) = partners[key];
+                float2 along = Away(pieces[i], key % 2 == 0);
+                found.Add(new GameRefusal(GameError.InvalidShape, joints[joint].Position + new float3(along.x, 0f, along.y) * 6f, i, partner, string.Format(CultureInfo.InvariantCulture,
+                    "a {0:0} m {1} leaves a node {2:0.0}° from another road and needs {3:0} m to part from it{4}; the game folds the node",
+                    split ? (key % 2 == 0 ? startEdge : endEdge) : length, pieces[i].Role, apart, cuts[key],
+                    split ? " before it leaves the ground" : startCut > 0f && endCut > 0f ? string.Format(CultureInfo.InvariantCulture, ", and {0:0} m more at its other end", math.min(startCut, endCut)) : "")));
+            }
+        }
+
+        /// <summary>
+        /// A road's centre line outward from one end of a piece, carried on through the plain joints of its own strand for as
+        /// far as two roads may take to part.
+        /// </summary>
+        private static List<float3> Line(List<PlannedPiece> pieces, Track[] tracks, int first, bool start)
+        {
+            var line = new List<float3>();
+            int piece = first;
+            bool forward = start;
+            float travelled = 0f;
+            for (int guard = 0; piece >= 0 && guard < 8 && travelled < 160f; guard++)
+            {
+                var points = tracks[piece].Points;
+                for (int k = line.Count == 0 ? 0 : 1; k < points.Length; k++) line.Add(points[forward ? k : points.Length - 1 - k]);
+                travelled += tracks[piece].Stations[points.Length - 1];
+                int far = forward ? pieces[piece].EndJoint : pieces[piece].StartJoint;
+                int next = -1, count = 0;
+                for (int i = 0; i < pieces.Count; i++)
+                {
+                    if (i == piece || (pieces[i].StartJoint != far && pieces[i].EndJoint != far)) continue;
+                    count++;
+                    if (pieces[i].Strand == pieces[piece].Strand) next = i;
+                }
+                if (count != 1 || next < 0) break;
+                forward = pieces[next].StartJoint == far;
+                piece = next;
+            }
+            return line;
+        }
+
+        /// <summary>How far along one road from the node its centre is first <paramref name="clear"/> from the other's (or the whole line).</summary>
+        private static float Parting(List<float3> line, List<float3> other, float clear)
+        {
+            float travelled = 0f, previous = 0f;
+            for (int k = 1; k < line.Count; k++)
+            {
+                float step = math.distance(line[k].xz, line[k - 1].xz);
+                travelled += step;
+                float nearest = float.MaxValue;
+                for (int q = 0; q + 1 < other.Count; q++)
+                    nearest = math.min(nearest, Plan.DistanceToSegment(line[k].xz, other[q].xz, other[q + 1].xz, out _));
+                // Between samples the roads part about linearly.
+                if (nearest >= clear) return travelled - step * math.saturate((nearest - clear) / math.max(1e-3f, nearest - previous));
+                previous = nearest;
+            }
+            return travelled + clear;
+        }
+
+        private static float2 Heading(List<float3> line, float station)
+        {
+            float travelled = 0f;
+            for (int k = 1; k < line.Count; k++)
+            {
+                travelled += math.distance(line[k].xz, line[k - 1].xz);
+                if (travelled >= station) return math.normalizesafe(line[k].xz - line[k - 1].xz);
+            }
+            return math.normalizesafe(line[line.Count - 1].xz - line[line.Count - 2].xz);
+        }
+
+        // ── clearance between edges that share no node ──
+
+        private static void Clearances(List<PlannedPiece> pieces, Track[] tracks, List<GameRefusal> found)
+        {
+            for (int i = 0; i < pieces.Count; i++)
+                for (int j = i + 1; j < pieces.Count; j++)
+                {
+                    var a = pieces[i];
+                    var b = pieces[j];
+                    // One road's own pieces run end to end (the game's merge of a road with itself isn't planned).
+                    if (a.Strand == b.Strand) continue;
+                    float pad = (Rules.Width(a) + Rules.Width(b)) * 0.5f;
+                    if (math.any(tracks[i].Max + pad < tracks[j].Min) || math.any(tracks[j].Max + pad < tracks[i].Min)) continue;
+                    bool shared = a.StartJoint == b.StartJoint || a.StartJoint == b.EndJoint || a.EndJoint == b.StartJoint || a.EndJoint == b.EndJoint;
+                    for (int pa = 0; pa + 1 < tracks[i].Cuts.Length; pa++)
+                        for (int pb = 0; pb + 1 < tracks[j].Cuts.Length; pb++)
+                        {
+                            // Edges that share a node are exempt, as in the game's own overlap check.
+                            int a0 = NodeAt(a, tracks[i], pa, true), a1 = NodeAt(a, tracks[i], pa, false);
+                            int b0 = NodeAt(b, tracks[j], pb, true), b1 = NodeAt(b, tracks[j], pb, false);
+                            int node = a0 >= 0 && (a0 == b0 || a0 == b1) ? a0 : a1 >= 0 && (a1 == b0 || a1 == b1) ? a1 : -1;
+                            if (node >= 0)
+                            {
+                                // Two roads leaving one node side by side keep its exemption only while level with each other.
+                                if (Taper(a, tracks[i], pa, b, tracks[j], pb, node, out var taper, i, j)) { found.Add(taper); goto next; }
+                                continue;
+                            }
+                            if (Overlap(a, tracks[i], tracks[i].Cuts[pa], tracks[i].Cuts[pa + 1], b, tracks[j], tracks[j].Cuts[pb], tracks[j].Cuts[pb + 1], shared, out var refusal, i, j))
+                            {
+                                found.Add(refusal);
+                                goto next;
+                            }
+                        }
+                    next:;
+                }
+        }
+
+        /// <summary>
+        /// Whether a piece's deck (its middle and both kerbs, sample by sample, within one of its edges) lies over the other's
+        /// edge closer in height than the game keeps. A footprint ends square at its ends, as an edge's geometry does at a node.
+        /// </summary>
+        /// <param name="shared">The two pieces meet at a joint and overlap only past the game's split: the part next to the split
+        /// blends into the ground, so only the refused band counts there.</param>
+        private static bool Overlap(PlannedPiece a, Track ta, float fromA, float toA, PlannedPiece b, Track tb, float fromB, float toB, bool shared, out GameRefusal refusal, int i, int j)
+        {
+            refusal = default;
+            float halfA = Rules.Width(a) * 0.5f, halfB = Rules.Width(b) * 0.5f;
+            for (int p = 0; p < ta.Points.Length; p++)
+            {
+                if (ta.Stations[p] < fromA - 0.01f || ta.Stations[p] > toA + 0.01f) continue;
+                float2 alongA = math.normalizesafe(ta.Points[math.min(p + 1, ta.Points.Length - 1)].xz - ta.Points[math.max(p - 1, 0)].xz);
+                float2 side = Plan.Left(alongA) * (halfA - 0.25f);
+                for (int kerb = -1; kerb <= 1; kerb++)
+                {
+                    float2 point = ta.Points[p].xz + side * kerb;
+                    if (math.any(point < tb.Min - halfB) || math.any(point > tb.Max + halfB)) continue;
+                    for (int q = 0; q + 1 < tb.Points.Length; q++)
+                    {
+                        if (tb.Stations[q + 1] < fromB - 0.01f || tb.Stations[q] > toB + 0.01f) continue;
+                        float2 segment = tb.Points[q + 1].xz - tb.Points[q].xz;
+                        float lengthSquared = math.max(1e-6f, math.lengthsq(segment));
+                        float fraction = math.dot(point - tb.Points[q].xz, segment) / lengthSquared;
+                        if (fraction < 0f || fraction > 1f) continue;
+                        float station = math.lerp(tb.Stations[q], tb.Stations[q + 1], fraction);
+                        if (station < fromB - 0.01f || station > toB + 0.01f) continue;
+                        if (math.abs(Plan.Cross(segment, point - tb.Points[q].xz)) / math.sqrt(lengthSquared) >= halfB - 0.25f) continue;
+                        float other = math.lerp(tb.Points[q].y, tb.Points[q + 1].y, fraction);
+                        float gap = math.abs(ta.Points[p].y - other);
+                        bool aOver = ta.Points[p].y >= other;
+                        var over = aOver ? a : b;
+                        var under = aOver ? b : a;
+                        if (gap >= Refused(over, under) || (shared && gap < JoinedBelow)) continue;
+                        bool crossing = math.abs(Plan.Cross(alongA, math.normalizesafe(segment))) > 0.5f;
+                        var place = new float3(point.x, ta.Points[p].y, point.y);
+                        if (gap >= JoinedBelow)
+                            refusal = new GameRefusal(GameError.NotEnoughClearance, place, i, j, string.Format(CultureInfo.InvariantCulture,
+                                "a {0} {1:0.0} m above a {2} it doesn't share a node with (the game keeps {3:0.0} m)", over.Role, gap, under.Role, Kept(over, under)));
+                        else if (crossing && Modes.FamilyOf(a.Class) == Family.Motor && Modes.FamilyOf(b.Class) == Family.Motor)
+                            refusal = new GameRefusal(GameError.JoinedAtGrade, place, i, j, string.Format(CultureInfo.InvariantCulture,
+                                "a {0} crosses a {1} only {2:0.0} m apart in height: the game joins them at grade", a.Role, b.Role, gap));
+                        else
+                            refusal = new GameRefusal(GameError.OverlapExisting, place, i, j, string.Format(CultureInfo.InvariantCulture,
+                                "a {0} runs into a {1} {2:0.0} m apart in height", a.Role, b.Role, gap));
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Two roads meeting at a node and running on side by side from it (a ramp's taper at a merge or a split) at different
+        /// heights: the game judges them as crossing and refuses them, NotEnoughClearance (the main line 1.5-3.6 m over the
+        /// ground where the fill under it ended, beside a ramp on the ground: up to 2 m apart, refused, player sites of run
+        /// 20261129-154505). Within a few metres of the node is the node's own area.
+        /// </summary>
+        private static bool Taper(PlannedPiece a, Track ta, int partA, PlannedPiece b, Track tb, int partB, int node, out GameRefusal refusal, int i, int j)
+        {
+            refusal = default;
+            // Seen between highway pieces only; streets meeting at a junction make an intersection of their own.
+            if (!Highway(a) || !Highway(b)) return false;
+            bool aStart = a.StartJoint == node, bStart = b.StartJoint == node;
+            // One leaves the node for a raised end (1.25 m and more up, as the narrow wedge rule) beside the other on the ground:
+            // roads on banks of shaped ground parting side by side at different heights built every time, and so did ends 0.9-1.1 m up.
+            float farA = aStart ? a.EndElevation : a.StartElevation, farB = bStart ? b.EndElevation : b.StartElevation;
+            bool raisedA = farA >= WedgeRaisedEnd, raisedB = farB >= WedgeRaisedEnd;
+            if (raisedA == raisedB || math.max(a.StartElevation, a.EndElevation) >= WedgeRaisedEnd && math.max(b.StartElevation, b.EndElevation) >= WedgeRaisedEnd) return false;
+            float lengthA = ta.Stations[ta.Stations.Length - 1], lengthB = tb.Stations[tb.Stations.Length - 1];
+            float halfA = Rules.Width(a) * 0.5f, halfB = Rules.Width(b) * 0.5f;
+            float worst = 0f;
+            float3 place = default;
+            for (int p = 0; p < ta.Points.Length; p++)
+            {
+                float fromNode = aStart ? ta.Stations[p] : lengthA - ta.Stations[p];
+                if (fromNode < NodeArea || ta.Stations[p] < ta.Cuts[partA] - 0.01f || ta.Stations[p] > ta.Cuts[partA + 1] + 0.01f) continue;
+                for (int q = 0; q + 1 < tb.Points.Length; q++)
+                {
+                    float2 segment = tb.Points[q + 1].xz - tb.Points[q].xz;
+                    float lengthSquared = math.max(1e-6f, math.lengthsq(segment));
+                    float fraction = math.dot(ta.Points[p].xz - tb.Points[q].xz, segment) / lengthSquared;
+                    if (fraction < 0f || fraction > 1f) continue;
+                    float station = math.lerp(tb.Stations[q], tb.Stations[q + 1], fraction);
+                    if ((bStart ? station : lengthB - station) < NodeArea) continue;
+                    if (math.abs(Plan.Cross(segment, ta.Points[p].xz - tb.Points[q].xz)) / math.sqrt(lengthSquared) >= halfA + halfB - 0.5f) continue;
+                    float gap = math.abs(ta.Points[p].y - math.lerp(tb.Points[q].y, tb.Points[q + 1].y, fraction));
+                    if (gap > worst) { worst = gap; place = ta.Points[p]; }
+                }
+            }
+            if (worst < TaperGap || worst >= Kept(a, b)) return false;
+            refusal = new GameRefusal(GameError.NotEnoughClearance, place, i, j, string.Format(CultureInfo.InvariantCulture,
+                "a height gap at the merge: a {0} and a {1} meet side by side but up to {2:0.0} m apart in height where they still overlap, so the game judges them as crossing (keep the raised one's ground under it until they have parted, within {3:0.0} m)",
+                a.Role, b.Role, worst, TaperGap));
+            return true;
+        }
+
+        /// <summary>Deck to deck the game keeps exactly as planned (GAME-FACTS 2, 10): 7.5 m over a highway, 8 m over a street.</summary>
+        private static float Kept(PlannedPiece over, PlannedPiece under)
+        {
+            Family top = Modes.FamilyOf(over.Class), bottom = Modes.FamilyOf(under.Class);
+            if (bottom == Family.Rail) return top == Family.Motor ? 8.6f : 6.5f;
+            if (top == Family.Rail) return 8f;
+            if (top == Family.Walk) return bottom == Family.Walk ? 3f : 6.5f;
+            if (bottom == Family.Walk) return 5.5f;
+            return Highway(under) ? 7.5f : 8f;
+        }
+
+        /// <summary>Below this the game refuses or joins (above it, up to the kept gap, it lifts the deck and builds).</summary>
+        private static float Refused(PlannedPiece over, PlannedPiece under)
+        {
+            Family top = Modes.FamilyOf(over.Class), bottom = Modes.FamilyOf(under.Class);
+            if (bottom == Family.Rail && top == Family.Motor) return 8.6f;
+            if (top == Family.Rail) return 6.1f;
+            if (top == Family.Walk) return bottom == Family.Walk ? 3f : JoinedBelow;
+            if (bottom == Family.Walk) return 5.5f;
+            return Highway(under) ? HighwayRefusedBelow : StreetRefusedBelow;
+        }
+
+        // ── pillars ──
+
+        private static void Pillars(List<PlannedPiece> pieces, List<PlanJoint> joints, Track[] tracks, List<GameRefusal> found)
+        {
+            for (int j = 0; j < joints.Count; j++)
+            {
+                var joint = joints[j];
+                if (joint.Elevation <= 0.75f) continue;
+                // The cap across the widest deck over the pillar: 'Horizontal Pillar 8' under 1-2 lanes, a 16 m 'Pillar Top 16' under
+                // 3 lanes (refused over a road below in run 20261128-000421), so half the deck's kerb-to-kerb width from 3 lanes on.
+                float width = 0f;
+                float2 heading = new float2(1f, 0f);
+                for (int i = 0; i < pieces.Count; i++)
+                {
+                    if ((pieces[i].StartJoint != j && pieces[i].EndJoint != j) || pieces[i].Width <= width) continue;
+                    width = pieces[i].Width;
+                    heading = Away(pieces[i], pieces[i].StartJoint == j);
+                }
+                float cap = width * 0.5f;
+                float2 across = Plan.Left(heading);
+                for (int i = 0; i < pieces.Count; i++)
+                {
+                    var piece = pieces[i];
+                    if (piece.StartJoint == j || piece.EndJoint == j) continue;
+                    var track = tracks[i];
+                    if (math.any(track.Max + 30f < joint.Position.xz) || math.any(track.Min - 30f > joint.Position.xz)) continue;
+                    float half = Rules.Width(piece) * 0.5f;
+                    for (int k = 0; k + 1 < track.Points.Length; k++)
+                    {
+                        float distance = Plan.DistanceToSegment(joint.Position.xz, track.Points[k].xz, track.Points[k + 1].xz, out float fraction);
+                        float below = math.lerp(track.Points[k].y, track.Points[k + 1].y, fraction);
+                        if (below > joint.Position.y - 2f || distance > half + cap + 2f) continue;
+                        // The post: half the road's width and 2 m (8 m clear, 7.5 m refused over a 12 m road). The cap's ends: clear of
+                        // the road's deck.
+                        string what = null;
+                        if (distance < half + 1.75f) what = string.Format(CultureInfo.InvariantCulture, "a pillar stands on a {0} below ({1:0.0} m from its middle)", piece.Role, distance);
+                        else
+                            // The wide cap of a 3-lane deck and up ('Pillar Top 16', about 3 m thick along the deck), where it hangs low
+                            // enough to reach into the road's own height: refused 8.9 m over a road. The 8 m caps under 1-2 lane decks
+                            // sit inside the deck and built over roads 8.2-9.2 m below.
+                            if (width > 12f && joint.Position.y - below < CapReach)
+                            foreach (float side in new[] { -1f, 1f })
+                                foreach (float thick in new[] { -1.5f, 1.5f })
+                                {
+                                    float2 corner = joint.Position.xz + across * cap * side + heading * thick;
+                                    if (Plan.DistanceToSegment(corner, track.Points[k].xz, track.Points[k + 1].xz, out _) < half)
+                                        what = string.Format(CultureInfo.InvariantCulture, "the {0:0} m cap of a pillar reaches over a {1} {2:0.0} m below", cap * 2f, piece.Role, joint.Position.y - below);
+                                }
+                        if (what == null) continue;
+                        found.Add(new GameRefusal(GameError.OverlapExisting, joint.Position, i, -1, what));
+                        goto nextJoint;
+                    }
+                }
+                nextJoint:;
+            }
+        }
+
+        // ── slope, curves, heights ──
+
+        private static void Limits(List<PlannedPiece> pieces, Track[] tracks, List<GameRefusal> found)
+        {
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                var piece = pieces[i];
+                var track = tracks[i];
+                float run = math.max(0.1f, track.Stations[track.Stations.Length - 1]);
+                float grade = math.abs(piece.End.y - piece.Start.y) / run;
+                float steepest = (piece.Prefab ?? "").IndexOf("alley", System.StringComparison.OrdinalIgnoreCase) >= 0 ? 0.3f : 0.2f;
+                if (grade > steepest + 0.0005f)
+                    found.Add(new GameRefusal(GameError.SteepSlope, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
+                        "a {0:0} m {1} climbs {2:0.0} % (the game allows {3:0} %)", piece.Length, piece.Role, grade * 100f, steepest * 100f)));
+                float tightest = GameShapes.Tightest(track.Points);
+                if (piece.Class == LegClass.Train && tightest < 35f)
+                    found.Add(new GameRefusal(GameError.TightCurve, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
+                        "a train track curves at {0:0} m radius (the game refuses 30 m; 40 m builds)", tightest)));
+                else if (tightest < Rules.Width(piece) * 0.5f + 0.5f)
+                    found.Add(new GameRefusal(GameError.InvalidShape, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
+                        "a {0} curves at {1:0.0} m radius, tighter than half its width: its inner edge folds", piece.Role, tightest)));
+                float range = (piece.Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase) || Modes.FamilyOf(piece.Class) != Family.Motor || (piece.Prefab ?? "").IndexOf(" Road", System.StringComparison.OrdinalIgnoreCase) >= 0 ? 50f : 100f;
+                if (math.max(math.abs(piece.StartElevation), math.abs(piece.EndElevation)) > range)
+                    found.Add(new GameRefusal(GameError.ElevationRange, piece.Start, i, -1, string.Format(CultureInfo.InvariantCulture,
+                        "an end {0:0} m from the ground, past the road's ±{1:0} m: the game cuts it back", math.max(math.abs(piece.StartElevation), math.abs(piece.EndElevation)), range)));
+            }
+        }
+    }
+}

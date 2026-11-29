@@ -141,6 +141,7 @@ namespace InterchangeArchitect.Core.Design
             var spare = new List<InterchangePlan>();
             var labels = new HashSet<string>();
             int looked = 0;
+            string gameRefused = null;
             foreach (var result in solved)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -149,7 +150,7 @@ namespace InterchangeArchitect.Core.Design
                 if (best != null && labels.Contains(label) && spare.Count >= Alternatives) continue;
                 var built = Materialise(site, result, plan.Movements);
                 var broken = Rules.Check(request, built);
-                if (broken.Count > 0) { refused.Add(result.Design.Key + ": " + broken[0]); continue; }
+                if (broken.Count > 0) { refused.Add(result.Design.Key + ": " + broken[0]); if (best == null) gameRefused ??= broken.Find(GameRefusal.Said); continue; }
                 if (best != null) looked++;
                 if (best == null) best = built;
                 else if (labels.Contains(label)) spare.Add(built);
@@ -159,6 +160,8 @@ namespace InterchangeArchitect.Core.Design
             if (best != null)
                 for (int i = 0; i < spare.Count && best.Alternatives.Count < Alternatives; i++) best.Alternatives.Add(spare[i]);
             if (best != null) best.Alternatives.Sort((a, b) => a.Score.CompareTo(b.Score));
+            // Said in plain words when a better design was dropped only because the game would refuse it.
+            if (best != null && gameRefused != null) best.Messages.Add("A design that scored better was left out: " + gameRefused + ".");
             return best;
         }
 
