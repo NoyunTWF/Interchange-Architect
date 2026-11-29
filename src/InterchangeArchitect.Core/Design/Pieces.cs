@@ -313,12 +313,11 @@ namespace InterchangeArchitect.Core.Design
                 while (high > low && math.abs(strand.Path.TurnBetween(previous, high)) > MaximumTurn) high -= 1f;
                 // Free stations: every metre, and every zone's edges (between two zones that nearly touch, only the edges are free).
                 var free = new List<float>();
-                for (float station = math.ceil(low); station <= b - roomB; station += 1f) free.Add(station);
+                for (float station = math.ceil(low); station <= high; station += 1f) free.Add(station);
                 foreach (var (from, to) in zones) { free.Add(from); free.Add(to); }
-                free.RemoveAll(station => station < low || station > b - roomB || Blocked(station));
                 float best = float.NaN;
                 foreach (float station in free)
-                    if (station <= high && (float.IsNaN(best) || math.abs(station - target) < math.abs(best - target))) best = station;
+                    if (station >= low && station <= high && (float.IsNaN(best) || math.abs(station - target) < math.abs(best - target)) && !Blocked(station)) best = station;
                 // Nothing free within reach: the even place itself, in the zone (most zones keep a margin, and the rule check
                 // judges the pillar and the parting there); a piece over 80 m is refused outright.
                 if (float.IsNaN(best) && target >= low && target <= high) best = target;
