@@ -286,9 +286,9 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>
         /// Cuts a stretch that is too long or turns too much into even pieces: each cut goes to the free station nearest its even
-        /// place that keeps the piece before it short enough (out of no-break zones, a node's room from the last cut). A stretch
-        /// stays longer than the game builds in one only where no station within reach is free. (Moving an even cut to a zone's
-        /// edge, as before, could leave a piece of 85-130 m beside flyovers' leads and pillars.)
+        /// place that keeps the piece before it short enough (out of no-break zones, a node's room from the last cut), else to
+        /// the even place itself. (Skipping a cut whose zone had no usable edge, as before, left pieces of 85-130 m beside
+        /// flyovers' leads and pillars.)
         /// </summary>
         private static void Subdivide(Strand strand, float[] elevation, float a, float b, float minimum, float roomA, float roomB, List<(float From, float To)> zones, List<float> cuts)
         {
@@ -311,15 +311,17 @@ namespace InterchangeArchitect.Core.Design
                 float low = previous + (previous == a ? roomA : minimum), high = math.min(previous + limit, b - roomB);
                 // One cubic follows at most MaximumTurn of arc.
                 while (high > low && math.abs(strand.Path.TurnBetween(previous, high)) > MaximumTurn) high -= 1f;
+                // Free stations: every metre, and every zone's edges (between two zones that nearly touch, only the edges are free).
+                var free = new List<float>();
+                for (float station = math.ceil(low); station <= b - roomB; station += 1f) free.Add(station);
+                foreach (var (from, to) in zones) { free.Add(from); free.Add(to); }
+                free.RemoveAll(station => station < low || station > b - roomB || Blocked(station));
                 float best = float.NaN;
-                for (float step = 0f; float.IsNaN(best) && step <= math.max(target - low, high - target) + 0.5f; step += 1f)
-                {
-                    if (target - step >= low && target - step <= high && !Blocked(target - step)) best = target - step;
-                    else if (target + step >= low && target + step <= high && !Blocked(target + step)) best = target + step;
-                }
-                // Nothing free within reach: the first free station past it, so only that one piece runs long.
-                for (float station = math.max(low, high + 1f); float.IsNaN(best) && station <= b - roomB; station += 1f)
-                    if (!Blocked(station)) best = station;
+                foreach (float station in free)
+                    if (station <= high && (float.IsNaN(best) || math.abs(station - target) < math.abs(best - target))) best = station;
+                // Nothing free within reach: the even place itself, in the zone (most zones keep a margin, and the rule check
+                // judges the pillar and the parting there); a piece over 80 m is refused outright.
+                if (float.IsNaN(best) && target >= low && target <= high) best = target;
                 if (float.IsNaN(best)) break;
                 cuts.Add(best);
                 previous = best;
