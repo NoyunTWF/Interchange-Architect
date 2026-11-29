@@ -18,9 +18,6 @@ namespace InterchangeArchitect.Core.Design
         public float FixedHeight;
 
         public bool AOver;
-
-        /// <summary>Levels.ClearSpan with A over B and with B over A, once worked out (−1: not yet).</summary>
-        public float ClearAOver = -1f, ClearBOver = -1f;
         public int Over => AOver ? A : B;
         public int Under => AOver ? B : A;
         public float OverStation => AOver ? StationA : StationB;
@@ -260,37 +257,6 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
-        /// <summary>
-        /// Half the stretch of the upper road that lies over any part of the lower one, walked out along both roads as built:
-        /// a lower road curving under it (a loop) stays beneath it far longer than the straight-crossing formula says.
-        /// </summary>
-        public static float ClearSpan(Layout layout, Crossing crossing)
-        {
-            if (crossing.Fixed != null) return 0f;
-            float known = crossing.AOver ? crossing.ClearAOver : crossing.ClearBOver;
-            if (known >= 0f) return known;
-            var over = layout.Strands[crossing.Over];
-            var under = layout.Strands[crossing.Under];
-            float clear = over.HalfWidth + under.HalfWidth + 0.5f, half = 0f;
-            foreach (float side in new[] { -1f, 1f })
-                for (float t = 2f; t < 200f; t += 2f)
-                {
-                    float station = crossing.OverStation + side * t;
-                    if (station < 0f || station > over.Path.Length) break;
-                    float2 point = over.Path.PointAt(station);
-                    float nearest = float.MaxValue;
-                    for (int i = 0; i + 1 < under.Points.Length; i++)
-                    {
-                        if (math.abs(under.Stations[i] - crossing.UnderStation) > 260f) continue;
-                        nearest = math.min(nearest, Plan.DistanceToSegment(point, under.Points[i], under.Points[i + 1], out _));
-                    }
-                    if (nearest >= clear) break;
-                    half = math.max(half, t + 1f);
-                }
-            if (crossing.AOver) crossing.ClearAOver = half; else crossing.ClearBOver = half;
-            return half;
-        }
-
         public static float UnderHalfWidth(Layout layout, Crossing crossing) =>
             crossing.Fixed != null ? crossing.Fixed.HalfWidth : layout.Strands[crossing.Under].HalfWidth;
 
@@ -509,7 +475,7 @@ namespace InterchangeArchitect.Core.Design
             foreach (var crossing in crossings)
                 if (crossing.Over == strand.Id)
                 {
-                    float half = math.max(crossing.Span(strand, UnderHalfWidth(layout, crossing)), ClearSpan(layout, crossing));
+                    float half = crossing.Span(strand, UnderHalfWidth(layout, crossing));
                     zones.Add((crossing.OverStation - half, crossing.OverStation + half));
                 }
             zones.Sort((x, y) => x.From.CompareTo(y.From));
@@ -549,7 +515,7 @@ namespace InterchangeArchitect.Core.Design
             foreach (var crossing in crossings)
             {
                 if (crossing.Over != strand.Id) continue;
-                float half = math.max(crossing.Span(strand, UnderHalfWidth(layout, crossing)), ClearSpan(layout, crossing));
+                float half = crossing.Span(strand, UnderHalfWidth(layout, crossing));
                 stretches.Add((crossing.OverStation - half, crossing.OverStation + half, heights ? Required(layout, crossing) : 0f));
             }
             if (stretches.Count == 0) return stretches;

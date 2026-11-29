@@ -117,7 +117,7 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         public bool Network;
 
-        /// <summary>Ramps as close to what they cross as their leads allow: the last try on a site too tight for the usual margins.</summary>
+        /// <summary>The last try on a site too tight for the usual lengths: the tightest curves, short tapers and closer nose spacing the rules allow.</summary>
         public bool Tight;
 
         /// <summary>

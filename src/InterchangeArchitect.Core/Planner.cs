@@ -108,7 +108,7 @@ namespace InterchangeArchitect.Core
         /// <summary>Breaks exact ties between designs; the same request and seed always give the same plan.</summary>
         public uint Seed;
 
-        /// <summary>Ramps as close to what they cross as their leads allow (set by the planner's last try on a tight site).</summary>
+        /// <summary>The planner's last try on a tight site: the tightest curves, short tapers and closer nose spacing the rules allow.</summary>
         internal bool Tight;
 
         /// <summary>The same request at another Size (and tightness).</summary>
@@ -290,7 +290,7 @@ namespace InterchangeArchitect.Core
             bool ring = plan.DesignKey.StartsWith("Hub", System.StringComparison.Ordinal) && plan.Label.Contains("otary");
             // Highways that cross with no interchange between them serve nobody who wants to change highway.
             bool none = plan.Metrics.TryGetValue("interchange", out float joined) && joined == 0f && plan.Messages.Exists(m => m.StartsWith("The highways cross without", System.StringComparison.Ordinal));
-            // A ring for highway traffic is the last resort (TevBenji's rule): it weighs more than a few ways left out.
+            // A ring for highway traffic is the last resort: it weighs more than a few ways left out.
             return 10 * plan.Unconnected.Count + (ring ? 50 : 0) + (none ? 100 : 0) + 2 * plan.LeftOut.Count;
         }
 

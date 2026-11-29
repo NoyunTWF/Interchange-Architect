@@ -55,6 +55,12 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Metres of link a degree of turn is worth when pairing ends.</summary>
         private const float TurnCost = 8f;
 
+        /// <summary>
+        /// Two highways meet at a bend up to this sharp (a player's highway turning a corner in a small area); sharper is a hairpin
+        /// that no one would build, and the ends are reported instead.
+        /// </summary>
+        private const float MostHighwayBend = 135f;
+
         /// <summary>The most a street or path pair turns in the first, straight-on round.</summary>
         private const float StraightDegrees = 35f;
 
@@ -170,12 +176,15 @@ namespace InterchangeArchitect.Core.Design
             if (core != null)
                 for (int i = 0; i < core.Solved.Count && variants.Count < CoreDesigns + 2; i++) variants.Add(new Variant { Core = core.Solved[i] });
             int straight = ThroughPairs(site.Legs, float2.zero, false).Count;
-            // One highway: it runs straight through (roads join it by diamonds). More with no flyover design: a ring.
+            // One highway: it runs straight through (roads join it by diamonds). Three or more with no flyover design get no ring:
+            // highway traffic never goes round one; the plan says why no interchange fits instead.
             if (core == null && highways == 2 && straight > 0) variants.Add(new Variant { Through = 1 });
             if (core == null && highways >= 3)
-                for (int through = math.min(MostThrough, straight); through >= 0; through--)
-                    foreach (float scale in new[] { 1f, 1.3f })
-                        variants.Add(new Variant { Through = through, Scale = scale, Ring = true });
+            {
+                plan.SummaryLine = ends + ": no interchange fits.";
+                plan.Messages.Add("No interchange fits these highways here (" + (coreFailure ?? "they don't make a three- or four-way interchange") + "). Draw a bigger area, or end the highways further from where they meet.");
+                return;
+            }
             // Links only, with no interchange, is the last resort.
             variants.Add(new Variant());
 
@@ -674,7 +683,7 @@ namespace InterchangeArchitect.Core.Design
                     float turn = math.degrees(math.acos(math.clamp(math.dot(a.Heading, -b.Heading), -1f, 1f)));
                     bool highway = a.Class == LegClass.Highway;
                     // Two highways may meet at a sharp bend (a player's highway turning a corner in a small area): only a U-turn is too much.
-                    float most = highway ? 150f : family == Family.Rail ? 90f : straight ? StraightDegrees : 120f;
+                    float most = highway ? MostHighwayBend : family == Family.Rail ? 90f : straight ? StraightDegrees : 120f;
                     if (family == Family.Walk && !straight && distance > LongestPath) continue;
                     if (turn > most) continue;
                     if (straight && !highway && math.abs(Plan.Cross(math.normalizesafe(a.Heading - b.Heading), delta)) > 0.25f * distance) continue;
