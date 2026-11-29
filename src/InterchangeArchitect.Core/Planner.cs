@@ -275,6 +275,24 @@ namespace InterchangeArchitect.Core
         /// last stretches inside the area and the interchange rebuilds them.
         /// </summary>
         public bool Rebuilt;
+
+        /// <summary>
+        /// Which of these ends the plan builds from their <see cref="OpenEnd.Back"/>, by index: a rebuilt plan's pieces reach that
+        /// point. Only those roads' last stretches are taken up; an end the plan leaves unconnected keeps its road.
+        /// </summary>
+        public bool[] RebuildsEnds(OpenEnd[] ends)
+        {
+            var rebuilt = new bool[ends?.Length ?? 0];
+            if (!Rebuilt) return rebuilt;
+            for (int index = 0; index < rebuilt.Length; index++)
+            {
+                var back = ends[index].Back;
+                if (back == null) continue;
+                foreach (var piece in Pieces)
+                    if (math.distance(piece.Start.xz, back.Position.xz) < 1f || math.distance(piece.End.xz, back.Position.xz) < 1f) { rebuilt[index] = true; break; }
+            }
+            return rebuilt;
+        }
     }
 
     /// <summary>Designs the interchange for a site. Pure and deterministic: the same request always gives the same plan.</summary>

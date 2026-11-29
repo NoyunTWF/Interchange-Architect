@@ -30,6 +30,53 @@ namespace InterchangeArchitect.Tool
             return inside;
         }
 
+        /// <summary>
+        /// How far along a line (from its first point) it first leaves the ring, to within a centimetre; −1 when it stays inside
+        /// all the way. A line that starts outside leaves at 0.
+        /// </summary>
+        internal static float FirstExit(IReadOnlyList<float2> ring, IReadOnlyList<float2> line)
+        {
+            if (line.Count == 0) return -1f;
+            if (!Contains(ring, line[0])) return 0f;
+            float walked = 0f;
+            for (int index = 1; index < line.Count; index++)
+            {
+                float2 a = line[index - 1], b = line[index];
+                float length = math.distance(a, b);
+                if (Contains(ring, b))
+                {
+                    // Out and back in between two samples still counts: look for a ring edge crossing the segment.
+                    if (!Crosses(ring, a, b, out float fraction)) { walked += length; continue; }
+                    return walked + fraction * length;
+                }
+                float inside = 0f, outside = 1f;
+                for (int halving = 0; halving < 20 && (outside - inside) * length > 0.01f; halving++)
+                {
+                    float middle = (inside + outside) * 0.5f;
+                    if (Contains(ring, math.lerp(a, b, middle))) inside = middle; else outside = middle;
+                }
+                return walked + inside * length;
+            }
+            return -1f;
+        }
+
+        /// <summary>Where along a to b it first crosses one of the ring's edges, as a fraction; false when it crosses none.</summary>
+        private static bool Crosses(IReadOnlyList<float2> ring, float2 a, float2 b, out float fraction)
+        {
+            fraction = 2f;
+            float2 direction = b - a;
+            for (int index = 0, previous = ring.Count - 1; index < ring.Count; previous = index++)
+            {
+                float2 c = ring[previous], edge = ring[index] - c;
+                float denominator = direction.x * edge.y - direction.y * edge.x;
+                if (math.abs(denominator) < 1e-9f) continue;
+                float2 offset = c - a;
+                float t = (offset.x * edge.y - offset.y * edge.x) / denominator, u = (offset.x * direction.y - offset.y * direction.x) / denominator;
+                if (t > 0f && t < 1f && u >= 0f && u <= 1f) fraction = math.min(fraction, t);
+            }
+            return fraction <= 1f;
+        }
+
         internal static void Bounds(IReadOnlyList<float2> ring, out float2 low, out float2 high)
         {
             low = new float2(float.MaxValue);

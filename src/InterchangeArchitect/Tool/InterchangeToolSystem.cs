@@ -561,7 +561,7 @@ namespace InterchangeArchitect.Tool
             {
                 // An alternative can leave out other ends or ramps than the best: its own text, not the best's.
                 State.Summary = shown.SummaryLine;
-                var rebuilds = shown.Rebuilt ? LastStretch.Words(PlannedSnapshot?.Stretches ?? new LastStretch[0]) : Enumerable.Empty<string>();
+                var rebuilds = LastStretch.Words(LastStretch.TakenUp(shown, PlannedSnapshot));
                 State.Messages = rebuilds.Concat(shown.Messages).Concat(shown.LeftOut).Distinct().ToArray();
                 State.Warning = Warning(PlannedSnapshot, shown.Rebuilt);
                 var (ramps, bridges, levels) = InterchangeArchitect.Build.BuildChecks.Count(shown);
