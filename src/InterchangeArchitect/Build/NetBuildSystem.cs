@@ -392,22 +392,24 @@ namespace InterchangeArchitect.Build
                 var outermost = stretch.Edges[stretch.Edges.Count - 1];
                 // It ends at the very point the interchange's road starts from, height and all, so the game gives the two one
                 // node: the planner sets that point's height itself.
+                // It keeps the old edge's direction (a one-way road's traffic), so the cut is at its end or its start.
                 var kept = stretch.Kept.Value;
-                float keptEnd = stretch.KeptEndElevation, nearest = JoinReach;
-                float3 join = kept.d;
+                float3 cut = stretch.CutPoint, join = cut;
+                float joinElevation = stretch.CutAtEnd ? stretch.KeptEndElevation : stretch.KeptStartElevation, nearest = JoinReach;
                 foreach (var piece in _order.Pieces)
                     foreach (var (point, elevation) in new[] { (piece.Start, piece.StartElevation), (piece.End, piece.EndElevation) })
                     {
-                        float distance = math.distance(point.xz, kept.d.xz);
+                        float distance = math.distance(point.xz, cut.xz);
                         if (distance >= nearest) continue;
                         nearest = distance;
                         join = point;
-                        keptEnd = elevation;
+                        joinElevation = elevation;
                     }
-                kept.c += join - kept.d;
-                kept.d = join;
-                var course = Course(kept, stretch.KeptStartElevation, keptEnd);
-                Attach(ref course.m_StartPosition, SiteSnapshot.Pack(stretch.Outer));
+                if (stretch.CutAtEnd) { kept.c += join - cut; kept.d = join; }
+                else { kept.b += join - cut; kept.a = join; }
+                var course = Course(kept, stretch.CutAtEnd ? stretch.KeptStartElevation : joinElevation, stretch.CutAtEnd ? joinElevation : stretch.KeptEndElevation);
+                if (stretch.CutAtEnd) Attach(ref course.m_StartPosition, SiteSnapshot.Pack(stretch.Outer));
+                else Attach(ref course.m_EndPosition, SiteSnapshot.Pack(stretch.Outer));
                 _definitions.Add(Define(EntityManager, outermost.Prefab, course, random.NextInt(), outermost.Upgrades));
             }
             if (_order.Stretches.Count > 0) Mod.Logger.Info($"Interchange Architect roads: taking up {_removed.Count} city edges on {_order.Stretches.Count} stretches.");

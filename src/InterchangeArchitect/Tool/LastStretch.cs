@@ -46,9 +46,17 @@ namespace InterchangeArchitect.Tool
         /// <summary>The node the stretch starts from, which stays.</summary>
         public Entity Outer;
 
-        /// <summary>The outermost edge's part outside the area, from <see cref="Outer"/>, built again; null when the stretch starts at <see cref="Outer"/>.</summary>
+        /// <summary>
+        /// The outermost edge's part outside the area, built again; null when the stretch starts at <see cref="Outer"/>. It runs the
+        /// way the old edge ran, which for a one-way road is the way its traffic goes: from <see cref="Outer"/> to the cut when
+        /// <see cref="CutAtEnd"/>, else from the cut to <see cref="Outer"/>.
+        /// </summary>
         public Bezier4x3? Kept;
+        public bool CutAtEnd;
         public float KeptStartElevation, KeptEndElevation;
+
+        /// <summary>Where the outermost edge is cut: the rebuilt road's start.</summary>
+        public float3 CutPoint => CutAtEnd ? Kept.Value.d : Kept.Value.a;
 
         /// <summary>The road as the planner may start it instead.</summary>
         public OpenEnd Back;
@@ -70,9 +78,8 @@ namespace InterchangeArchitect.Tool
                 if (Kept.HasValue && old == Edges[Edges.Count - 1])
                 {
                     // The cut edge: only its inside part goes.
-                    bool outerAtStart = old.StartNode == Outer;
-                    MathUtils.Distance(old.Curve.xz, Kept.Value.d.xz, out float t);
-                    yield return MathUtils.Cut(old.Curve, outerAtStart ? new float2(t, 1f) : new float2(0f, t));
+                    MathUtils.Distance(old.Curve.xz, CutPoint.xz, out float t);
+                    yield return MathUtils.Cut(old.Curve, CutAtEnd ? new float2(t, 1f) : new float2(0f, t));
                 }
                 else yield return old.Curve;
             }
@@ -178,11 +185,12 @@ namespace InterchangeArchitect.Tool
             while (at < steps && along[at] < cut) at++;
             float fraction = (at - 1 + math.saturate((cut - along[at - 1]) / math.max(along[at] - along[at - 1], 1e-3f))) / steps;
             float tCut = outerAtStart ? fraction : 1f - fraction;
+            // In the old edge's own direction: a one-way road's curve runs the way its traffic goes.
             stretch.Kept = MathUtils.Cut(old.Curve, outerAtStart ? new float2(0f, tCut) : new float2(tCut, 1f));
-            if (!outerAtStart) stretch.Kept = MathUtils.Invert(stretch.Kept.Value);
-            float outerElevation = outerAtStart ? old.StartElevation : old.EndElevation, innerElevation = outerAtStart ? old.EndElevation : old.StartElevation;
-            stretch.KeptStartElevation = outerElevation;
-            stretch.KeptEndElevation = math.lerp(outerElevation, innerElevation, fraction);
+            stretch.CutAtEnd = outerAtStart;
+            float cutElevation = math.lerp(old.StartElevation, old.EndElevation, tCut);
+            stretch.KeptStartElevation = outerAtStart ? old.StartElevation : cutElevation;
+            stretch.KeptEndElevation = outerAtStart ? cutElevation : old.EndElevation;
             stretch.Length += total - cut;
             stretch.Outer = outer;
             return true;
@@ -197,10 +205,11 @@ namespace InterchangeArchitect.Tool
             float elevation;
             if (stretch.Kept.HasValue)
             {
+                // Into the area, whichever way the kept part runs.
                 var kept = stretch.Kept.Value;
-                position = kept.d;
-                direction = MathUtils.EndTangent(kept);
-                elevation = stretch.KeptEndElevation;
+                position = stretch.CutPoint;
+                direction = stretch.CutAtEnd ? MathUtils.EndTangent(kept) : -MathUtils.StartTangent(kept);
+                elevation = stretch.CutAtEnd ? stretch.KeptEndElevation : stretch.KeptStartElevation;
             }
             else
             {
