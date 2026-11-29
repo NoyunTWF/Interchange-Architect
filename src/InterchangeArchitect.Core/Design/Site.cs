@@ -281,8 +281,9 @@ namespace InterchangeArchitect.Core.Design
             float radius = Standards.MainlineRadius * 0.5f, shift = gap * 0.5f;
             // A reverse curve of two arcs shifts sideways by s over sqrt(s (4R − s)); a little more leaves the CSC its straight.
             float length = math.sqrt(shift * (4f * radius - shift)) * 1.05f + 1f;
-            // The halves part at the node 5° either way and curve apart: the game refuses two branches leaving at 0° (GAME-FACTS 6).
-            float part = math.radians(Standards.DepartureDegrees);
+            // The halves part at the node 6.5° either way, 13° between them, and curve apart: the game refuses branches less than 12°
+            // apart (GAME-FACTS 6), and at 5° either way they ran on top of each other for about 30 m (a forced build, 29 November 2026).
+            float part = math.radians((Standards.StraightSplitDegrees + 1f) * 0.5f);
             leg.In.Split = leg.Out.Split = true;
             if (leg.Realigned)
             {
