@@ -332,9 +332,14 @@ namespace InterchangeArchitect.Core.Design
                     valid.Add((spread, legs, coreSite));
             }
             valid.Sort((x, y) => x.Legs.Count != y.Legs.Count ? y.Legs.Count.CompareTo(x.Legs.Count) : x.Spread.CompareTo(y.Spread));
+            // On the tight try a core may leave out a turn (then two) whose ramp can't fit: the network lists the ways it lacks.
+            int leaveOuts = valid.Count > 0 && valid[0].Site.Tight ? 2 : 0;
+            for (int pass = 0; pass <= leaveOuts; pass++)
             for (int i = 0; i < valid.Count && i < 3; i++)
             {
                 var coreSite = valid[i].Site;
+                coreSite.MayLeaveOut = pass;
+                if (pass > 0) coreSite.FourLegs = null;
                 // Inside a network, a four-way interchange's search takes the designs whose opposite left turns match (stack,
                 // turbine, cloverleaf, and their halves): a tenth of the designs, the shapes real ones have.
                 var results = Search.Evaluate(coreSite, cancel, coreSite.Kind == SiteKind.System4 ? Symmetric : (Predicate<Design>)null);

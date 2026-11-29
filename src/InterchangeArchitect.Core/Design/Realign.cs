@@ -120,7 +120,6 @@ namespace InterchangeArchitect.Core.Design
                             rest /= angles.Count;
                             outward[i] = Plan.Direction(Plan.Angle(Legs[i].Mouth - centre) + swing);
                         }
-                        // Cheap first: wedges and the single-arc fits; reverse curves only for frames that could still win.
                         bool ok = true;
                         for (int i = 0; i < count && ok; i++)
                         {
