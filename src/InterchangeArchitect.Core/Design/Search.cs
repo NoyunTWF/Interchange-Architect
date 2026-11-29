@@ -393,17 +393,25 @@ namespace InterchangeArchitect.Core.Design
         {
             if (site.Kind != SiteKind.System4 && site.Kind != SiteKind.System3) return null;
             float need = site.Kind == SiteKind.System4 ? FourWayRoom : ThreeWayRoom;
-            Leg shortest = null;
-            float least = float.MaxValue;
+            // Every leg that is short, the shortest first, with how much further out it must start.
+            bool rebuilt = site.Request.Rebuilt;
+            var shorts = new List<(float Room, string Words)>();
             foreach (var leg in site.Legs)
             {
                 float room = math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre);
-                if (room < least) { least = room; shortest = leg; }
+                if (room < need) shorts.Add((room, string.Format(CultureInfo.InvariantCulture, rebuilt
+                    ? "the highway from the {0} reaches only {1:0} m from the middle inside the area, about {2:0} m short"
+                    : "the highway from the {0} ends {1:0} m from the middle, about {2:0} m short",
+                    Network.Compass(site, leg), room, math.ceil((need - room) / 10f) * 10f)));
             }
-            if (shortest == null || least >= need) return null;
+            if (shorts.Count == 0) return null;
+            shorts.Sort((a, b) => a.Room.CompareTo(b.Room));
+            string those = shorts.Count == 1 ? "that highway" : "those highways";
             return string.Format(CultureInfo.InvariantCulture,
-                "No {0} design fits: the highway from the {1} ends only {2:0} m from where the highways {3}, and even the most compact designs need about {4:0} m of highway on every side for their ramps. End the highways further from the middle to make room.",
-                site.Kind == SiteKind.System4 ? "four-way" : "three-way", Network.Compass(site, shortest), least, site.Kind == SiteKind.System4 ? "cross" : "meet", need);
+                "Not enough room for a {0} interchange: its ramps need about {1:0} m of highway on every side of the middle, even at the most compact size, and {2}. {3}",
+                site.Kind == SiteKind.System4 ? "four-way" : "three-way", need, string.Join("; ", shorts.ConvertAll(x => x.Words)),
+                rebuilt ? "Draw the area further out along " + those + ": the last stretch inside it is rebuilt to make room."
+                    : "End " + those + " further out, then draw the area again.");
         }
 
         /// <summary>Why nothing fits, in plain words: the most common reason, with what to do about it.</summary>

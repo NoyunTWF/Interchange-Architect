@@ -111,6 +111,19 @@ namespace InterchangeArchitect.Core
         /// <summary>The planner's last try on a tight site: the tightest curves, short tapers and closer nose spacing the rules allow.</summary>
         internal bool Tight;
 
+        /// <summary>Each road that can start further back starts there (<see cref="OpenEnd.Back"/>): its last stretch is rebuilt.</summary>
+        internal bool Rebuilt;
+
+        /// <summary>The same request with every road that can start further back starting there; null when none can.</summary>
+        internal PlanRequest Back()
+        {
+            if (Ends == null || !System.Array.Exists(Ends, end => end.Back != null)) return null;
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Ends = System.Array.ConvertAll(Ends, end => end.Back ?? end);
+            copy.Rebuilt = true;
+            return copy;
+        }
+
         /// <summary>The same request at another Size (and tightness).</summary>
         internal PlanRequest At(float size, bool tight)
         {
@@ -256,6 +269,12 @@ namespace InterchangeArchitect.Core
 
         /// <summary>Made with a tight site's closer ramp spacing and shorter tapers.</summary>
         public bool Tight;
+
+        /// <summary>
+        /// Made with the roads that could start further back starting there (<see cref="OpenEnd.Back"/>): the build takes up their
+        /// last stretches inside the area and the interchange rebuilds them.
+        /// </summary>
+        public bool Rebuilt;
     }
 
     /// <summary>Designs the interchange for a site. Pure and deterministic: the same request always gives the same plan.</summary>
@@ -265,21 +284,32 @@ namespace InterchangeArchitect.Core
         {
             var clock = Stopwatch.StartNew();
             var plan = PlanAt(request, cancel);
-            // A site too tight for the Size asked: once more at the Compact lengths with the tightest curves, tapers and nose
-            // spacing the rules allow (and a turn left out where its ramp still can't fit). Kept only when it joins more.
+            // No room as the roads are: first with their last stretches inside the area rebuilt (a proper interchange at the
+            // Size asked), then at the Compact lengths with the tightest curves, tapers and nose spacing the rules allow (and a
+            // turn left out where its ramp still can't fit), as they are and rebuilt. Each kept only when it joins more.
             if (request != null && request.Ends != null && request.Ends.Length > 0 && Shortfall(plan) > 0)
             {
-                var smaller = PlanAt(request.At(0f, true), cancel);
-                if (Shortfall(smaller) < Shortfall(plan))
-                {
-                    string tight = string.Format(CultureInfo.InvariantCulture,
-                        "The area is tight for Size {0:0.0} here, so this design uses Compact lengths with the shortest ramps and tightest curves the rules allow. Draw a bigger area for a roomier one.", request.Size);
-                    smaller.Messages.Insert(0, tight);
-                    foreach (var alternative in smaller.Alternatives) alternative.Messages.Insert(0, tight);
-                    plan = smaller;
-                }
+                var back = request.Back();
+                var rebuilt = back != null ? PlanAt(back, cancel) : null;
+                if (rebuilt != null) plan = Keep(plan, rebuilt);
+                if (Shortfall(plan) > 0) plan = Keep(plan, Tight(PlanAt(request.At(0f, true), cancel), request.Size));
+                if (Shortfall(plan) > 0 && back != null) plan = Keep(plan, Tight(PlanAt(back.At(0f, true), cancel), request.Size));
+                // Nothing fits even rebuilt: say why, measured to where the roads could start.
+                if (!plan.Buildable && rebuilt != null) plan = rebuilt;
             }
             plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
+            return plan;
+        }
+
+        private static InterchangePlan Keep(InterchangePlan best, InterchangePlan other) => Shortfall(other) < Shortfall(best) ? other : best;
+
+        private static InterchangePlan Tight(InterchangePlan plan, float size)
+        {
+            if (!plan.Buildable) return plan;
+            string tight = string.Format(CultureInfo.InvariantCulture,
+                "The area is tight for Size {0:0.0} here, so this design uses Compact lengths with the shortest ramps and tightest curves the rules allow. Draw a bigger area for a roomier one.", size);
+            plan.Messages.Insert(0, tight);
+            foreach (var alternative in plan.Alternatives) alternative.Messages.Insert(0, tight);
             return plan;
         }
 
@@ -297,7 +327,7 @@ namespace InterchangeArchitect.Core
         private static InterchangePlan PlanAt(PlanRequest request, CancellationToken cancel)
         {
             var plan = new InterchangePlan();
-            if (request != null) { plan.Size = request.Size; plan.Tight = request.Tight; }
+            if (request != null) { plan.Size = request.Size; plan.Tight = request.Tight; plan.Rebuilt = request.Rebuilt; }
             var ends = request?.Ends ?? new OpenEnd[0];
             cancel.ThrowIfCancellationRequested();
             plan.SiteLine = Design.SiteLine.Describe(request);
@@ -311,7 +341,7 @@ namespace InterchangeArchitect.Core
                 plan.Movements.AddRange(Core.Movements.Between(ends));
                 Search.Run(request, plan, cancel);
             }
-            foreach (var alternative in plan.Alternatives) { alternative.Size = plan.Size; alternative.Tight = plan.Tight; }
+            foreach (var alternative in plan.Alternatives) { alternative.Size = plan.Size; alternative.Tight = plan.Tight; alternative.Rebuilt = plan.Rebuilt; }
             return plan;
         }
 
