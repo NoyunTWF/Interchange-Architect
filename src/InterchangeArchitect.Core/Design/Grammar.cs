@@ -606,8 +606,9 @@ namespace InterchangeArchitect.Core.Design
             }
             for (int i = 0; i < 4; i++) if (context.MainIn[i] == null || context.MainOut[i] == null) { layout.Failure = "main line: the highways don't pair up"; return false; }
             foreach (var strand in context.MainIn) context.Width = math.max(context.Width, strand.Width);
-            // A tight site's ramps come as close to the other highway as their leads allow (Site.Tight: the last try before none fits).
-            context.Near = Standards.CarriagewayGap(context.Width) * 0.5f + context.Width * 0.5f + (layout.Site.Tight ? 0f : 10f) + extension * 20f;
+            // Ramps keep 10 m off the other highway's edge, tight site or not: closer, they leave and join the main line on its
+            // bridge ramp, which the game refused as InvalidShape (Tevin's 11-end and 8-end sites, run 20261129-122826).
+            context.Near = Standards.CarriagewayGap(context.Width) * 0.5f + context.Width * 0.5f + 10f + extension * 20f;
             // Where each carriageway crosses the other highway: before it, ramps leave for right turns and flyovers; after it,
             // for loops (and the mirror for entries).
             foreach (var strand in context.MainIn)
