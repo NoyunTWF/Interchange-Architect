@@ -265,6 +265,8 @@ namespace InterchangeArchitect.Core.Design
                 if (!reached.TryGetValue(from, out var seen)) reached[from] = seen = Reach(next, from);
                 if (!seen[to] || to == from) Mark("no way through from road end " + movement.From + " to road end " + movement.To);
             }
+            // What the game itself would refuse (measured in game, GameRules): such a design is dropped before it is shown.
+            foreach (var refusal in GameRules.Check(request, plan)) { Blame(refusal.Piece); Blame(refusal.Other); Mark(refusal.ToString()); }
             return broken;
         }
 
