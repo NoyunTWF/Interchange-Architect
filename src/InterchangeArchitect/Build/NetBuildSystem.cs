@@ -47,6 +47,9 @@ namespace InterchangeArchitect.Build
 
         /// <summary>The plan's joints, for the allow list (where our branches part).</summary>
         public IReadOnlyList<PlanJoint> Joints = new PlanJoint[0];
+
+        /// <summary>City roads' last stretches the build takes up in the same Apply, the interchange rebuilding them.</summary>
+        internal IReadOnlyList<LastStretch> Stretches = new LastStretch[0];
     }
 
     /// <summary>A city road the game merged with one of our pieces: undoing the build rebuilds its old part from these.</summary>
@@ -61,6 +64,7 @@ namespace InterchangeArchitect.Build
         public Entity FarNode;
         public bool FarAtStart;
         public float StartElevation, EndElevation;
+        public CompositionFlags Upgrades;
     }
 
     public sealed class NetBuildReport
@@ -117,8 +121,10 @@ namespace InterchangeArchitect.Build
         private readonly HashSet<Entity> _joined = new HashSet<Entity>();
         private readonly HashSet<Entity> _before = new HashSet<Entity>();
         private readonly Dictionary<Entity, (Entity Prefab, float3 Middle)> _cityEdgesBefore = new Dictionary<Entity, (Entity, float3)>();
-        private readonly List<(Entity Node, Entity Edge, Entity Prefab, Bezier4x3 Curve, Entity Far, bool FarAtStart, float StartElevation, float EndElevation)> _openEnds
-            = new List<(Entity, Entity, Entity, Bezier4x3, Entity, bool, float, float)>();
+        private readonly List<(Entity Node, Entity Edge, Entity Prefab, Bezier4x3 Curve, Entity Far, bool FarAtStart, float StartElevation, float EndElevation, CompositionFlags Upgrades)> _openEnds
+            = new List<(Entity, Entity, Entity, Bezier4x3, Entity, bool, float, float, CompositionFlags)>();
+        // City edges the build takes up (the order's stretches): put back by an undo from their own records, never as open ends.
+        private readonly HashSet<Entity> _removed = new HashSet<Entity>();
         private BuildToolSystem _tool;
         private TerrainSystem _terrain;
         private EntityQuery _temporaryEdges, _temporaries;
@@ -160,6 +166,7 @@ namespace InterchangeArchitect.Build
             _before.Clear();
             _cityEdgesBefore.Clear();
             _openEnds.Clear();
+            _removed.Clear();
             _prefabOf.Clear();
             try
             {
@@ -339,8 +346,10 @@ namespace InterchangeArchitect.Build
             _prefabOf.Clear();
             foreach (var piece in _order.Pieces) _prefabOf[piece] = _order.Prefabs[piece.Prefab];
             // Room in the terrain's road cull list before our nets come (TerrainCullGuard.cs: the CullForCascades crash).
-            TerrainCullGuard.Reserve(_terrain, _order.Pieces.Count);
+            TerrainCullGuard.Reserve(_terrain, _order.Pieces.Count + _order.Stretches.Count);
             var random = new Unity.Mathematics.Random(0x1A7E3C0Au);
+            string changed = TakeUp(ref random);
+            if (changed != null) return changed;
             foreach (var piece in _order.Pieces)
             {
                 var curve = new Bezier4x3(piece.Start, piece.StartControl, piece.EndControl, piece.End);
@@ -351,6 +360,39 @@ namespace InterchangeArchitect.Build
                 _definitions.Add(Define(EntityManager, _prefabOf[piece], course, random.NextInt()));
             }
             Mod.Logger.Info($"Interchange Architect roads: emitted {_order.Pieces.Count} courses in one frame.");
+            return null;
+        }
+
+        /// <summary>
+        /// The stretches the interchange rebuilds, taken up in the same Apply as it is built: so a refused build changes nothing.
+        /// A stretch cut at the area's edge gets its outside part built again from the node it starts at, and the interchange's
+        /// road carries on from that part's end. The reason nothing can be emitted, or null.
+        /// </summary>
+        private string TakeUp(ref Unity.Mathematics.Random random)
+        {
+            foreach (var stretch in _order.Stretches)
+                foreach (var old in stretch.Edges) _removed.Add(old.Edge);
+            foreach (var stretch in _order.Stretches)
+            {
+                foreach (var old in stretch.Edges)
+                {
+                    if (!EntityManager.Exists(old.Edge) || EntityManager.HasComponent<Deleted>(old.Edge)) return "a road the build rebuilds has changed";
+                    Joins(old.Edge);
+                    _definitions.Add(RemoveBuildSystem.DeleteDefinition(EntityManager, old.Edge));
+                }
+                // The road beyond the stretch's start: the game may merge it with what carries on from there, so an undo needs its old line.
+                if (!EntityManager.HasBuffer<ConnectedEdge>(stretch.Outer)) continue;
+                var beyond = new List<Entity>();
+                foreach (var connected in EntityManager.GetBuffer<ConnectedEdge>(stretch.Outer, true))
+                    if (!_removed.Contains(connected.m_Edge)) beyond.Add(connected.m_Edge);
+                if (beyond.Count == 1 && EntityManager.HasComponent<Curve>(beyond[0])) RememberOpenEnd(stretch.Outer, beyond[0]);
+                if (!stretch.Kept.HasValue) continue;
+                var outermost = stretch.Edges[stretch.Edges.Count - 1];
+                var course = Course(stretch.Kept.Value, stretch.KeptStartElevation, stretch.KeptEndElevation);
+                Attach(ref course.m_StartPosition, SiteSnapshot.Pack(stretch.Outer));
+                _definitions.Add(Define(EntityManager, outermost.Prefab, course, random.NextInt(), outermost.Upgrades));
+            }
+            if (_order.Stretches.Count > 0) Mod.Logger.Info($"Interchange Architect roads: taking up {_removed.Count} city edges on {_order.Stretches.Count} stretches.");
             return null;
         }
 
@@ -369,13 +411,17 @@ namespace InterchangeArchitect.Build
             };
         }
 
-        /// <summary>One CreationDefinition with its course; SubElevation is what the game's net tool sets, so it prices and charges.</summary>
-        internal static Entity Define(EntityManager entities, Entity prefab, NetCourse course, int seed)
+        /// <summary>
+        /// One CreationDefinition with its course; SubElevation is what the game's net tool sets, so it prices and charges. A road
+        /// built back keeps its upgrades: the game copies Upgraded from the definition onto the edge (GridRoadGenerator).
+        /// </summary>
+        internal static Entity Define(EntityManager entities, Entity prefab, NetCourse course, int seed, CompositionFlags upgrades = default)
         {
             var definition = entities.CreateEntity();
             entities.AddComponentData(definition, new CreationDefinition { m_Prefab = prefab, m_RandomSeed = seed, m_Flags = CreationFlags.SubElevation });
             entities.AddComponent<Updated>(definition);
             entities.AddComponentData(definition, course);
+            if (!upgrades.Equals(default(CompositionFlags))) entities.AddComponentData(definition, new Upgraded { m_Flags = upgrades });
             return definition;
         }
 
@@ -454,12 +500,14 @@ namespace InterchangeArchitect.Build
 
         private void RememberOpenEnd(Entity node, Entity edge)
         {
+            if (_removed.Contains(edge)) return;
             foreach (var known in _openEnds) if (known.Node == node) return;
             var ends = EntityManager.GetComponentData<Edge>(edge);
             bool farAtStart = ends.m_End == node;
             float Elevation(Entity of) => EntityManager.HasComponent<Elevation>(of) ? math.csum(EntityManager.GetComponentData<Elevation>(of).m_Elevation) * 0.5f : 0f;
             _openEnds.Add((node, edge, EntityManager.GetComponentData<PrefabRef>(edge).m_Prefab, EntityManager.GetComponentData<Curve>(edge).m_Bezier,
-                farAtStart ? ends.m_Start : ends.m_End, farAtStart, Elevation(ends.m_Start), Elevation(ends.m_End)));
+                farAtStart ? ends.m_Start : ends.m_End, farAtStart, Elevation(ends.m_Start), Elevation(ends.m_End),
+                EntityManager.HasComponent<Upgraded>(edge) ? EntityManager.GetComponentData<Upgraded>(edge).m_Flags : default));
         }
 
         // ── what was there, and what appeared ──
@@ -547,12 +595,31 @@ namespace InterchangeArchitect.Build
                 var merged = new MergedEnd
                 {
                     Prefab = open.Prefab, OldCurve = open.Curve, FarNode = far, FarAtStart = open.FarAtStart,
-                    StartElevation = open.StartElevation, EndElevation = open.EndElevation,
+                    StartElevation = open.StartElevation, EndElevation = open.EndElevation, Upgrades = open.Upgrades,
                 };
                 foreach (var part in parts) { merged.Edges.Add(part.Edge); claimed.Add(part.Edge); }
                 if (cut) merged.Edges.Add(open.Edge);
                 report.Merged.Add(merged);
             }
+            // Every edge a stretch took up goes back on undo, along its old line, with whatever city edge now runs along it (the
+            // outside part built again, merged or not) taken away first; the outermost from the node the stretch starts at.
+            foreach (var stretch in _order.Stretches)
+                foreach (var old in stretch.Edges)
+                {
+                    bool outermost = old == stretch.Edges[stretch.Edges.Count - 1];
+                    var far = outermost && EntityManager.Exists(stretch.Outer) && !EntityManager.HasComponent<Deleted>(stretch.Outer) ? stretch.Outer : Entity.Null;
+                    var merged = new MergedEnd
+                    {
+                        Prefab = old.Prefab, OldCurve = old.Curve, FarNode = far, FarAtStart = old.StartNode == stretch.Outer,
+                        StartElevation = old.StartElevation, EndElevation = old.EndElevation, Upgrades = old.Upgrades,
+                    };
+                    foreach (var part in cityNew.Where(edge => !claimed.Contains(edge.Edge) && edge.Samples.Any(sample => Along(old.Curve, sample))).ToList())
+                    {
+                        merged.Edges.Add(part.Edge);
+                        claimed.Add(part.Edge);
+                    }
+                    report.Merged.Add(merged);
+                }
             foreach (var edge in cityNew)
             {
                 if (claimed.Contains(edge.Edge)) continue;
