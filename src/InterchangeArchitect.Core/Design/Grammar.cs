@@ -276,18 +276,29 @@ namespace InterchangeArchitect.Core.Design
                 if (strand.PendingLanes < 0) continue;
                 int lanes = strand.Lanes, target = strand.PendingLanes;
                 strand.PendingLanes = -1;
-                foreach (var (station, _, kind) in strand.Attachments)
+                // In travel order: each exit drops a lane, each entry adds one, until the far end's count.
+                var attachments = new List<(float Station, int Node, NodeKind Kind)>(strand.Attachments);
+                attachments.Sort((a, b) => a.Station.CompareTo(b.Station));
+                foreach (var (station, _, kind) in attachments)
                 {
                     if (lanes > target && kind == NodeKind.Diverge) strand.LaneChanges.Add((station, --lanes));
                     else if (lanes < target && kind == NodeKind.Merge) strand.LaneChanges.Add((station, ++lanes));
                 }
+                // The rest at free stations as near the far end as they fit (found from there back), counted in travel order.
                 float clear = math.max(standards.LaneChangeSpacing * 0.5f, Standards.MinimumPiece(strand.Width) + 10f);
                 float low = strand.SplitStart + clear, high = strand.Path.Length - strand.SplitEnd - clear;
-                for (float station = high; lanes != target && station >= low; station -= 4f)
+                var free = new List<float>();
+                for (float station = high; free.Count < math.abs(target - lanes) && station >= low; station -= 4f)
                 {
-                    bool free = true;
-                    foreach (var attachment in strand.Attachments) if (math.abs(attachment.Station - station) < clear) { free = false; break; }
-                    if (!free) continue;
+                    bool clearOfNodes = true;
+                    foreach (var attachment in strand.Attachments) if (math.abs(attachment.Station - station) < clear) { clearOfNodes = false; break; }
+                    // Each lane drops (or starts) on its own taper, not 4 m after the last.
+                    foreach (float other in free) if (math.abs(other - station) < clear) clearOfNodes = false;
+                    if (clearOfNodes) free.Add(station);
+                }
+                free.Sort();
+                foreach (float station in free)
+                {
                     lanes += target > lanes ? 1 : -1;
                     strand.LaneChanges.Add((station, lanes));
                     layout.AddNode(NodeKind.LaneChange, strand.Path.PointAt(station), strand.Id, station);
