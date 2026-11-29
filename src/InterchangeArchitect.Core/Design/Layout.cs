@@ -51,6 +51,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>How many of <see cref="LaneChanges"/> are a two-lane ramp's exit-only lane or added lane (Lanes.Balance), not a lane drop of their own.</summary>
         public int RampLaneChanges;
 
+        /// <summary>A main line's far end's lanes, reached at its ramps once they are placed (−1: none pending).</summary>
+        public int PendingLanes = -1;
+
         /// <summary>Nodes part-way along this road, in station order: (station, node, true for an exit or false for an entry or other).</summary>
         public readonly List<(float Station, int Node, NodeKind Kind)> Attachments = new List<(float, int, NodeKind)>();
 
@@ -229,6 +232,9 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>The design's movements whose ramps are one lane wide whatever the lane rule says (Lanes.Balance found no balance for two).</summary>
         internal HashSet<int> Narrow;
+
+        /// <summary>Turning movements (design movement indices) left out because their ramps didn't fit, and why.</summary>
+        public readonly List<(int Movement, string Reason)> LeftOut = new List<(int, string)>();
 
         /// <summary>Each road's cut at each of its nodes (GameShapes.Cut), once the layout is done; keyed by strand and node.</summary>
         internal readonly Dictionary<long, float> Cuts = new Dictionary<long, float>();
@@ -424,6 +430,10 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var csc = Path.Csc(from.Point, from.Angle, to.Point, to.Angle, s0 * r, s1 * r);
                     if (csc == null || math.abs(csc.Turn - expected) > 0.05f) continue;
+                    // Two arcs that nearly cancel swing the road round a needless circle (a reverse curve too tight for its offset).
+                    float turning = 0f;
+                    foreach (var segment in csc.Segments) turning += math.abs(segment.Curvature) * segment.Length;
+                    if (turning > math.abs(expected) + math.PI * 0.5f) continue;
                     if (best == null || csc.Length < best.Length) best = csc;
                 }
                 if (best != null)
@@ -502,6 +512,19 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>Forks and merges of two ramps: straight branches 10° either side, 20° apart (GAME-FACTS 6: 12° is the least).</summary>
         public const float BranchDegrees = 10f;
+
+        /// <summary>A tight site's short straight taper: 20° off the main road, just long enough to clear it.</summary>
+        private const float StraightLeadDegrees = 20f;
+
+        private static Path StraightLead(float2 node, float angle, bool exit, float clear, out float exempt)
+        {
+            float departure = math.radians(StraightLeadDegrees);
+            float length = clear / math.sin(departure) + 2f;
+            exempt = length;
+            if (exit) return Path.From(node, angle - departure).Line(length);
+            float2 start = node - Plan.Direction(angle + departure) * length;
+            return Path.From(start, angle + departure).Line(length);
+        }
 
         /// <summary>
         /// Where a ramp splits in two (or two join), the branch that peels off leaves 13° off the other: the game refused two
@@ -592,7 +615,7 @@ namespace InterchangeArchitect.Core.Design
                     float margin = Standards.MinimumPiece(host.Width) + 2f;
                     float from = math.max(anchor.From, host.SplitStart + margin), to = math.min(anchor.To, host.Path.Length - host.SplitEnd - margin);
                     // About twenty-five places along the road at most, however long it is.
-                    float step = math.max(StationStep, (to - from) / 26f);
+                    float step = math.max(Site.Tight ? StationStep * 0.5f : StationStep, (to - from) / 26f);
                     for (float station = from; station <= to; station += step)
                     {
                         float2 point = host.Path.PointAt(station);
@@ -608,6 +631,16 @@ namespace InterchangeArchitect.Core.Design
                             NodePoint = point, Station = station, LeadPath = lead, Lead = exempt,
                             Point = exit ? lead.EndPoint : lead.StartPoint, Angle = exit ? lead.EndAngle : lead.StartAngle,
                         });
+                        // A tight site's ramps may also leave and join on a loop's short straight (a city interchange's taper).
+                        if (Site.Tight && !loop && !anchor.Parallel && float.IsNaN(anchor.LeadFrom) && anchor.LeadSide < 0f)
+                        {
+                            var straight = StraightLead(point, heading, exit, clear, out float shortExempt);
+                            poses.Add(new Pose
+                            {
+                                NodePoint = point, Station = station, LeadPath = straight, Lead = shortExempt,
+                                Point = exit ? straight.EndPoint : straight.StartPoint, Angle = exit ? straight.EndAngle : straight.StartAngle,
+                            });
+                        }
                     }
                     break;
                 }
@@ -676,7 +709,9 @@ namespace InterchangeArchitect.Core.Design
             var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius);
             if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
             float minimum = Standards.MinimumRadius(spec.Role);
-            var radii = new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f) };
+            // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit).
+            var radii = Site.Tight ? new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f), minimum * 0.8f }
+                : new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f) };
             var candidates = new List<Candidate>();
             for (int s = 0; s < starts.Count; s++)
                 for (int e = 0; e < ends.Count; e++)
@@ -700,7 +735,7 @@ namespace InterchangeArchitect.Core.Design
                             // Any other ramp turns the way it is going, with at most a gentle reverse: two arcs that nearly cancel
                             // would swing it round a needless circle.
                             if (spec.Form != RampForm.Loop && math.abs(first) + math.abs(second) > math.abs(turn) + spec.ExtraTurn) continue;
-                            float cost = length + a.LeadPath.Length + b.LeadPath.Length + (r == 1 ? -20f : r == 2 ? 30f : 0f)
+                            float cost = length + a.LeadPath.Length + b.LeadPath.Length + (r == 1 ? -20f : r == 2 ? 30f : r == 3 ? 80f : 0f)
                                 + Shape(spec.Form, first, second, turn, length - math.abs(first * radii[r]) - math.abs(second * radii[r]), radii[r]);
                             if (spec.MostLength > 0f && length + a.LeadPath.Length + b.LeadPath.Length > spec.MostLength) continue;
                             candidates.Add(new Candidate { Cost = cost, Start = s, End = e, Radius = radii[r], Kind = kind });
@@ -759,8 +794,8 @@ namespace InterchangeArchitect.Core.Design
                 best.LeadStart = a.Lead;
                 best.LeadEnd = b.Lead;
                 // A two-way road's halves part on their own approach: built as Split pieces, never cut.
-                if (spec.Start.Kind == AnchorKind.Carriage && spec.Start.Carriage.Approach != null) best.SplitStart = spec.Start.Carriage.Approach.Length;
-                if (spec.End.Kind == AnchorKind.Carriage && spec.End.Carriage.Approach != null) best.SplitEnd = spec.End.Carriage.Approach.Length;
+                if (spec.Start.Kind == AnchorKind.Carriage) best.SplitStart = spec.Start.Carriage.SplitLength;
+                if (spec.End.Kind == AnchorKind.Carriage) best.SplitEnd = spec.End.Carriage.SplitLength;
                 best.Movement = spec.Movement;
                 best.DesignRadius = candidate.Radius;
                 Log.Add(new Placement { Role = spec.Role, Path = bestPath, StartNode = startNode, EndNode = endNode, LeadStart = a.Lead, LeadEnd = b.Lead, Radius = candidate.Radius, Movement = spec.Movement, Lanes = lanes });
@@ -795,7 +830,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>CSC length and turns without building the path (the search tries thousands).</summary>
-        private static bool CscLength(float2 from, float fromAngle, float2 to, float toAngle, float radius0, float radius1,
+        internal static bool CscLength(float2 from, float fromAngle, float2 to, float toAngle, float radius0, float radius1,
             out float length, out float turn, out float first, out float second)
         {
             length = turn = first = second = 0f;

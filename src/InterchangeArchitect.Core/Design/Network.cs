@@ -55,6 +55,12 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Metres of link a degree of turn is worth when pairing ends.</summary>
         private const float TurnCost = 8f;
 
+        /// <summary>
+        /// Two highways meet at a bend up to this sharp (a player's highway turning a corner in a small area); sharper is a hairpin
+        /// that no one would build, and the ends are reported instead.
+        /// </summary>
+        private const float MostHighwayBend = 135f;
+
         /// <summary>The most a street or path pair turns in the first, straight-on round.</summary>
         private const float StraightDegrees = 35f;
 
@@ -170,12 +176,15 @@ namespace InterchangeArchitect.Core.Design
             if (core != null)
                 for (int i = 0; i < core.Solved.Count && variants.Count < CoreDesigns + 2; i++) variants.Add(new Variant { Core = core.Solved[i] });
             int straight = ThroughPairs(site.Legs, float2.zero, false).Count;
-            // One highway: it runs straight through (roads join it by diamonds). More with no flyover design: a ring.
+            // One highway: it runs straight through (roads join it by diamonds). Three or more with no flyover design get no ring:
+            // highway traffic never goes round one; the plan says why no interchange fits instead.
             if (core == null && highways == 2 && straight > 0) variants.Add(new Variant { Through = 1 });
             if (core == null && highways >= 3)
-                for (int through = math.min(MostThrough, straight); through >= 0; through--)
-                    foreach (float scale in new[] { 1f, 1.3f })
-                        variants.Add(new Variant { Through = through, Scale = scale, Ring = true });
+            {
+                plan.SummaryLine = ends + ": no interchange fits.";
+                plan.Messages.Add("No interchange fits these highways here (" + (coreFailure ?? "they don't make a three- or four-way interchange") + "). Draw a bigger area, or end the highways further from where they meet.");
+                return;
+            }
             // Links only, with no interchange, is the last resort.
             variants.Add(new Variant());
 
@@ -332,9 +341,14 @@ namespace InterchangeArchitect.Core.Design
                     valid.Add((spread, legs, coreSite));
             }
             valid.Sort((x, y) => x.Legs.Count != y.Legs.Count ? y.Legs.Count.CompareTo(x.Legs.Count) : x.Spread.CompareTo(y.Spread));
+            // On the tight try a core may leave out a turn (then two) whose ramp can't fit: the network lists the ways it lacks.
+            int leaveOuts = valid.Count > 0 && valid[0].Site.Tight ? 2 : 0;
+            for (int pass = 0; pass <= leaveOuts; pass++)
             for (int i = 0; i < valid.Count && i < 3; i++)
             {
                 var coreSite = valid[i].Site;
+                coreSite.MayLeaveOut = pass;
+                if (pass > 0) coreSite.FourLegs = null;
                 // Inside a network, a four-way interchange's search takes the designs whose opposite left turns match (stack,
                 // turbine, cloverleaf, and their halves): a tenth of the designs, the shapes real ones have.
                 var results = Search.Evaluate(coreSite, cancel, coreSite.Kind == SiteKind.System4 ? Symmetric : (Predicate<Design>)null);
@@ -415,7 +429,7 @@ namespace InterchangeArchitect.Core.Design
             return Score.Total(metrics, weights) + attempt.Explained.Count * 4f + attempt.HalfLeft.Count * 8f + attempt.Left.Count * 10f + attempt.Steeper;
         }
 
-        private static bool Symmetric(Design design)
+        internal static bool Symmetric(Design design)
         {
             var forms = new RampForm[4];
             for (int i = 0; i < 4; i++) forms[i] = RampForm.Direct;
@@ -668,7 +682,8 @@ namespace InterchangeArchitect.Core.Design
                     if (aheadA < 0.2f || aheadB < 0.2f) continue;
                     float turn = math.degrees(math.acos(math.clamp(math.dot(a.Heading, -b.Heading), -1f, 1f)));
                     bool highway = a.Class == LegClass.Highway;
-                    float most = family == Family.Rail || highway ? 90f : straight ? StraightDegrees : 120f;
+                    // Two highways may meet at a sharp bend (a player's highway turning a corner in a small area): only a U-turn is too much.
+                    float most = highway ? MostHighwayBend : family == Family.Rail ? 90f : straight ? StraightDegrees : 120f;
                     if (family == Family.Walk && !straight && distance > LongestPath) continue;
                     if (turn > most) continue;
                     if (straight && !highway && math.abs(Plan.Cross(math.normalizesafe(a.Heading - b.Heading), delta)) > 0.25f * distance) continue;
@@ -822,14 +837,40 @@ namespace InterchangeArchitect.Core.Design
             var role = Modes.RoleOf(a.Class);
             var paths = new Path[2];
             var pairs = new[] { (a.In, b.Out), (b.In, a.Out) };
-            for (int k = 0; k < 2; k++)
+            // Two highways that meet at a sharp bend in a small area: where a main line's curve doesn't fit, the link turns at a
+            // connector's radius, as an interchange's own ramp between them would.
+            bool connector = false;
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                var (from, to) = pairs[k];
-                float radius = Modes.DesignRadius(a.Class, standards), least = Modes.LeastRadius(a.Class);
-                paths[k] = layout.Through(from, to, role, radius, least);
-                if (paths[k] == null) return null;
-                float half = from.BuiltWidth * 0.5f;
-                if (layout.Clear(paths[k], half, -1, -1, 0f, -1, -1, 0f, out _) != null) return null;
+                connector = attempt == 1;
+                if (connector && a.Class != LegClass.Highway) return null;
+                bool fits = true;
+                for (int k = 0; k < 2 && fits; k++)
+                {
+                    var (from, to) = pairs[k];
+                    float radius = connector ? standards.ConnectorRadius : Modes.DesignRadius(a.Class, standards);
+                    float least = connector ? Standards.MinimumRadius(Role.Direct) : Modes.LeastRadius(a.Class);
+                    paths[k] = layout.Through(from, to, role, radius, least);
+                    float half = from.BuiltWidth * 0.5f;
+                    fits = paths[k] != null && layout.Clear(paths[k], half, -1, -1, 0f, -1, -1, 0f, out _) == null;
+                }
+                // The carriageway outside the bend keeps clear outside the inner one: wider by the gap between them, and more until clear.
+                float apart = (pairs[0].Item1.BuiltWidth + pairs[1].Item1.BuiltWidth) * 0.5f;
+                if (fits && !Apart(paths[0], paths[1], apart))
+                {
+                    int outer = paths[0].Length > paths[1].Length ? 0 : 1;
+                    var (from, to) = pairs[outer];
+                    float inner = paths[1 - outer].MinimumRadius;
+                    fits = false;
+                    for (float extra = math.distance(a.In.Node, a.Out.Node); extra < 100f && !fits && inner < 1e5f; extra += 10f)
+                    {
+                        paths[outer] = layout.Through(from, to, role, inner + extra, inner + extra);
+                        fits = paths[outer] != null && Apart(paths[0], paths[1], apart)
+                            && layout.Clear(paths[outer], from.BuiltWidth * 0.5f, -1, -1, 0f, -1, -1, 0f, out _) == null;
+                    }
+                }
+                if (fits) break;
+                if (connector) return null;
             }
             var link = new Link { From = a, To = b, Words = Words(a.Class) };
             int corridor = layout.Strands.Count + 1000;
@@ -841,11 +882,23 @@ namespace InterchangeArchitect.Core.Design
                 strand.EndPrefab = to.Prefab;
                 strand.Class = a.Class;
                 strand.Grade = Modes.DesignGrade(a.Class, standards);
-                strand.SplitStart = from.Approach?.Length ?? 0f;
-                strand.SplitEnd = to.Approach?.Length ?? 0f;
+                if (connector) { strand.Role = Role.Direct; strand.DesignRadius = standards.ConnectorRadius; strand.Grade = standards.Grade(Role.Direct); }
+                strand.SplitStart = from.SplitLength;
+                strand.SplitEnd = to.SplitLength;
                 link.Strands.Add(strand.Id);
             }
             return link;
+        }
+
+        /// <summary>Two roads that never meet stay this far apart, middle to middle, all along.</summary>
+        private static bool Apart(Path a, Path b, float distance)
+        {
+            var pa = a.Sample(Layout.Step, out _);
+            var pb = b.Sample(Layout.Step, out _);
+            for (int i = 0; i < pa.Length; i++)
+                for (int j = 0; j + 1 < pb.Length; j++)
+                    if (Plan.DistanceToSegment(pa[i], pb[j], pb[j + 1], out _) < distance) return false;
+            return true;
         }
 
         /// <summary>A free leg joined square on to a street or path already placed, at the cheapest point it can reach.</summary>
@@ -1526,7 +1579,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Where a leg comes from, as seen in the game (x east, z north), from the middle of the area.</summary>
-        private static string Compass(Site site, Leg leg)
+        internal static string Compass(Site site, Leg leg)
         {
             var end = site.Request.Ends[leg.In.End];
             float2 middle = (site.ToWorld(site.BoundaryMinimum) + site.ToWorld(site.BoundaryMaximum)) * 0.5f;

@@ -48,6 +48,12 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>4 legs: collector-distributor roads beside each main line that has a loop's entry and exit (Caltrans F-4).</summary>
         public bool Collectors;
 
+        /// <summary>
+        /// 4 legs: every left turn leaves its leg's right turn and joins the right turn into the road it is going to, so each
+        /// main line has one exit and one entry (the compact stack: FHWA's four-level design, Los Angeles' and Houston's).
+        /// </summary>
+        public bool Shared;
+
         public string Key;
 
         public string MakeKey()
@@ -63,6 +69,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 text.Append(Kind == SiteKind.Service3 ? "Service3" : Kind == SiteKind.System4 ? "System4" : "System3");
                 if (Collectors) text.Append(" collectors");
+                if (Shared) text.Append(" shared");
                 text.Append(MainA < 0 ? " Y" : string.Format(CultureInfo.InvariantCulture, " main {0}-{1} stem {2}", MainA, MainB, Stem));
                 foreach (var movement in Movements)
                     if (!movement.Through) text.Append(" | ").Append(movement.From).Append('>').Append(movement.To).Append(' ').Append(movement.Form);
@@ -210,7 +217,7 @@ namespace InterchangeArchitect.Core.Design
                     bool done = design.Kind == SiteKind.Service4 ? BuildService(layout, design)
                         : design.Kind == SiteKind.System4 ? BuildFourLegs(layout, design, extension)
                         : design.MainA < 0 ? BuildY(layout, design, extension) : BuildThreeLegs(layout, design, extension);
-                    if (done) built = layout;
+                    if (done) { BalanceLanes(layout); built = layout; }
                     else last = layout;
                     if (!done && (design.Kind == SiteKind.Service4 || layout.Failure == null || layout.Failure.StartsWith("main"))) break;
                 }
@@ -228,17 +235,21 @@ namespace InterchangeArchitect.Core.Design
         {
             var standards = layout.Standards;
             var path = layout.Through(from, to, Role.Mainline, standards.MainlineRadius, Standards.MinimumRadius(Role.Mainline) * 0.5f);
-            return path == null ? null : MainlineAlong(layout, from, to, path, corridor);
+            return path == null ? null : MainlineAlong(layout, from, to, path, corridor, true);
         }
 
-        /// <summary>A main line between two carriageways along a path already found (a network's highway link).</summary>
-        internal static Strand MainlineAlong(Layout layout, Carriageway from, Carriageway to, Path path, int corridor)
+        /// <summary>
+        /// A main line between two carriageways along a path already found (a network's highway link). With ramps to come
+        /// (<paramref name="atRamps"/>), unequal ends change lanes at them once they are placed (<see cref="BalanceLanes"/>).
+        /// </summary>
+        internal static Strand MainlineAlong(Layout layout, Carriageway from, Carriageway to, Path path, int corridor, bool atRamps = false)
         {
             var standards = layout.Standards;
             var strand = layout.AddStrand(Role.Mainline, path, layout.EndNode(from), layout.EndNode(to), from.Lanes, OneWayWidth(from), CarriagePrefab(from), corridor);
             strand.EndPrefab = CarriagePrefab(to);
-            strand.SplitStart = from.Approach?.Length ?? 0f;
-            strand.SplitEnd = to.Approach?.Length ?? 0f;
+            strand.SplitStart = from.SplitLength;
+            strand.SplitEnd = to.SplitLength;
+            if (atRamps && from.Lanes != to.Lanes) { strand.PendingLanes = to.Lanes; return strand; }
             // Unequal ends: lanes change one at a time before the far end.
             int lanes = from.Lanes, target = to.Lanes;
             while (lanes != target)
@@ -252,9 +263,44 @@ namespace InterchangeArchitect.Core.Design
             return strand;
         }
 
+        /// <summary>
+        /// Lane balance on a main line whose ends differ (AASHTO, WSDOT 1360.04): it drops a lane at each exit and gains one at
+        /// each entry until it has its far end's lanes, so no lane ends in the middle of the road; whatever its ramps can't take
+        /// changes one lane at a time where no ramp leaves or joins, nearest the far end.
+        /// </summary>
+        internal static void BalanceLanes(Layout layout)
+        {
+            var standards = layout.Standards;
+            foreach (var strand in layout.Strands)
+            {
+                if (strand.PendingLanes < 0) continue;
+                int lanes = strand.Lanes, target = strand.PendingLanes;
+                strand.PendingLanes = -1;
+                foreach (var (station, _, kind) in strand.Attachments)
+                {
+                    if (lanes > target && kind == NodeKind.Diverge) strand.LaneChanges.Add((station, --lanes));
+                    else if (lanes < target && kind == NodeKind.Merge) strand.LaneChanges.Add((station, ++lanes));
+                }
+                float clear = math.max(standards.LaneChangeSpacing * 0.5f, Standards.MinimumPiece(strand.Width) + 10f);
+                float low = strand.SplitStart + clear, high = strand.Path.Length - strand.SplitEnd - clear;
+                for (float station = high; lanes != target && station >= low; station -= 4f)
+                {
+                    bool free = true;
+                    foreach (var attachment in strand.Attachments) if (math.abs(attachment.Station - station) < clear) { free = false; break; }
+                    if (!free) continue;
+                    lanes += target > lanes ? 1 : -1;
+                    strand.LaneChanges.Add((station, lanes));
+                    layout.AddNode(NodeKind.LaneChange, strand.Path.PointAt(station), strand.Id, station);
+                }
+                // ponytail: no free stretch left, so the rest changes at the far end's node (a lane ends there); a longer area is the fix.
+                if (lanes != target) strand.LaneChanges.Add((strand.Path.Length - strand.SplitEnd - 1f, target));
+                strand.LaneChanges.Sort((a, b) => a.Station.CompareTo(b.Station));
+            }
+        }
+
         private static float OneWayWidth(Carriageway carriage) => carriage.BuiltWidth;
 
-        private static string CarriagePrefab(Carriageway carriage) => carriage.Approach != null ? Layout.OneWayPrefab(carriage.Lanes) : carriage.Prefab;
+        private static string CarriagePrefab(Carriageway carriage) => carriage.Split ? Layout.OneWayPrefab(carriage.Lanes) : carriage.Prefab;
 
         /// <summary>
         /// A stem's trunks: the inbound road runs on from the gap to its fork (its lanes changing one at a time to what its two
@@ -274,7 +320,7 @@ namespace InterchangeArchitect.Core.Design
             var inPath = (leg.In.Approach != null ? Path.From(leg.In.Node, leg.In.Approach.StartAngle).Then(leg.In.Approach) : Path.From(leg.In.Point, leg.In.Angle)).Line(reach);
             fork = layout.AddNode(NodeKind.Fork, inPath.EndPoint);
             var trunkIn = layout.AddStrand(Role.Trunk, inPath, layout.EndNode(leg.In), fork.Id, leg.In.Lanes, OneWayWidth(leg.In), CarriagePrefab(leg.In), corridor);
-            trunkIn.SplitStart = leg.In.Approach?.Length ?? 0f;
+            trunkIn.SplitStart = leg.In.SplitLength;
             for (int drop = 1; drop <= drops; drop++)
             {
                 float station = inPath.Length - (drops - drop + 1) * spacing;
@@ -292,7 +338,7 @@ namespace InterchangeArchitect.Core.Design
             if (leg.Out.Approach != null) outPath.Then(leg.Out.Approach);
             join = layout.AddNode(NodeKind.Join, joinPoint);
             var trunkOut = layout.AddStrand(Role.Trunk, outPath, join.Id, layout.EndNode(leg.Out), after, OneWayWidth(leg.Out), CarriagePrefab(leg.Out), corridor);
-            trunkOut.SplitEnd = leg.Out.Approach?.Length ?? 0f;
+            trunkOut.SplitEnd = leg.Out.SplitLength;
             for (int add = 1; add <= adds; add++)
             {
                 float station = add * spacing;
@@ -451,7 +497,13 @@ namespace InterchangeArchitect.Core.Design
             for (int i = 0; i < specs.Count; i++) ordered.Add((Order(specs[i]), i, specs[i]));
             ordered.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Index.CompareTo(y.Index));
             foreach (var (_, _, spec) in ordered)
-                if (layout.Place(spec) == null) return false;
+            {
+                if (layout.Place(spec) != null) continue;
+                // A turn whose ramp can't fit may be left out, when the search allows it (Site.MayLeaveOut): the rest still serves.
+                if (spec.Movement < 0 || spec.Role == Role.Collector || layout.LeftOut.Count >= layout.Site.MayLeaveOut) return false;
+                layout.LeftOut.Add((spec.Movement, layout.Failure));
+                layout.Failure = null;
+            }
             return true;
         }
 
@@ -476,7 +528,7 @@ namespace InterchangeArchitect.Core.Design
             for (int from = 0; from < 4; from++)
                 for (int to = 0; to < 4; to++)
                 {
-                    if (from == to || math.abs(Turn(legs[from], legs[to])) < 30f) continue;
+                    if (from == to || legs[from].Partner == legs[to]) continue;
                     float turn = Turn(legs[from], legs[to]);
                     if (turn > 0f) lefts.Add((from, to, turn)); else rights.Add((from, to, turn));
                 }
@@ -491,7 +543,7 @@ namespace InterchangeArchitect.Core.Design
                     var design = new Design { Kind = SiteKind.System4, Collectors = collectors };
                     for (int from = 0; from < 4; from++)
                         for (int to = 0; to < 4; to++)
-                            if (from != to && math.abs(Turn(legs[from], legs[to])) < 30f)
+                            if (legs[from].Partner == legs[to])
                                 design.Movements.Add(new DesignMovement { From = from, To = to, Turn = Turn(legs[from], legs[to]), Through = true });
                     foreach (var (from, to, turn) in rights) design.Movements.Add(new DesignMovement { From = from, To = to, Turn = turn, Form = RampForm.Direct });
                     for (int i = 0; i < 4; i++) design.Movements.Add(new DesignMovement { From = lefts[i].From, To = lefts[i].To, Turn = lefts[i].Turn, Form = chosen[i] });
@@ -513,6 +565,12 @@ namespace InterchangeArchitect.Core.Design
                 var chosen = new RampForm[4];
                 for (int i = 0; i < 4; i++) chosen[i] = (combination & (1 << i)) != 0 ? RampForm.Loop : RampForm.Windmill;
                 Add(chosen);
+            }
+            // The compact stack: left turns as flyovers off the right turns, tight or sweeping.
+            foreach (var form in new[] { RampForm.SemiDirect, RampForm.Sweep })
+            {
+                Add(new[] { form, form, form, form });
+                designs[designs.Count - 1].Shared = true;
             }
         }
 
@@ -638,6 +696,8 @@ namespace InterchangeArchitect.Core.Design
             }
             for (int i = 0; i < 4; i++) if (context.MainIn[i] == null || context.MainOut[i] == null) { layout.Failure = "main line: the highways don't pair up"; return false; }
             foreach (var strand in context.MainIn) context.Width = math.max(context.Width, strand.Width);
+            // Ramps keep 10 m off the other highway's edge, tight site or not: closer, they leave and join the main line on its
+            // bridge ramp, which the game refused as InvalidShape (the 11-end and 8-end test sites, run 20261129-122826).
             context.Near = Standards.CarriagewayGap(context.Width) * 0.5f + context.Width * 0.5f + 10f + extension * 20f;
             // Where each carriageway crosses the other highway: before it, ramps leave for right turns and flyovers; after it,
             // for loops (and the mirror for entries).
@@ -684,7 +744,7 @@ namespace InterchangeArchitect.Core.Design
             spec.Radius = movement.Form == RampForm.Windmill ? WindmillRadius(standards) : standards.Radius(spec.Role) * (movement.Form == RampForm.Sweep ? SweepScale : 1f);
             // Ramps that leave before the crossing (or join after it) have their leads towards it: they keep a lead's length
             // further off, so no lead runs into the bridge over the other highway.
-            float leads = standards.ExitLead + Standards.MinimumPiece(context.Width);
+            float leads = standards.ExitLead + Standards.MinimumPiece(layout.Site.Tight ? math.max(from.Width, to.Width) : context.Width);
             if (movement.Form == RampForm.Loop)
             {
                 spec.Start = Anchor.Exit(from.Id, fromMiddle + near, from.Path.Length);
@@ -711,7 +771,7 @@ namespace InterchangeArchitect.Core.Design
             var parts = site.FourLegs;
             bool windmill = design.Movements.Exists(movement => movement.Form == RampForm.Windmill);
             var wideRights = WideRights(design);
-            if (parts != null && !design.Collectors && !windmill && extension == 0 && (layout.Narrow == null || layout.Narrow.Count == 0)
+            if (parts != null && !design.Collectors && !design.Shared && !windmill && site.MayLeaveOut == 0 && extension == 0 && (layout.Narrow == null || layout.Narrow.Count == 0)
                 && parts.Bases[0] != null && parts.Bases[0].Failure == null && (wideRights.Count == 0 || (parts.Bases[1] != null && parts.Bases[1].Failure == null))
                 && FourLegMains(layout, design, 0, out _))
             {
@@ -807,10 +867,52 @@ namespace InterchangeArchitect.Core.Design
                 }
             }
             var specs = new List<RampSpec>();
+            // A stack's flyovers climb beside the main line from where they leave its right turn: those leave early and join late.
+            float climb = Standards.CrossingGap / (layout.Site.Tight ? standards.Grade(Role.SemiDirect) * 1.5f : standards.Grade(Role.SemiDirect));
             var wideRights = WideRights(design);
             for (int index = 0; index < design.Movements.Count; index++)
-                if (!design.Movements[index].Through) specs.Add(FourLegSpec(layout, design, design.Movements[index], context, wideRights.Contains(index)));
-            return PlaceAll(layout, specs);
+            {
+                var movement = design.Movements[index];
+                if (movement.Through || (design.Shared && movement.Turn > 0f)) continue;
+                var spec = FourLegSpec(layout, design, movement, context, wideRights.Contains(index));
+                if (design.Shared) { spec.Start.To -= climb * 0.5f; spec.End.From += climb * 0.5f; }
+                specs.Add(spec);
+            }
+            if (!PlaceAll(layout, specs)) return false;
+            if (!design.Shared) return true;
+            // Each left turn leaves its leg's right turn on the left and joins the right turn into its road from the left.
+            var lefts = new List<RampSpec>();
+            foreach (var movement in design.Movements)
+            {
+                if (movement.Through || movement.Turn <= 0f) continue;
+                Strand off = null, onto = null;
+                foreach (var strand in layout.Strands)
+                {
+                    if (strand.Movement < 0 || strand.Role != Role.Direct) continue;
+                    var right = design.Movements[strand.Movement];
+                    if (right.From == movement.From) off = strand;
+                    if (right.To == movement.To) onto = strand;
+                }
+                if (off == null || onto == null)
+                {
+                    layout.Failure = Name(layout.Site, movement) + ": no right turn to share";
+                    if (layout.LeftOut.Count >= layout.Site.MayLeaveOut) return false;
+                    layout.LeftOut.Add((design.Movements.IndexOf(movement), layout.Failure));
+                    layout.Failure = null;
+                    continue;
+                }
+                var spec = FourLegSpec(layout, design, movement, context, false);
+                spec.Start = Anchor.Exit(off.Id, 0f, off.Path.Length);
+                spec.Start.Splits = true;
+                spec.Start.LeadSide = 1f;
+                spec.End = Anchor.Entry(onto.Id, 0f, onto.Path.Length);
+                spec.End.Splits = true;
+                spec.End.LeadSide = 1f;
+                // It leaves and joins beside the main lines it then crosses: room to climb over them first (a stack's upper levels).
+                spec.Climb = climb;
+                lefts.Add(spec);
+            }
+            return PlaceAll(layout, lefts);
         }
 
         // ── service ──

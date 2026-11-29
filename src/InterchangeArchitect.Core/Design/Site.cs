@@ -27,8 +27,17 @@ namespace InterchangeArchitect.Core.Design
         public float2 Point;
         public float Angle;
 
-        /// <summary>From the open end to <see cref="Point"/> (inbound) or from <see cref="Point"/> to the open end (outbound); null for one-way ends.</summary>
+        /// <summary>
+        /// From the open end to <see cref="Point"/> (inbound) or from <see cref="Point"/> to the open end (outbound): a two-way
+        /// road's halves running apart, or a one-way road swung onto the interchange's frame; null when the end is already on it.
+        /// </summary>
         public Path Approach;
+
+        /// <summary>The approach is a two-way road's halves running apart (built as Split pieces, no ramp leaves it).</summary>
+        public bool Split;
+
+        /// <summary>Length at the open end that is a two-way road's split.</summary>
+        public float SplitLength => Split && Approach != null ? Approach.Length : 0f;
 
         public float2 Heading => Plan.Direction(Angle);
 
@@ -36,7 +45,7 @@ namespace InterchangeArchitect.Core.Design
         /// How wide a road that keeps this carriageway's own prefab is built: as measured, since a Road Builder highway can be
         /// wider than the game's own of its lanes. A divided two-way leg's halves are the game's one-way highways.
         /// </summary>
-        public float BuiltWidth => Approach == null && Width > 0f ? Width : Standards.OneWayWidth(Lanes);
+        public float BuiltWidth => !Split && Width > 0f ? Width : Standards.OneWayWidth(Lanes);
     }
 
     internal sealed class Leg
@@ -53,6 +62,14 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>A two-way road kept two-way through the interchange (a service interchange's crossroad).</summary>
         public bool KeptTwoWay;
         public Carriageway In, Out;
+
+        /// <summary>The leg this one's highway carries straight on to through a four-leg interchange (null elsewhere).</summary>
+        public Leg Partner;
+
+        /// <summary>Where the road really ends and its heading there, when the leg is swung onto the frame (<see cref="Mouth"/> and
+        /// <see cref="Heading"/> are then the frame's).</summary>
+        public float2 OpenMouth, OpenHeading;
+        public bool Realigned;
         public string Prefab => In?.Prefab ?? Out?.Prefab ?? "";
     }
 
@@ -71,7 +88,7 @@ namespace InterchangeArchitect.Core.Design
     /// traffic only, and <see cref="ToWorld"/> mirrors the result back: the mirror of a sound right-hand design is a sound
     /// left-hand one, which keeps the slow-side rules and the labels identical for both sides.
     /// </summary>
-    internal sealed class Site
+    internal sealed partial class Site
     {
         public readonly PlanRequest Request;
         public readonly bool Mirrored;
@@ -99,14 +116,24 @@ namespace InterchangeArchitect.Core.Design
         /// two-way (streets, paths and tracks are joined as they are, not split into one-way halves).
         /// </summary>
         public bool Network;
+
+        /// <summary>The last try on a site too tight for the usual lengths: the tightest curves, short tapers and closer nose spacing the rules allow.</summary>
+        public bool Tight;
+
+        /// <summary>
+        /// Turns a design may leave out when their ramps can't fit (each listed with why): the search's last try before no design
+        /// fits at all, so a cramped site still gets the rest of its interchange.
+        /// </summary>
+        public int MayLeaveOut;
         private readonly float flatGround;
         public readonly float2 BoundaryMinimum, BoundaryMaximum;
 
         public Site(PlanRequest request)
         {
             Request = request;
+            Tight = request.Tight;
             Mirrored = request.LeftHandTraffic;
-            Standards = new Standards(request.Size);
+            Standards = new Standards(request.Size, request.Tight);
             var boundary = request.Boundary ?? new float2[0];
             Boundary = new float2[boundary.Length];
             BoundaryMinimum = float.MaxValue;
@@ -198,6 +225,7 @@ namespace InterchangeArchitect.Core.Design
             for (int index = 0; index < Legs.Count; index++) Legs[index].Index = index;
             Classify();
             Centre = FindCentre();
+            Realign();
             foreach (var leg in Legs)
             {
                 if (Network && leg.Class != LegClass.Highway) leg.KeptTwoWay = leg.TwoWay;
@@ -253,15 +281,35 @@ namespace InterchangeArchitect.Core.Design
             float radius = Standards.MainlineRadius * 0.5f, shift = gap * 0.5f;
             // A reverse curve of two arcs shifts sideways by s over sqrt(s (4R − s)); a little more leaves the CSC its straight.
             float length = math.sqrt(shift * (4f * radius - shift)) * 1.05f + 1f;
-            float2 right = -Plan.Left(leg.Heading);
-            float angle = Plan.Angle(leg.Heading);
             // The halves part at the node 5° either way and curve apart: the game refuses two branches leaving at 0° (GAME-FACTS 6).
             float part = math.radians(Standards.DepartureDegrees);
+            leg.In.Split = leg.Out.Split = true;
+            if (leg.Realigned)
+            {
+                // Swung onto the frame: the halves part at the real end and curve round onto the frame's leg in one go.
+                float2 coreRight = -Plan.Left(leg.Heading);
+                float coreAngle = Plan.Angle(leg.Heading), open = Plan.Angle(leg.OpenHeading);
+                leg.In.Point = leg.Mouth + leg.Heading * length + coreRight * shift;
+                leg.Out.Point = leg.Mouth + leg.Heading * length - coreRight * shift;
+                leg.In.Approach = Smooth(leg.OpenMouth, open - part, leg.In.Point, coreAngle, radius);
+                leg.Out.Approach = Smooth(leg.Out.Point, coreAngle + math.PI, leg.OpenMouth, open + math.PI + part, radius);
+                if (leg.In.Approach != null && leg.Out.Approach != null) return;
+                // No curve fits from the real end: the leg stays as drawn.
+                leg.Realigned = false;
+                leg.Mouth = leg.OpenMouth;
+                leg.Heading = leg.OpenHeading;
+            }
+            float2 right = -Plan.Left(leg.Heading);
+            float angle = Plan.Angle(leg.Heading);
             leg.In.Point = leg.Mouth + leg.Heading * length + right * shift;
-            leg.In.Approach = Path.Csc(leg.Mouth, angle - part, leg.In.Point, angle, -radius, radius);
             leg.Out.Point = leg.Mouth + leg.Heading * length - right * shift;
+            leg.In.Approach = Path.Csc(leg.Mouth, angle - part, leg.In.Point, angle, -radius, radius);
             leg.Out.Approach = Path.Csc(leg.Out.Point, angle + math.PI, leg.Mouth, angle + math.PI + part, radius, -radius);
         }
+
+        /// <summary>A highway that bends more than this through the junction isn't one road carrying on: a player's bent highways
+        /// reach about 60° (28 November 2026 play log); a right angle is two roads.</summary>
+        public const float MostBend = 75f;
 
         private void Classify()
         {
@@ -289,13 +337,11 @@ namespace InterchangeArchitect.Core.Design
             }
             if (Kind == SiteKind.System4)
             {
-                // Two highways crossing: the legs in order round the middle face each other two by two.
-                var ordered = new List<Leg>(Legs);
-                float2 middle = float2.zero;
-                foreach (var leg in Legs) middle += leg.Mouth;
-                middle /= Legs.Count;
-                ordered.Sort((x, y) => Plan.Angle(x.Mouth - middle).CompareTo(Plan.Angle(y.Mouth - middle)));
-                if (!(math.dot(ordered[0].Heading, ordered[2].Heading) < -0.6f && math.dot(ordered[1].Heading, ordered[3].Heading) < -0.6f)) Kind = SiteKind.Unsupported;
+                // Two highways crossing: the legs are in order round the middle, so each carries on to the one across from it,
+                // however it bends or is skewed on the way (real highways rarely meet square on).
+                for (int index = 0; index < 4; index++) Legs[index].Partner = Legs[(index + 2) % 4];
+                foreach (var leg in Legs)
+                    if (math.abs(math.degrees(Plan.Turn(leg.In.Heading, leg.Partner.Out.Heading))) > MostBend) Kind = SiteKind.Unsupported;
             }
             Description = string.Format(CultureInfo.InvariantCulture, "{0} roads: {1} highway{2}", count, highways, highways == 1 ? "" : "s");
         }

@@ -18,8 +18,8 @@ namespace InterchangeArchitect.Tool
     /// Draws the area, the open ends found in it and the design on show as an overlay. Ends: a dot with an arrow out of its
     /// road, green where traffic comes in, orange where it goes out, blue where it does both. The design: every piece at its
     /// planned height, coloured by level (ground white, then green, yellow, orange, red going up), a pillar line under each
-    /// raised node, a white ring where two roads cross, and the ground the build will shape (red where it cuts, green where it
-    /// fills).
+    /// raised node, a white ring where two roads cross, the ground the build will shape (red where it cuts, green where it
+    /// fills), and in solid red the stretches of road it takes up and rebuilds.
     /// </summary>
     public sealed partial class InterchangePreviewSystem : GameSystemBase
     {
@@ -40,6 +40,7 @@ namespace InterchangeArchitect.Tool
         private static readonly Color CrossingColour = new Color(1f, 1f, 1f, 1f);
         private static readonly Color Cut = new Color(0.95f, 0.35f, 0.3f, 1f);
         private static readonly Color Filled = new Color(0.4f, 0.85f, 0.4f, 1f);
+        private static readonly Color TakenUp = new Color(1f, 0.15f, 0.15f, 0.75f);
         // A forced end above this stands on a pillar (GAME-FACTS 4: Elevated from 2 m with the flags).
         private const float PillarFrom = 2f;
         // Ground change shown every this many metres, and only where it is at least this much.
@@ -87,6 +88,14 @@ namespace InterchangeArchitect.Tool
                 float width = math.clamp(tool.Reach * 0.22f, 2f, 16f);
                 DrawArea(buffer, width);
                 var shown = tool.State.Stage == ToolStage.Planned ? tool.ShownPlan : null;
+                // The roads the design takes up and rebuilds, under it in red.
+                if (shown != null && shown.Buildable && shown.Rebuilt)
+                    foreach (var stretch in tool.PlannedSnapshot?.Stretches ?? new LastStretch[0])
+                    {
+                        float roadWidth = math.max(tool.PlannedSnapshot.Ends[stretch.End].Width, 4f);
+                        foreach (var curve in stretch.Removed())
+                            buffer.DrawCurve(Edge, TakenUp, math.max(0.6f, width * 0.15f), OverlayRenderSystem.StyleFlags.Projected, curve, roadWidth, new float2(0f, 0f));
+                    }
                 if (shown != null && shown.Buildable) DrawDesign(buffer, shown, width);
                 foreach (var end in tool.Snapshot?.Ends ?? new OpenEnd[0]) DrawEnd(buffer, end, width);
             }
