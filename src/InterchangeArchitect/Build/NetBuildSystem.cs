@@ -115,6 +115,8 @@ namespace InterchangeArchitect.Build
         private const float RaisedElevation = 0.75f;
         // Round the pieces: the edges the game may renew at the joins, and the city roads a wrong join would cut.
         private const float RecordMargin = 60f;
+        // A rebuilt road's outside part joins the interchange's piece that starts within this of its end.
+        private const float JoinReach = 2f;
 
         private readonly List<Entity> _definitions = new List<Entity>();
         // What the build joins on purpose: the nodes and edges its pieces end on, and what touches them. The game may change these.
@@ -388,7 +390,23 @@ namespace InterchangeArchitect.Build
                 if (beyond.Count == 1 && EntityManager.HasComponent<Curve>(beyond[0])) RememberOpenEnd(stretch.Outer, beyond[0]);
                 if (!stretch.Kept.HasValue) continue;
                 var outermost = stretch.Edges[stretch.Edges.Count - 1];
-                var course = Course(stretch.Kept.Value, stretch.KeptStartElevation, stretch.KeptEndElevation);
+                // It ends at the very point the interchange's road starts from, height and all, so the game gives the two one
+                // node: the planner sets that point's height itself.
+                var kept = stretch.Kept.Value;
+                float keptEnd = stretch.KeptEndElevation, nearest = JoinReach;
+                float3 join = kept.d;
+                foreach (var piece in _order.Pieces)
+                    foreach (var (point, elevation) in new[] { (piece.Start, piece.StartElevation), (piece.End, piece.EndElevation) })
+                    {
+                        float distance = math.distance(point.xz, kept.d.xz);
+                        if (distance >= nearest) continue;
+                        nearest = distance;
+                        join = point;
+                        keptEnd = elevation;
+                    }
+                kept.c += join - kept.d;
+                kept.d = join;
+                var course = Course(kept, stretch.KeptStartElevation, keptEnd);
                 Attach(ref course.m_StartPosition, SiteSnapshot.Pack(stretch.Outer));
                 _definitions.Add(Define(EntityManager, outermost.Prefab, course, random.NextInt(), outermost.Upgrades));
             }

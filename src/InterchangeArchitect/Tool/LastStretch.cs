@@ -226,9 +226,12 @@ namespace InterchangeArchitect.Tool
         internal static IEnumerable<string> Words(IReadOnlyList<LastStretch> stretches)
         {
             if (stretches.Count == 0) yield break;
-            // A divided highway's two halves are one road: the longer half says how much of it.
-            var roads = stretches.GroupBy(stretch => stretch.Name).Select(group => Invariant($"{group.Max(stretch => stretch.Length):0} m of {group.Key}"));
-            yield return "Rebuilds " + Join(roads.ToList()) + " inside your area.";
+            // One short line however many carriageways: the game names each half of a divided highway on its own.
+            float low = stretches.Min(stretch => stretch.Length), high = stretches.Max(stretch => stretch.Length);
+            string metres = high - low < 10f ? Invariant($"{high:0} m") : Invariant($"{low:0} to {high:0} m");
+            var names = stretches.Select(stretch => stretch.Name).Distinct().ToList();
+            yield return names.Count <= 2 ? $"Rebuilds {metres} of {Join(names)} inside your area."
+                : $"Rebuilds the last {metres} of each of the {names.Count} roads inside your area.";
             foreach (var stopped in stretches.Where(stretch => stretch.Stopped.Length > 0).GroupBy(stretch => (stretch.Name, stretch.Stopped)))
                 yield return $"{stopped.Key.Name} is rebuilt only up to where {stopped.Key.Stopped}.";
         }
