@@ -158,7 +158,8 @@ namespace InterchangeArchitect.Core.Design
                     foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
                     if (clear) hard.Add(station);
                 }
-                // A split's reverse curve is two pieces, one per bend (Levels.SplitBreak).
+                // A split's reverse curve is two pieces, cut where the halves have parted (Levels.SplitBreak), unless that is over a
+                // road below or where a pillar can't stand.
                 if (smooth && Smooth.On("splitcut"))
                     foreach (bool first in new[] { true, false })
                     {
@@ -166,7 +167,7 @@ namespace InterchangeArchitect.Core.Design
                         if (split <= 0f) continue;
                         float station = Levels.SplitBreak(layout, strand, first);
                         if (float.IsNaN(station)) continue;
-                        bool clear = true;
+                        bool clear = !InZone(station, true) && !InZone(station);
                         foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
                         if (clear) hard.Add(station);
                     }

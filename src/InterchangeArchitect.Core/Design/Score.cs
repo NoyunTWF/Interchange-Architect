@@ -270,16 +270,17 @@ namespace InterchangeArchitect.Core.Design
                 // Straights inside the ramp (its leads aside): real ramps are mostly curve.
                 float straight = 0f, longest = 0f, jumps = 0f, travelled = 0f, curved = 0f;
                 var segments = strand.Designed.Segments;
+                float laid = strand.Designed.Length;
                 for (int i = 0; i < segments.Count; i++)
                 {
                     var segment = segments[i];
-                    bool lead = travelled < strand.LeadStart - 1f || travelled + segment.Length > strand.Path.Length - strand.LeadEnd + 1f;
+                    bool lead = travelled < strand.LeadStart - 1f || travelled + segment.Length > laid - strand.LeadEnd + 1f;
                     if (segment.Curvature == 0f && !lead) { straight += segment.Length; longest = math.max(longest, segment.Length); }
                     if (segment.Curvature != 0f) curved += segment.Length;
                     if (i > 0) jumps += math.abs(segment.Curvature - segments[i - 1].Curvature) * standards.ConnectorRadius;
                     travelled += segment.Length;
                 }
-                float share = straight / math.max(1f, strand.Path.Length);
+                float share = straight / math.max(1f, laid);
                 if (share > real.StraightMax) penalty += (share - real.StraightMax) * 3f;
                 if (longest > 1.6f * standards.ConnectorRadius) penalty += (longest - 1.6f * standards.ConnectorRadius) / standards.ConnectorRadius;
                 // Sudden changes of curvature (a road goes from straight into a tight arc where real ones ease in on a spiral).
