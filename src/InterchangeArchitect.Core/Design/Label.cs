@@ -63,7 +63,8 @@ namespace InterchangeArchitect.Core.Design
                     // A loop that ends on the through road carries traffic onto it (A, as parclo A's loops are on-ramps).
                     if (layout.Nodes[strand.EndNode].Kind == NodeKind.Merge) counts.EntryLoops++;
                 }
-                else if (Windmill(layout, strand)) counts.Windmills++;
+                // A windmill's ramp is laid as a loop's (a tight, slow turn) but turns the way its movement does.
+                else if (strand.Role == Role.Loop && Windmill(layout, strand)) counts.Windmills++;
                 else if (strand.Role == Role.SemiDirect || (strand.Role == Role.Direct && turn > 0.6f && layout.Site.Kind == SiteKind.System3 && !counts.Main))
                 {
                     // The radius its turn was designed at, not its leads' gentle arcs.
@@ -79,7 +80,7 @@ namespace InterchangeArchitect.Core.Design
         /// crossing (either joining before the middle or running on beside its target road through the middle; a stack's or
         /// turbine's flyover never crosses its target carriageway before the middle).
         /// </summary>
-        internal static bool Windmill(Layout layout, Strand strand)
+        private static bool Windmill(Layout layout, Strand strand)
         {
             var end = layout.Nodes[strand.EndNode];
             if (layout.Site.Kind != SiteKind.System4 || end.Kind != NodeKind.Merge || end.Host < 0 || strand.Path.Turn <= 0f) return false;

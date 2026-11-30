@@ -152,7 +152,8 @@ namespace InterchangeArchitect.Core.Design
                 if (strand.Role == Role.Loop) metrics[(int)Term.Safety] += system ? 1f : 0.4f;
                 // A windmill's blade crosses its highway on its tight turn: steep and hard to see ahead (RAA, catalogue 1a:
                 // "steep grades, sight problems"; windmills are rarely built now).
-                if (Label.Windmill(layout, strand)) metrics[(int)Term.Safety] += 1.5f;
+                if (design != null && strand.Movement >= 0 && strand.Movement < design.Movements.Count && design.Movements[strand.Movement].Form == RampForm.Windmill)
+                    metrics[(int)Term.Safety] += 1.5f;
                 if (strand.Designed.MinimumRadius < 45f) metrics[(int)Term.Safety] += 0.5f;
                 bool startsAtTerminal = layout.Nodes[strand.StartNode].Kind == NodeKind.Terminal, endsAtTerminal = layout.Nodes[strand.EndNode].Kind == NodeKind.Terminal;
                 if (startsAtTerminal || endsAtTerminal) terminalRamps++;
