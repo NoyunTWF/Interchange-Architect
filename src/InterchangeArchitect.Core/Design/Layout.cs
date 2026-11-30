@@ -355,6 +355,23 @@ namespace InterchangeArchitect.Core.Design
             strand.Points = path.Sample(Step, out strand.Stations);
         }
 
+        /// <summary>Why a road's line (sampled) leaves the area or runs through a building or water; null when it doesn't.</summary>
+        internal string Outside(float2[] points)
+        {
+            int count = points.Length;
+            for (int i = 0; i < count; i += 4)
+                if (!Site.Inside(points[i])) return "it would leave the area";
+            for (int i = 0; i < count; i++)
+                if (!Site.Inside(points[i])) return "it would leave the area";
+            foreach (var obstacle in Site.Obstacles)
+            {
+                if (obstacle.Kind != ObstacleKind.Building && obstacle.Kind != ObstacleKind.Water) continue;
+                for (int i = 0; i < count; i += 2)
+                    if (Plan.Contains(obstacle.Points, points[i])) return obstacle.Kind == ObstacleKind.Water ? "it would run through water" : "it would run through a building";
+            }
+            return null;
+        }
+
         /// <summary>
         /// Whether a new line for a road comes closer to another road than its old line did where the two run side by side
         /// (edge to edge under 1.5 m, not crossing: a road passing over another is a crossing, whatever the gap in plan); the
@@ -1002,16 +1019,8 @@ namespace InterchangeArchitect.Core.Design
             var points = path.Sample(Step, out var stations);
             int count = points.Length;
             float length = path.Length;
-            for (int i = 0; i < count; i += 4)
-                if (!Site.Inside(points[i])) return "it would leave the area";
-            for (int i = 0; i < count; i++)
-                if (!Site.Inside(points[i])) return "it would leave the area";
-            foreach (var obstacle in Site.Obstacles)
-            {
-                if (obstacle.Kind != ObstacleKind.Building && obstacle.Kind != ObstacleKind.Water) continue;
-                for (int i = 0; i < count; i += 2)
-                    if (Plan.Contains(obstacle.Points, points[i])) return obstacle.Kind == ObstacleKind.Water ? "it would run through water" : "it would run through a building";
-            }
+            string outside = Outside(points);
+            if (outside != null) return outside;
 
             var crossingsAt = new List<(float Station, float Window)>();
             var close = new List<int>();

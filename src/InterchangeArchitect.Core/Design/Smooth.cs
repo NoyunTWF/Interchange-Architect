@@ -18,7 +18,8 @@ namespace InterchangeArchitect.Core.Design
     ///   with it, so nodes and attachments stay where they are on the plan.
     /// - Left as laid: leads (where a ramp parts from or joins the road beside it), a two-way road's split, the stretch round
     ///   every attachment, the first piece the game merges into the city's road (GAME-FACTS 9), and any road whose smoothed
-    ///   line would come closer to a road beside it, curve under the rules' least radius, or move more than 2.5 m.
+    ///   line would come closer to a road beside it, leave the area or enter a building or water, curve under the rules' least
+    ///   radius, or move more than 2.5 m.
     /// </summary>
     internal static class Smooth
     {
@@ -82,6 +83,9 @@ namespace InterchangeArchitect.Core.Design
                 if (path == strand.Path) continue;
                 // Never closer to another road than it was laid, where the two are near: the layout kept its gaps on purpose.
                 if (layout.Crowds(strand, path, out string why)) { Note?.Invoke($"{strand.Role} {strand.Id}: closer to another road, {why}"); continue; }
+                // Nor out of the area or into a building or water the layout kept it clear of.
+                string outside = layout.Outside(path.Sample(Layout.Step, out _));
+                if (outside != null) { Note?.Invoke($"{strand.Role} {strand.Id}: {outside}"); continue; }
                 foreach (var (from, by) in moves) Restation(layout, strand, from, by);
                 reshaped.Add((strand, path, moves));
             }
