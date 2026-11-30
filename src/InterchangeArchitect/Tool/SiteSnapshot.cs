@@ -66,7 +66,7 @@ namespace InterchangeArchitect.Tool
         /// <summary>Changes when a road reaching into the area is added, removed, moved, replaced or changes prefab.</summary>
         public readonly long Fingerprint;
 
-        private SiteSnapshot(EntityManager entities, World world, float2[] boundary)
+        private SiteSnapshot(EntityManager entities, World world, float2[] boundary, IReadOnlyList<float3> only)
         {
             SiteGeometry.Bounds(boundary, out var low, out var high);
             var prefabs = world.GetOrCreateSystemManaged<PrefabSystem>();
@@ -103,7 +103,7 @@ namespace InterchangeArchitect.Tool
                     foreach (bool atStart in new[] { true, false })
                     {
                         var end = OpenEndAt(entities, prefabs, ref heights, boundary, edge, curve, atStart ? nodes.m_Start : nodes.m_End, atStart);
-                        if (end == null) continue;
+                        if (end == null || (only != null && !Picked(only, end.Position))) continue;
                         SetClass(EndClass, end, netClass);
                         ends.Add((end, prefabRef.m_Prefab, netClass));
                     }
@@ -154,14 +154,22 @@ namespace InterchangeArchitect.Tool
             Obstacles = obstacles.ToArray();
         }
 
-        internal static SiteSnapshot Capture(EntityManager entities, World world, float2[] boundary)
+        /// <summary>The site inside the boundary; with <paramref name="only"/>, only the open ends at those places (the ends the player picked).</summary>
+        internal static SiteSnapshot Capture(EntityManager entities, World world, float2[] boundary, IReadOnlyList<float3> only = null)
         {
-            try { return new SiteSnapshot(entities, world, boundary); }
+            try { return new SiteSnapshot(entities, world, boundary, only); }
             catch (Exception exception)
             {
                 Mod.Logger.Error(exception, "Interchange Architect: taking the site snapshot failed");
                 throw;
             }
+        }
+
+        // A picked end is known by its place: a build or a removal renews the game's entities but puts the ends back where they were.
+        internal static bool Picked(IReadOnlyList<float3> picked, float3 position)
+        {
+            foreach (var at in picked) if (math.distancesq(at.xz, position.xz) < 4f) return true;
+            return false;
         }
 
         /// <summary>The edge's end at this node when nothing else joins it there and it lies in the area; otherwise null.</summary>

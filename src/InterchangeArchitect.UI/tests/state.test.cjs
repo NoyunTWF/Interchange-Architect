@@ -15,6 +15,7 @@ const CLOSED = {
     stage: "Closed", corners: 0, areaClosed: false, areaSquareMetres: 0, openEnds: 0, endsLine: "", summary: "", label: "",
     reason: "", description: "", design: 0, designs: 0, ramps: 0, bridges: 0, levels: 0, progress: 0, canBuild: false,
     canRemove: false, removeSummary: "", report: [], warning: "", messages: [], discord: false,
+    picking: true, picked: 0, roomMetres: 0, roomLine: "",
     settings: { panelX: -1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true },
 };
 
@@ -92,11 +93,24 @@ test("the settings: a known priority is kept, anything else is Balanced; size is
     assert.equal(PRIORITIES.length, 10);
 });
 
+test("picking and the room search: read, clamped and falling back by type", async () => {
+    const { readState, statusLine, hintLine } = await stateModule();
+    const good = readState({ picking: false, picked: 6, roomMetres: 120, roomLine: "Every turn fits with the area about 120 m further out." });
+    assert.deepEqual([good.picking, good.picked, good.roomMetres, good.roomLine], [false, 6, 120, "Every turn fits with the area about 120 m further out."]);
+    const bad = readState({ picking: "no", picked: -2.4, roomMetres: 1e9, roomLine: 7 });
+    assert.deepEqual([bad.picking, bad.picked, bad.roomMetres, bad.roomLine], [true, 0, 10000, ""]);
+    assert.equal(readState({ picked: 2.6 }).picked, 3);
+    assert.equal(readState({ roomMetres: "far" }).roomMetres, 0);
+    assert.equal(statusLine(readState({ stage: "Drawing" })), "Click the roads to join");
+    assert.equal(statusLine(readState({ stage: "Drawing", picked: 2, areaClosed: true, summary: "2 open road ends: nothing to join." })), "2 open road ends: nothing to join.");
+    assert.match(hintLine(readState({ stage: "Drawing" })), /^Click a road/);
+});
+
 test("the status line follows the drawing, then the tool's own summary", async () => {
     const { readState, statusLine } = await stateModule();
-    assert.equal(statusLine(readState({ stage: "Drawing" })), "Draw the area");
-    assert.equal(statusLine(readState({ stage: "Drawing", corners: 2 })), "Click the first corner to close the area");
-    assert.equal(statusLine(readState({ stage: "Drawing", corners: 4, areaClosed: true, summary: "4 open road ends, 5 ways through." })),
+    assert.equal(statusLine(readState({ stage: "Drawing", picking: false })), "Draw the area");
+    assert.equal(statusLine(readState({ stage: "Drawing", picking: false, corners: 2 })), "Click the first corner to close the area");
+    assert.equal(statusLine(readState({ stage: "Drawing", picking: false, corners: 4, areaClosed: true, summary: "4 open road ends, 5 ways through." })),
         "4 open road ends, 5 ways through.");
     assert.equal(statusLine(readState({ stage: "Planning", corners: 4, areaClosed: true })), "Designing the interchange...");
     assert.equal(statusLine(readState({ stage: "Building" })), "Building...");

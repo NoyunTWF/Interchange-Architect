@@ -64,6 +64,14 @@ export interface ToolState {
     messages: string[];
     /** A Discord link is set, so its buttons show. */
     discord: boolean;
+    /** The player clicks the roads to join (the default); false while drawing an area instead. */
+    picking: boolean;
+    /** Open road ends picked. */
+    picked: number;
+    /** How much further out the area should reach for more turns to fit, metres; 0 hides Make it bigger. */
+    roomMetres: number;
+    /** That in words: "Every turn fits with the area about 120 m further out." */
+    roomLine: string;
     settings: Settings;
 }
 
@@ -108,6 +116,10 @@ export function readState(raw: unknown): ToolState {
         warning: text(state.warning),
         messages: texts(state.messages),
         discord: flag(state.discord, false),
+        picking: flag(state.picking, true),
+        picked: whole(state.picked, 0, 0, 10000),
+        roomMetres: number(state.roomMetres, 0, 0, 10000),
+        roomLine: text(state.roomLine),
         settings: {
             panelX: number(settings.panelX, -1, -1, 1),
             panelY: number(settings.panelY, -1, -1, 1),
@@ -122,6 +134,7 @@ export function readState(raw: unknown): ToolState {
 export function statusLine(state: ToolState): string {
     switch (state.stage) {
         case "Drawing":
+            if (state.picking) return state.picked === 0 ? "Click the roads to join" : state.summary || "Roads picked";
             if (state.areaClosed) return state.summary || "Area drawn";
             return state.corners === 0 ? "Draw the area" : "Click the first corner to close the area";
         case "Planning": return "Designing the interchange...";
@@ -136,6 +149,7 @@ export function statusLine(state: ToolState): string {
 /** The small print under the status: what the mouse and keys do right now. */
 export function hintLine(state: ToolState): string {
     if (state.stage === "Building") return "Wait until the build is done";
+    if (state.picking) return "Click a road to add it or leave it out · Click near the gap for every end there · Esc to clear";
     if (state.corners === 0) return "Click to place corners · Esc to close";
     if (!state.areaClosed) return "Click to add a corner · Right-click to remove one · Esc to clear";
     return "Drag a corner or an edge to reshape · Ctrl+Z to undo · Esc to clear";

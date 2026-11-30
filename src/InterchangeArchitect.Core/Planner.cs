@@ -135,6 +135,14 @@ namespace InterchangeArchitect.Core
             return copy;
         }
 
+        /// <summary>The same request inside another area.</summary>
+        internal PlanRequest WithBoundary(float2[] boundary)
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Boundary = boundary;
+            return copy;
+        }
+
         /// <summary>The same request at another Size (and tightness).</summary>
         internal PlanRequest At(float size, bool tight)
         {

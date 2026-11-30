@@ -20,9 +20,9 @@ export function useToolState() {
     return useMemo(() => readState(raw), [raw]);
 }
 
-export type Action = "toggleTool" | "close" | "clearArea" | "undo" | "build" | "removeLast" | "nextDesign";
+export type Action = "toggleTool" | "close" | "clearArea" | "undo" | "build" | "removeLast" | "nextDesign" | "growArea";
 export type TextTrigger = "openLink" | "setPriority";
-export type ToggleTrigger = "setPanelCollapsed" | "setShapeGround";
+export type ToggleTrigger = "setPanelCollapsed" | "setShapeGround" | "setPicking";
 export type NumberTrigger = "setSize";
 export type PlaceTrigger = "setPanelPlace";
 export function act(name: Action): void;

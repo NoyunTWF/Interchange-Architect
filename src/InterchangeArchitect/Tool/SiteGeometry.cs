@@ -89,6 +89,45 @@ namespace InterchangeArchitect.Tool
             return print;
         }
 
+        /// <summary>
+        /// The area round picked road ends: the outline round them (each a 1 m diamond, so one end or two still make an area),
+        /// grown by the margin, anticlockwise.
+        /// </summary>
+        internal static float2[] Footprint(IReadOnlyList<float2> ends, float margin)
+        {
+            var points = new List<float2>();
+            foreach (var end in ends)
+            {
+                points.Add(end + new float2(1f, 0f));
+                points.Add(end + new float2(0f, 1f));
+                points.Add(end - new float2(1f, 0f));
+                points.Add(end - new float2(0f, 1f));
+            }
+            return points.Count == 0 ? new float2[0] : Core.Room.Grow(Hull(points), margin);
+        }
+
+        /// <summary>The convex hull, anticlockwise (Andrew's monotone chain).</summary>
+        internal static float2[] Hull(List<float2> points)
+        {
+            points.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+            var hull = new float2[points.Count * 2];
+            int count = 0;
+            float Turn(float2 origin, float2 a, float2 b) => (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+            for (int index = 0; index < points.Count; index++)
+            {
+                while (count >= 2 && Turn(hull[count - 2], hull[count - 1], points[index]) <= 0f) count--;
+                hull[count++] = points[index];
+            }
+            for (int index = points.Count - 2, lower = count + 1; index >= 0; index--)
+            {
+                while (count >= lower && Turn(hull[count - 2], hull[count - 1], points[index]) <= 0f) count--;
+                hull[count++] = points[index];
+            }
+            var result = new float2[math.max(0, count - 1)];
+            System.Array.Copy(hull, result, result.Length);
+            return result;
+        }
+
         internal static void Bounds(IReadOnlyList<float2> ring, out float2 low, out float2 high)
         {
             low = new float2(float.MaxValue);

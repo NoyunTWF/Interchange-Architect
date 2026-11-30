@@ -76,7 +76,7 @@ namespace InterchangeArchitect.Tool
                     return;
                 }
                 // Roads can change while the plan is on show; the build joins them by id, so it must be the same site.
-                var fresh = SiteSnapshot.Capture(EntityManager, World, corners.ToArray());
+                var fresh = SiteSnapshot.Capture(EntityManager, World, corners.ToArray(), PickedEnds);
                 if (PlannedSnapshot == null || fresh.Fingerprint != PlannedSnapshot.Fingerprint)
                 {
                     Replan();

@@ -42,6 +42,8 @@ namespace InterchangeArchitect.Panel
                 Trigger("build", () => _tool.Build());
                 Trigger("removeLast", () => _tool.RemoveLast());
                 Trigger("nextDesign", () => _tool.NextDesign());
+                Trigger("growArea", () => _tool.GrowArea());
+                Trigger<bool>("setPicking", value => _tool.SetPicking(value));
                 // Plan settings: clamped here, saved, then the tool plans again with them.
                 Trigger<string>("setPriority", name =>
                 {
@@ -171,6 +173,10 @@ namespace InterchangeArchitect.Panel
             json.Append(",\"warning\":"); String(json, state.Warning);
             json.Append(",\"report\":"); Strings(json, state.Report);
             json.Append(",\"messages\":"); Strings(json, state.Messages);
+            json.Append(",\"picking\":").Append(state.Picking ? "true" : "false");
+            json.Append(",\"picked\":").Append(Integer(state.Picked));
+            json.Append(",\"roomMetres\":").Append(Number(state.RoomMetres));
+            json.Append(",\"roomLine\":"); String(json, state.RoomLine);
             json.Append(",\"discord\":").Append(InterchangeSettings.DiscordAddress.Length > 0 ? "true" : "false");
             return json.Append(",\"settings\":").Append(settingsJson).Append('}').ToString();
         }

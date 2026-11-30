@@ -12,7 +12,7 @@ A Cities: Skylines II mod that designs and builds a highway interchange for you.
 ## The idea
 
 Building a good interchange by hand takes hours of careful ramp work, and often other mods. **Interchange Architect will
-do it for you.** Draw an area over the open ends of the highways you want to join. The mod reads each end: where it is,
+do it for you.** Click the highways you want to join. The mod reads each open end: where it is,
 which way it points, how high it sits, how many lanes come in and go out. It then works out the best interchange for those
 ends with engineering rules and a score, shows it as a preview, and builds it with the game's own roads when you press
 **Build**.
@@ -21,7 +21,7 @@ ends with engineering rules and a score, shows it as a preview, and builds it wi
 - Your own Road Builder roads kept as they are
 - No other mods needed, Anarchy included
 - An undo for the last build
-- Simple to use: draw, look, build
+- Simple to use: click the roads, look, build
 
 Named types such as trumpet, parclo, cloverleaf, turbine and stack will only describe what the planner found; you don't pick
 one from a list.
@@ -29,9 +29,12 @@ one from a list.
 ## How to use it
 
 1. Open the tool with **Ctrl+Shift+J** or its button in the toolbar.
-2. Click corners on the map round the open ends of the roads to join, then click the first corner to close the area. Drag a
-   corner or the middle of an edge to reshape it, right-click a corner to remove it, **Ctrl+Z** to undo, **Esc** to clear the
-   area and again to close the tool.
+2. Click each road to join, or click once on the ground near the gap to pick up every open road end there. Click a road
+   again (or right-click near its end) to leave it out, **Ctrl+Z** to undo, **Esc** to let go of them all and again to close
+   the tool. The mod works out the area the design needs round those ends and shows it on the map.
+   **Draw an area instead** in the panel lets you click corners round the ends yourself: then the design must fit inside your
+   area, and every open end in it is joined. Drag a corner or the middle of an edge to reshape it, right-click a corner to
+   remove it.
 3. The panel says what it found, for example "8 open ends: two highways crossing at 72°", and the map marks each end: green
    where traffic comes in, orange where it goes out, blue where it does both.
 4. A moment later the design appears on the map, every piece at its planned height and coloured by level, with a ring where
@@ -39,8 +42,9 @@ one from a list.
    "Diamond") and says why it was chosen. **Next design** shows the next best. When your road ends are too close together
    for a proper interchange, the mod takes up the last stretch of each road inside your area and rebuilds it as part of the
    interchange: that stretch shows in red and the panel says so, for example "Rebuilds 420 m of Meadow Highway inside your
-   area". It never takes up a piece with buildings, zoning, transit stops or another road joined to it. If there still isn't
-   room, the panel names each short highway and how much further out the area needs to reach.
+   area". It never takes up a piece with buildings, zoning, transit stops or another road joined to it. When a turn still
+   doesn't fit, the panel says how much more room it needs ("Every turn fits with the area about 120 m further out") and
+   **Make it bigger** grows the area by that much and designs again. With picked roads the mod does that by itself.
 5. **Priority** says what matters most (Balanced, Traffic flow, Looks, Compact, Cheapest, Low profile, Quiet, Fits the land,
    Room to grow, Safety), **Size** goes from compact to full real-world lengths, and **Shape the ground** cuts and fills so
    ramps sit on the ground instead of tall bridges. Each change designs again.

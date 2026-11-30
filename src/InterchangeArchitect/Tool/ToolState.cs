@@ -38,6 +38,18 @@ namespace InterchangeArchitect.Tool
 
         public string Warning = "";
 
+        /// <summary>The player starts by clicking the roads to join (the default); false while drawing an area instead.</summary>
+        public bool Picking = true;
+
+        /// <summary>Open road ends picked.</summary>
+        public int Picked;
+
+        /// <summary>How much further out the area should reach for more turns to fit, metres; 0 while unknown or no step helps.</summary>
+        public float RoomMetres;
+
+        /// <summary>That in words: "Every turn fits with the area about 120 m further out."</summary>
+        public string RoomLine = "";
+
         public int Version;
     }
 }

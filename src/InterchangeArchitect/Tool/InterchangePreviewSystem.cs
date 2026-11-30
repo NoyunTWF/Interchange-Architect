@@ -195,7 +195,8 @@ namespace InterchangeArchitect.Tool
             }
             // A light fill, so the drawn area reads as one shape.
             if (tool.AreaClosed && corners.Count >= 3) FillArea(buffer, corners, Ground);
-            for (int index = 0; index < corners.Count; index++)
+            // A picked area is the tool's own: no corners to drag.
+            for (int index = 0; index < corners.Count && !tool.State.Picking; index++)
             {
                 bool hovered = index == tool.HoveredCorner;
                 bool closesArea = !tool.AreaClosed && index == 0 && corners.Count >= 3;

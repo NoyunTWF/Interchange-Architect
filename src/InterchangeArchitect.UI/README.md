@@ -44,6 +44,10 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `warning` | string | One warning shown apart (e.g. Traffic mod lane connections); empty when none |
 | `messages` | string[] | Things the player should know |
 | `discord` | boolean | A Discord link is set, so its buttons show |
+| `picking` | boolean | The player clicks the roads to join (true, the default) rather than drawing an area |
+| `picked` | number | Open road ends picked, 0-10000 |
+| `roomMetres` | number | How much further out the area should reach for more turns to fit, 0-10000 m; 0 hides Make it bigger |
+| `roomLine` | string | That in words, e.g. "Every turn fits with the area about 120 m further out." |
 | `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, -1-1, below 0 for its usual place), `panelCollapsed`; `priority` (one of `Balanced`, `TrafficFlow`, `Looks`, `Compact`, `Cheapest`, `LowProfile`, `Quiet`, `FitsTheLand`, `RoomToGrow`, `Safety`; anything else reads as `Balanced`), `size` (0 Compact to 1 Realistic, 0.5 by default), `shapeGround` (true by default) |
 
 | Trigger | Argument | Does |
@@ -55,6 +59,8 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `build` | none | Builds the shown design |
 | `removeLast` | none | Removes the last interchange built |
 | `nextDesign` | none | Shows the next design, back to the first after the last |
+| `growArea` | none | Grows the area by `roomMetres` on every side and re-plans (undoable) |
+| `setPicking` | boolean | Picks roads (true) or draws an area (false); starts again (undoable) |
 | `setPriority` | string | One of the ten priority names; re-plans |
 | `setSize` | number | 0-1 in steps of 0.1, sent once when a drag ends; re-plans |
 | `setShapeGround` | boolean | Shape the ground on or off; re-plans |

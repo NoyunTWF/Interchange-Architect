@@ -60,5 +60,7 @@ namespace InterchangeArchitect.Core
         /// and rebuild it as part of the interchange; null when it can't. Planned with only when the ends as they are have no room.
         /// </summary>
         public OpenEnd Back;
+
+        internal OpenEnd Copy() => (OpenEnd)MemberwiseClone();
     }
 }

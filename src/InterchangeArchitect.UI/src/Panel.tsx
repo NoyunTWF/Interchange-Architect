@@ -268,6 +268,15 @@ function InterchangePanel() {
                             <div className={styles.messageDot} />
                             <div className={styles.messageText}>{message}</div>
                         </div>)}
+                        {state.roomMetres > 0 && state.roomLine && !building ? <>
+                            <div className={styles.message}>
+                                <div className={styles.messageDot} />
+                                <div className={styles.messageText}>{state.roomLine}</div>
+                            </div>
+                            <Tip label="Make it bigger"><div className={styles.actions}>
+                                <Button className={classes(styles.pill, styles.wide)} onSelect={() => act("growArea")}>{`Make it bigger (${Math.round(state.roomMetres)} m)`}</Button>
+                            </div></Tip>
+                        </> : null}
 
                         {state.areaClosed ? <Section title="Open ends" help="ends">
                             {state.endsLine ? <div className={styles.endsLine}>{state.endsLine}</div> : null}
@@ -318,9 +327,14 @@ function InterchangePanel() {
                             </Tip> : null}
                         </Section> : null}
 
-                        {state.corners > 0 ? <Tip label="Clear area"><div className={styles.actions}>
-                            <Button className={classes(styles.pill, styles.wide)} disabled={building} onSelect={() => act("clearArea")}>Clear area</Button>
+                        {state.corners > 0 || state.picked > 0 ? <Tip label={state.picking ? "Clear roads" : "Clear area"}><div className={styles.actions}>
+                            <Button className={classes(styles.pill, styles.wide)} disabled={building} onSelect={() => act("clearArea")}>{state.picking ? "Clear roads" : "Clear area"}</Button>
                         </div></Tip> : null}
+                        <Tip label={state.picking ? "Draw an area instead" : "Pick roads instead"}><div className={styles.actions}>
+                            <Button className={classes(styles.pill, styles.wide)} disabled={building} onSelect={() => act("setPicking", !state.picking)}>
+                                {state.picking ? "Draw an area instead" : "Pick roads instead"}
+                            </Button>
+                        </div></Tip>
                     </div>
 
                     <div className={styles.footer}>
