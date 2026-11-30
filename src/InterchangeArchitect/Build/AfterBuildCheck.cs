@@ -207,7 +207,8 @@ namespace InterchangeArchitect.Build
                 : $"Joined at grade where the plan crosses: {string.Join(", ", places)}.");
         }
 
-        private enum LaneKind { Car, Track, Pedestrian }
+        // Bike: a lane for bicycles alone (a bike path's own; every road's car lanes let bicycles share them, GAME-FACTS 10).
+        private enum LaneKind { Car, Track, Pedestrian, Bike }
 
         private static LaneKind KindOf(string endClass) =>
             endClass == "Train" || endClass == "Tram" || endClass == "Subway" ? LaneKind.Track : endClass == "Path" || endClass == "BikePath" ? LaneKind.Pedestrian : LaneKind.Car;
@@ -245,6 +246,8 @@ namespace InterchangeArchitect.Build
                     var data = entities.GetComponentData<Lane>(lane);
                     if ((subLane.m_PathMethods & PathMethod.Road) != 0 && entities.HasComponent<Game.Net.CarLane>(lane))
                         laneOf[lane] = (LaneKind.Car, graph.Add(Key(data.m_StartNode), Key(data.m_EndNode)), -1);
+                    else if ((subLane.m_PathMethods & PathMethod.Bicycle) != 0 && entities.HasComponent<Game.Net.CarLane>(lane))
+                        laneOf[lane] = (LaneKind.Bike, graph.Add(Key(data.m_StartNode), Key(data.m_EndNode)), -1);
                     else if (entities.HasComponent<Game.Net.TrackLane>(lane) || entities.HasComponent<Game.Net.PedestrianLane>(lane))
                         laneOf[lane] = (entities.HasComponent<Game.Net.TrackLane>(lane) ? LaneKind.Track : LaneKind.Pedestrian,
                             graph.Add(Key(data.m_StartNode), Key(data.m_EndNode)), graph.Add(Key(data.m_EndNode), Key(data.m_StartNode)));
@@ -258,7 +261,11 @@ namespace InterchangeArchitect.Build
                 entryLanes[index] = new List<int>();
                 exitLanes[index] = new HashSet<int>();
                 var end = ends[index];
-                var kind = KindOf(endClasses != null && index < endClasses.Length ? endClasses[index] : "");
+                string endClass = endClasses != null && index < endClasses.Length ? endClasses[index] : "";
+                var kind = KindOf(endClass);
+                // A bike path is ridden on its bicycle lanes, one way each (a 'TwoWayBikePath' has no other): the first build of a
+                // bike path's underpass read its ways as cut off, its bicycle lanes being in no kind (run 20261130-113408).
+                bool bikes = endClass == "BikePath";
                 float2 heading = math.normalizesafe(end.Direction.xz);
                 float2 back = end.Position.xz - heading * BackFromEnd;
                 foreach (var edge in edges)
@@ -267,10 +274,10 @@ namespace InterchangeArchitect.Build
                     if (MathUtils.Distance(curve.xz, back, out _) > end.Width * 0.5f + 2f || !entities.HasBuffer<Game.Net.SubLane>(edge)) continue;
                     foreach (var subLane in entities.GetBuffer<Game.Net.SubLane>(edge, true))
                     {
-                        if (!laneOf.TryGetValue(subLane.m_SubLane, out var lane) || lane.Kind != kind) continue;
+                        if (!laneOf.TryGetValue(subLane.m_SubLane, out var lane) || (lane.Kind != kind && !(bikes && lane.Kind == LaneKind.Bike))) continue;
                         var laneCurve = entities.GetComponentData<Curve>(subLane.m_SubLane).m_Bezier;
                         if (MathUtils.Distance(laneCurve.xz, back, out float t) > end.Width * 0.5f + 1f) continue;
-                        if (kind != LaneKind.Car)
+                        if (lane.Kind != LaneKind.Car && lane.Kind != LaneKind.Bike)
                         {
                             // Both ways: a track or path end is entered and left by the same lanes.
                             entryLanes[index].Add(lane.Forward);
