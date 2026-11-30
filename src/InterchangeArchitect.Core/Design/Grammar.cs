@@ -378,6 +378,14 @@ namespace InterchangeArchitect.Core.Design
                 ?? Lanes.Connector(legs[movement.From].In.Lanes, legs[movement.To].Out.Lanes, movement.Form, false);
         }
 
+        /// <summary>
+        /// A crossing's ramp lanes between the roads it leaves and joins: one where a first build found no lane balance for two,
+        /// else the player's, else the rule's (a right turn crossing the other highway keeps one).
+        /// </summary>
+        internal static int CrossingLanes(Layout layout, Design design, DesignMovement movement, Strand from, Strand to, bool right) =>
+            layout.Narrow != null && layout.Narrow.Contains(design.Movements.IndexOf(movement)) ? 1
+            : Chosen(layout, layout.Site.Legs[movement.From], layout.Site.Legs[movement.To]) ?? Lanes.Connector(from.Lanes, to.Lanes, movement.Form, right);
+
         /// <summary>The player's lanes for the way from one leg to another, kept within both roads' lanes; null when they chose none.</summary>
         private static int? Chosen(Layout layout, Leg from, Leg to)
         {
@@ -850,8 +858,7 @@ namespace InterchangeArchitect.Core.Design
             var spec = new RampSpec
             {
                 Form = movement.Form, Movement = design.Movements.IndexOf(movement), Name = Name(layout.Site, movement),
-                Lanes = layout.Narrow != null && layout.Narrow.Contains(design.Movements.IndexOf(movement)) ? 1
-                    : Chosen(layout, layout.Site.Legs[movement.From], layout.Site.Legs[movement.To]) ?? Lanes.Connector(from.Lanes, to.Lanes, movement.Form, right),
+                Lanes = CrossingLanes(layout, design, movement, from, to, right),
             };
             // Wrapped round a loop, a right turn leaves and joins further out (cloverleaf outer connectors).
             if (right && wide) near += WrapExtra(standards);

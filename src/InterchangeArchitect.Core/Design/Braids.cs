@@ -105,6 +105,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     Form = RampForm.Direct, Role = Role.Direct, Radius = standards.ConnectorRadius, Movement = design.Movements.IndexOf(movement),
                     Name = "the ramp from road " + (movement.From + 1) + " to road " + (movement.To + 1),
+                    Lanes = Grammar.CrossingLanes(layout, design, movement, from, to, movement.Turn < 0f),
                 };
                 if (movement.Turn > 0f)
                 {
