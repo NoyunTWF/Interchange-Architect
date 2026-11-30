@@ -193,6 +193,7 @@ namespace InterchangeArchitect.Tool
             {
                 Node = Pack(node),
                 Edge = Pack(edge),
+                EdgeLength = MathUtils.Length(curve),
                 Position = position,
                 // Out of the road, into the gap.
                 Direction = math.normalizesafe(atStart ? -MathUtils.StartTangent(curve) : MathUtils.EndTangent(curve), new float3(1f, 0f, 0f)),

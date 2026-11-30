@@ -630,7 +630,20 @@ namespace InterchangeArchitect.Build
                 bool cut = kept && !SameCurve(EntityManager.GetComponentData<Curve>(open.Edge).m_Bezier, open.Curve);
                 if (kept && !cut) continue;
                 var parts = cityNew.Where(edge => !claimed.Contains(edge.Edge) && edge.Samples.Any(sample => Along(open.Curve, sample))).ToList();
-                if (!parts.Any(edge => edge.Mixed)) continue;
+                // Or the old edge itself now carries on into our piece: the stem of a T, run 20261130-135947, where the game merged
+                // the two, cut the result in two past its longest edge and kept the old edge as the first half. Remove then left
+                // that half standing, the road 43 m longer, and the check read the cut as an at-grade join and two pieces missing.
+                bool carries = false;
+                if (cut)
+                {
+                    var now = EntityManager.GetComponentData<Curve>(open.Edge).m_Bezier;
+                    int steps = math.max(8, (int)math.ceil(MathUtils.Length(now) / 4f));
+                    var samples = new List<float3>();
+                    for (int step = 0; step <= steps; step++) samples.Add(MathUtils.Position(now, step / (float)steps));
+                    carries = coverage.Fraction(samples) > 0.001f;
+                    if (carries) builtLines.Add(samples.ToArray());
+                }
+                if (!carries && !parts.Any(edge => edge.Mixed)) continue;
                 var far = open.Far;
                 if (!EntityManager.Exists(far) || EntityManager.HasComponent<Deleted>(far)) far = Entity.Null;
                 var merged = new MergedEnd

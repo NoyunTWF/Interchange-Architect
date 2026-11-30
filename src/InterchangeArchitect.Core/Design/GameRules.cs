@@ -48,7 +48,15 @@ namespace InterchangeArchitect.Core.Design
     ///   of each other) inside the game's first piece from the node, with the next node's room at its other end, and 0.75 m to
     ///   spare (a 60 m ramp parting at 58.5 m built, at 59.8 m it didn't). A branch of a wedge under 12° whose first piece ends
     ///   1.25 m or more up was refused (1.4 m; 0.9 and 1.1 m built). Two roads merging straight into four lanes or more need 15°
-    ///   (3 + 1 -> 4 lanes: 10° and 12° refused, 15-22° built; the line lies between 12° and 15°).
+    ///   (3 + 1 -> 4 lanes: 10° and 12° refused, 15-22° built; the line lies between 12° and 15°). A two-way street parting
+    ///   into two one-way highways needs 18° (a 'Medium Road' into two 2-lane ones: 13.6° and 16° refused, 18-30° built).
+    /// - A highway's end carried straight on with its own prefab merges with the city's last edge into one (GAME-FACTS 9),
+    ///   and up a grade over 5 % the game refuses that edge (6-10 % refused, 5 % and level built) unless the two together pass
+    ///   200 m, the game's longest edge, when it doesn't merge them (a 120 m edge and a 100 m piece built on 10 %).
+    /// - Street junctions: every edge meeting a junction with a street needs half the street's width, 12 m at most, before its
+    ///   next node (a ramp's 8 m edge into a 'Medium Road' junction folded on the ground and 8 m up, 12 m built). The game
+    ///   makes such an edge itself where a piece leaves a raised junction and comes down onto its fill: it cuts the piece
+    ///   where the deck nears the ground, 10 m from the junction on the shaped ground of two refused sites.
     /// - The game's split: it cuts a piece that rises to a bridge (6 m and up; one coming off a 4.3 m split built uncut)
     ///   between ground and bridge, the 2-4 m stretch joining the bridge for up to 8 m. The part beyond shares no node with the
     ///   roads at the joint, so it must part from them first and keep clear of them after. A raised split between highways
@@ -75,7 +83,8 @@ namespace InterchangeArchitect.Core.Design
         public const float StreetEndPiece = 40f;
         public const float StraightWedgeDegrees = 11f, CurvingWedgeDegrees = 1.25f, WedgeDegrees = 12f, PartingDegrees = 40f, StraightOnDegrees = 1.8f;
         public const float PartingMargin = 0.75f;
-        public const float MergeIntoFourDegrees = 15f;
+        public const float MergeIntoFourDegrees = 15f, StreetSplitDegrees = 18f, JunctionRoom = 12f;
+        public const float SteepMergeGrade = 0.055f, LongestEdge = 200f, MergeMargin = 5f;
         public const float WedgeRaisedEnd = 1.25f;
         public const float SplitHeight = 2f, BridgeHeight = 4f, CutReach = 6f, CapReach = 9.5f, RaisedJoint = 7f;
         public const float JoinedBelow = 3.6f, TaperGap = 1f, NodeArea = 4f;
@@ -101,7 +110,9 @@ namespace InterchangeArchitect.Core.Design
             for (int i = 0; i < pieces.Count; i++) tracks[i] = Sample(pieces[i]);
 
             StreetEnds(pieces, found);
+            SteepMerges(request, plan, found);
             Wedges(request, plan, tracks, found);
+            JunctionEdges(request, plan, tracks, found);
             Clearances(pieces, tracks, found);
             Pillars(pieces, joints, tracks, found);
             Limits(pieces, tracks, found);
@@ -176,6 +187,43 @@ namespace InterchangeArchitect.Core.Design
                 if (!piece.MergesWithEnd || Highway(piece) || Modes.FamilyOf(piece.Class) != Family.Motor || piece.Length >= StreetEndPiece) continue;
                 found.Add(new GameRefusal(GameError.InvalidShape, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
                     "a {0:0} m street piece carries the city's street on where it ends; the game merges it into the street and folds it (keep it {1:0} m or more)", piece.Length, StreetEndPiece)));
+            }
+        }
+
+        // ── a highway's end carried on up a slope ──
+
+        /// <summary>
+        /// The city's road climbs or falls into its open end more steeply than the game takes a merged edge: a 3-lane highway end
+        /// carried straight on by a 40 m piece of its own prefab was refused (InvalidShape on the edge the game merged them into) at
+        /// 6, 7, 8, 9 and 10 %, a 2-lane one at 8 and 10 %, and built at 5 % and on the level (runs 20261130-135947 and -143918,
+        /// token "slopemerge"; cross-72-slope10's legs up its 10 % slope were refused so in every game run).
+        /// </summary>
+        internal static bool SteepMerge(OpenEnd end)
+        {
+            float run = math.length(end.Direction.xz);
+            return run > 1e-4f && math.abs(end.Direction.y) / run > SteepMergeGrade;
+        }
+
+        /// <summary>
+        /// How long a piece carrying such an end on must be for the game not to merge the two: past its longest edge together (a
+        /// 120 m edge and a 100 m piece on 10 % were left two edges and built), the whole of it when the end's edge isn't known.
+        /// </summary>
+        internal static float MergeFreePiece(OpenEnd end) => LongestEdge + MergeMargin - math.max(0f, end.EdgeLength);
+
+        private static void SteepMerges(PlanRequest request, InterchangePlan plan, List<GameRefusal> found)
+        {
+            var ends = request?.Ends ?? new OpenEnd[0];
+            for (int i = 0; i < plan.Pieces.Count; i++)
+            {
+                var piece = plan.Pieces[i];
+                if (!piece.MergesWithEnd || !Highway(piece)) continue;
+                int start = plan.Joints[piece.StartJoint].End, end = plan.Joints[piece.EndJoint].End;
+                int index = start >= 0 && start < ends.Length ? start : end >= 0 && end < ends.Length ? end : -1;
+                if (index < 0 || !SteepMerge(ends[index]) || piece.Length >= MergeFreePiece(ends[index])) continue;
+                float run = math.length(ends[index].Direction.xz);
+                found.Add(new GameRefusal(GameError.InvalidShape, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
+                    "the highway is too steep here for the game to carry it on: up a {0:0} % grade it joins a {1:0} m piece and the city's road into one edge and refuses it over 5 % (the piece needs {2:0} m)",
+                    math.abs(ends[index].Direction.y) / run * 100f, piece.Length, MergeFreePiece(ends[index]))));
             }
         }
 
@@ -283,6 +331,20 @@ namespace InterchangeArchitect.Core.Design
                         bool curving = later >= apart + 2f && straightOn;
                         float3 where = joints[j].Position + new float3((x.Away + y.Away).x, 0f, (x.Away + y.Away).y) * 3f;
                         int one = x.Piece >= 0 ? x.Piece : y.Piece, other = x.Piece >= 0 ? y.Piece : -1;
+                        // A two-way street parting into two one-way highways: a 'Medium Road' into two 2-lane ones, straight and evenly
+                        // either side of its line, was refused at 13.6° and 16° and built at 18°, 20°, 25° and 30° (run 20261130-113408,
+                        // token "streetsplit"; service3-medium-flat planned 13.6°). Curving apart didn't save such a split either.
+                        bool streetSplit = false;
+                        if (x.Highway && y.Highway && (x.Arrives || x.Leaves) && (y.Arrives || y.Leaves))
+                            foreach (var member in members)
+                                streetSplit |= !member.Highway && !member.Arrives && !member.Leaves && Degrees(member.Away, -x.Away) < PartingDegrees && Degrees(member.Away, -y.Away) < PartingDegrees;
+                        // 18° built: a hair under it (the headings' rounding) still passes.
+                        if (streetSplit && apart < StreetSplitDegrees - 0.05f)
+                        {
+                            found.Add(new GameRefusal(GameError.InvalidShape, where, one, other, string.Format(CultureInfo.InvariantCulture,
+                                "a two-way street parts into two one-way highways {0:0.0}° apart; such a split needs about {1:0}°", apart, StreetSplitDegrees)));
+                            continue;
+                        }
                         if (apart < WedgeDegrees && !curving && apart < StraightWedgeDegrees)
                         {
                             found.Add(new GameRefusal(GameError.InvalidShape, where, one, other, string.Format(CultureInfo.InvariantCulture,
@@ -342,6 +404,135 @@ namespace InterchangeArchitect.Core.Design
                     split ? (key % 2 == 0 ? startEdge : endEdge) : length, pieces[i].Role, apart, cuts[key],
                     split ? " before it leaves the ground" : startCut > 0f && endCut > 0f ? string.Format(CultureInfo.InvariantCulture, ", and {0:0} m more at its other end", math.min(startCut, endCut)) : "")));
             }
+        }
+
+        // ── street junctions ──
+
+        /// <summary>
+        /// Every edge meeting a junction with a street needs half the street's width before its next node, or the junction folds
+        /// it: a 1-lane ramp's last edge into a four-way junction with a 24 m 'Medium Road' folded at 8 m on the ground and 8 m
+        /// up and built from 12 m (run 20261130-113408, token "stubs"). The edge is the game's: a piece leaving a raised
+        /// junction (4 m and up) for the ground is cut where its deck nears the ground under it, and on fill that came 10 m from
+        /// the junction (a raised roundabout of player-062234 and a diamond terminal of service4-valley-medium, both folded).
+        /// </summary>
+        private static void JunctionEdges(PlanRequest request, InterchangePlan plan, Track[] tracks, List<GameRefusal> found)
+        {
+            var pieces = plan.Pieces;
+            var joints = plan.Joints;
+            var count = new int[joints.Count];
+            // The widest street at each joint, and the piece it is (-1 for a city road's end).
+            var street = new (float Width, int Piece)[joints.Count];
+            void Count(int joint, float width, int piece, bool isStreet)
+            {
+                if (joint < 0 || joint >= joints.Count) return;
+                count[joint]++;
+                if (isStreet && width > street[joint].Width) street[joint] = (width, piece);
+            }
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                bool isStreet = Modes.FamilyOf(pieces[i].Class) == Family.Motor && !Highway(pieces[i]);
+                Count(pieces[i].StartJoint, pieces[i].Width, i, isStreet);
+                Count(pieces[i].EndJoint, pieces[i].Width, i, isStreet);
+            }
+            var ends = request?.Ends ?? new OpenEnd[0];
+            for (int j = 0; j < joints.Count; j++)
+            {
+                int end = joints[j].End;
+                if (end < 0 || end >= ends.Length) continue;
+                bool isStreet = !ends[end].Highway && !(ends[end].Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase) && Modes.FamilyOf(Modes.Of(ends[end])) == Family.Motor;
+                Count(j, ends[end].Width, -1, isStreet);
+            }
+            var ground = GroundOf(request, plan);
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                var piece = pieces[i];
+                if (Modes.FamilyOf(piece.Class) != Family.Motor) continue;
+                foreach (bool start in new[] { true, false })
+                {
+                    int j = start ? piece.StartJoint : piece.EndJoint;
+                    if (j < 0 || j >= joints.Count || count[j] < 3 || street[j].Width <= 0f) continue;
+                    // The room is the widest street's other than this piece's own.
+                    float room = 0f;
+                    if (street[j].Piece != i) room = street[j].Width * 0.5f;
+                    else
+                    {
+                        for (int k = 0; k < pieces.Count; k++)
+                            if (k != i && (pieces[k].StartJoint == j || pieces[k].EndJoint == j) && Modes.FamilyOf(pieces[k].Class) == Family.Motor && !Highway(pieces[k]))
+                                room = math.max(room, pieces[k].Width * 0.5f);
+                        int end = joints[j].End;
+                        if (end >= 0 && end < ends.Length && !ends[end].Highway) room = math.max(room, ends[end].Width * 0.5f);
+                    }
+                    // Measured by a 24 m street: narrower streets need half their width, wider ones aren't known to need more.
+                    room = math.min(room, JunctionRoom);
+                    if (room <= 0f) continue;
+                    float edge = FirstEdge(piece, tracks[i], start, ground, out bool cut);
+                    // 12 m built: a hair under it (the samples' rounding) still passes.
+                    if (edge >= room - 0.05f) continue;
+                    float2 away = Away(piece, start);
+                    found.Add(new GameRefusal(GameError.InvalidShape, joints[j].Position + new float3(away.x, 0f, away.y) * 6f, i, street[j].Piece == i ? -1 : street[j].Piece, string.Format(CultureInfo.InvariantCulture,
+                        "a {0} meets a street junction with a {1:0} m edge{2}; the junction folds an edge shorter than {3:0} m there",
+                        piece.Role, edge, cut ? " where the game cuts it as it comes down onto its fill" : "", room)));
+                }
+            }
+        }
+
+        /// <summary>
+        /// How long the game's first edge from this end of a piece is: the whole piece, unless it leaves a raised end (4 m and
+        /// up) and comes down to the ground (under 2 m at its other end). Then the game sorts it by its height over the ground
+        /// under it, under 2 m, 2-4 m and 4 m up, and cuts it where the 4 m stretch ends, plus half the 2-4 m stretch up to 8 m
+        /// (as <see cref="Sample"/>), the ground being the plan's shaped ground where it shapes it, else the site's.
+        /// </summary>
+        private static float FirstEdge(PlannedPiece piece, Track track, bool start, System.Func<float2, float> ground, out bool cut)
+        {
+            cut = false;
+            int count = track.Points.Length;
+            float length = track.Stations[count - 1];
+            float raised = start ? piece.StartElevation : piece.EndElevation, far = start ? piece.EndElevation : piece.StartElevation;
+            if (raised < BridgeHeight || far >= SplitHeight || length <= 0f) return length;
+            float bridge = float.NaN, low = length;
+            for (int k = 0; k < count; k++)
+            {
+                int index = start ? k : count - 1 - k;
+                float fromEnd = start ? track.Stations[index] : length - track.Stations[index];
+                float under = ground != null ? ground(track.Points[index].xz) : float.NaN;
+                float elevation = float.IsNaN(under) ? math.lerp(piece.StartElevation, piece.EndElevation, track.Stations[index] / length) : track.Points[index].y - under;
+                if (float.IsNaN(bridge) && elevation < BridgeHeight) bridge = fromEnd;
+                if (elevation < SplitHeight) { low = fromEnd; break; }
+            }
+            if (float.IsNaN(bridge)) return length;
+            cut = true;
+            return math.min(length, bridge + math.min(8f, (low - bridge) * 0.5f));
+        }
+
+        /// <summary>The ground the game will find: the plan's shaped ground where it shapes it, else the site's; null when neither is known.</summary>
+        private static System.Func<float2, float> GroundOf(PlanRequest request, InterchangePlan plan)
+        {
+            var terrain = request?.Terrain;
+            bool hasTerrain = terrain != null && terrain.Columns > 1 && terrain.Rows > 1;
+            var raster = plan.Ground;
+            bool hasRaster = raster != null && raster.Columns > 1 && raster.Rows > 1 && raster.Target.Length >= raster.Columns * raster.Rows;
+            if (!hasTerrain && !hasRaster) return null;
+            return point =>
+            {
+                if (hasRaster)
+                {
+                    float2 cell = (point - raster.Origin) / raster.Cell;
+                    if (cell.x >= 0f && cell.y >= 0f && cell.x <= raster.Columns - 1 && cell.y <= raster.Rows - 1)
+                    {
+                        int column = math.min((int)cell.x, raster.Columns - 2), row = math.min((int)cell.y, raster.Rows - 2);
+                        float2 fraction = cell - new float2(column, row);
+                        // A node the plan leaves as it is (NaN) has the site's own ground.
+                        float Node(int c, int r)
+                        {
+                            float target = raster.Target[r * raster.Columns + c];
+                            return !float.IsNaN(target) ? target : hasTerrain ? terrain.Sample(raster.Origin + new float2(c, r) * raster.Cell) : float.NaN;
+                        }
+                        float height = math.lerp(math.lerp(Node(column, row), Node(column + 1, row), fraction.x), math.lerp(Node(column, row + 1), Node(column + 1, row + 1), fraction.x), fraction.y);
+                        if (!float.IsNaN(height)) return height;
+                    }
+                }
+                return hasTerrain ? terrain.Sample(point) : float.NaN;
+            };
         }
 
         /// <summary>

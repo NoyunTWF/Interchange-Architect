@@ -343,7 +343,9 @@ namespace InterchangeArchitect.Core.Design
             float length = math.sqrt(shift * (4f * radius - shift)) * 1.05f + 1f;
             // The halves part at the node 6.5° either way, 13° between them, and curve apart: the game refuses branches less than 12°
             // apart (GAME-FACTS 6), and at 5° either way they ran on top of each other for about 30 m (a forced build, 29 November 2026).
-            float part = math.radians((Standards.StraightSplitDegrees + 1f) * 0.5f);
+            // A street's halves part 19°: the game refuses a two-way street parting into one-way highways under 18° (GameRules).
+            bool street = !Request.Ends[leg.In.End].Highway;
+            float part = math.radians(((street ? GameRules.StreetSplitDegrees : Standards.StraightSplitDegrees) + 1f) * 0.5f);
             leg.In.Split = leg.Out.Split = true;
             if (leg.Realigned)
             {
@@ -362,6 +364,18 @@ namespace InterchangeArchitect.Core.Design
             }
             float2 right = -Plan.Left(leg.Heading);
             float angle = Plan.Angle(leg.Heading);
+            if (street)
+            {
+                // At 9.5° either way the halves are already heading apart fast: each runs straight on from the node and one arc
+                // turns it parallel, the two `shift` either side of the street's line (a reverse curve's first arc would loop).
+                float straight = (shift - radius * (1f - math.cos(part))) / math.sin(part);
+                leg.In.Approach = Path.From(leg.Mouth, angle - part).Line(straight).Arc(1f / radius, radius * part);
+                float along = math.dot(leg.In.Approach.EndPoint - leg.Mouth, leg.Heading);
+                leg.In.Point = leg.Mouth + leg.Heading * along + right * shift;
+                leg.Out.Point = leg.Mouth + leg.Heading * along - right * shift;
+                leg.Out.Approach = Path.From(leg.Out.Point, angle + math.PI).Arc(1f / radius, radius * part).Line(straight);
+                return;
+            }
             leg.In.Point = leg.Mouth + leg.Heading * length + right * shift;
             leg.Out.Point = leg.Mouth + leg.Heading * length - right * shift;
             leg.In.Approach = Path.Csc(leg.Mouth, angle - part, leg.In.Point, angle, -radius, radius);
