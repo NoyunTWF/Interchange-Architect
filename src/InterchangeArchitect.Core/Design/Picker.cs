@@ -20,11 +20,12 @@ namespace InterchangeArchitect.Core.Design
             public SiteKind[] Kinds;
         }
 
-        private const string ThreeGroup = "Three roads meeting", CrossGroup = "Two highways crossing", ServiceGroup = "A highway crossing a road";
+        private const string ThreeGroup = "Three roads meeting", CrossGroup = "Two highways crossing", ServiceGroup = "A highway crossing a road",
+            StreetGroup = "Streets only";
         public const string SavedGroup = "Custom";
 
         private static readonly SiteKind[] ThreeWay = { SiteKind.System3, SiteKind.Service3 }, Highways3 = { SiteKind.System3 },
-            Crossing = { SiteKind.System4 }, Service = { SiteKind.Service4 };
+            Crossing = { SiteKind.System4 }, Service = { SiteKind.Service4 }, Streets = { SiteKind.Street3, SiteKind.Street4 };
 
         private static Family Make(string name, string group, SiteKind[] kinds, string also = "") => new Family { Name = name, Group = group, Kinds = kinds, Also = also };
 
@@ -52,6 +53,8 @@ namespace InterchangeArchitect.Core.Design
             Make("Cloverleaf (service)", ServiceGroup, Service),
             Make("Dumbbell", ServiceGroup, Service, "roundabout"), Make("Dogbone", ServiceGroup, Service, "roundabout raindrop"),
             Make("Two-bridge roundabout", ServiceGroup, Service, "roundabout"), Make("Three-level roundabout", ServiceGroup, Service, "roundabout"),
+            Make(StreetDesigns.FlyoverName, StreetGroup, Streets, "overpass urban diamond"), Make(StreetDesigns.UnderpassName, StreetGroup, Streets, "cutting"),
+            Make(StreetDesigns.RoundaboutName, StreetGroup, Streets, "roundabout grade-separated"),
         };
 
         /// <summary>The families the picker lists, in order.</summary>
@@ -166,6 +169,8 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>The families a design's parts aim at (two flyovers on a T are a directional T or a semi-directional trumpet, by levels).</summary>
         private static string[] Intended(Design design)
         {
+            if (design.Kind == SiteKind.Street3 || design.Kind == SiteKind.Street4)
+                return new[] { design.Street == StreetForm.Flyover ? StreetDesigns.FlyoverName : design.Street == StreetForm.Underpass ? StreetDesigns.UnderpassName : StreetDesigns.RoundaboutName };
             var recipe = RecipeOf(design);
             if (recipe == null) return new string[0];
             int loops = 0, flyovers = 0, sweeps = 0;
@@ -361,7 +366,8 @@ namespace InterchangeArchitect.Core.Design
         private static string Needs(SiteKind[] kinds) =>
             kinds == Highways3 ? "Needs three highways meeting in a Y"
             : kinds == ThreeWay ? "Needs three roads meeting, two of them highways"
-            : kinds == Crossing ? "Needs two highways crossing" : "Needs a highway crossing a two-way road";
+            : kinds == Crossing ? "Needs two highways crossing" : kinds == Streets ? "Needs streets only (no highway): two crossing, or three meeting"
+            : "Needs a highway crossing a two-way road";
 
         private static string NotInGrammar(Family family)
         {
@@ -397,7 +403,9 @@ namespace InterchangeArchitect.Core.Design
             if (text.Contains("climb") || text.Contains("grade")) return "Its ramps can't climb over each other on this ground";
             if (text.Contains("line up") || text.Contains("pair up") || text.Contains("shallowly") || text.Contains("inside the area")) return "The roads don't meet at an angle it takes";
             if (text.Contains("room") || text.Contains("close") || text.Contains("fit") || text.Contains("reach") || text.Contains("leave"))
-                return string.Format(CultureInfo.InvariantCulture, "Not enough room for its ramps: the highways reach {0:0} m from the middle", Room(site));
+                return site.Kind == SiteKind.Street3 || site.Kind == SiteKind.Street4
+                    ? string.Format(CultureInfo.InvariantCulture, "Not enough room for its slip roads: the streets reach {0:0} m from the middle", Room(site))
+                    : string.Format(CultureInfo.InvariantCulture, "Not enough room for its ramps: the highways reach {0:0} m from the middle", Room(site));
             return "It doesn't fit here";
         }
 
@@ -405,8 +413,9 @@ namespace InterchangeArchitect.Core.Design
         public static float Room(Site site)
         {
             float room = float.MaxValue;
+            bool streets = site.Kind == SiteKind.Street3 || site.Kind == SiteKind.Street4;
             foreach (var leg in site.Legs)
-                if (leg.Highway) room = math.min(room, math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre));
+                if (leg.Highway || streets) room = math.min(room, math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre));
             return room == float.MaxValue ? 0f : math.round(room / 10f) * 10f;
         }
 
