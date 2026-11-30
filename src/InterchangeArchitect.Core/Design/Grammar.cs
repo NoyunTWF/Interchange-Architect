@@ -842,7 +842,7 @@ namespace InterchangeArchitect.Core.Design
             // A hybrid's loops with collector roads grow towards real cloverstacks' at Realistic (81 m, RealRanges from
             // OpenStreetMap), in proportion to the long fans round them; a smaller size keeps the usual loop (no room for more).
             if (movement.Form == RampForm.Loop && design.Collectors && design.Movements.FindAll(other => other.Form == RampForm.Loop).Count < 4)
-                spec.Radius *= math.lerp(1f, 1.35f, math.saturate(standards.Size * 2f - 1f));
+                spec.Radius *= math.lerp(1f, 1.6f, math.saturate(standards.Size * 2f - 1f));
             // Ramps that leave before the crossing (or join after it) have their leads towards it: they keep a lead's length
             // further off, so no lead runs into the bridge over the other highway.
             float leads = standards.ExitLead + Standards.MinimumPiece(layout.Site.Tight ? math.max(from.Width, to.Width) : context.Width);
