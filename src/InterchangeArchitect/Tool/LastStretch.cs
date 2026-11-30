@@ -103,11 +103,15 @@ namespace InterchangeArchitect.Tool
                 string untouchable = Untouchable(entities, edge, outer);
                 if (untouchable != null) { stretch.Stopped = untouchable; break; }
                 var old = Old(entities, edge);
-                float3 outerAt = entities.GetComponentData<Node>(outer).m_Position;
-                if (!SiteGeometry.Contains(boundary, outerAt.xz))
+                // Leaves the area anywhere along it (a road bowing out of a concave area, or the node beyond outside): cut just
+                // inside where it first leaves, the rest built again from the node beyond. The edge's own curve is checked, not
+                // only the node beyond: FirstExit walks the sampled curve and catches it leaving and coming back in between two
+                // samples, so an edge is taken up whole only when all of it lies inside the area, whatever its nodes.
+                var line = Line(old.Curve, old.StartNode == node);
+                float exit = SiteGeometry.FirstExit(boundary, line.Points);
+                if (exit >= 0f)
                 {
-                    // Leaves the area: cut there, the part outside built again from the node outside.
-                    if (Cut(stretch, old, outer, boundary)) stretch.Edges.Add(old);
+                    if (Cut(stretch, old, outer, line, exit)) stretch.Edges.Add(old);
                     break;
                 }
                 var others = new List<Entity>();
@@ -162,38 +166,57 @@ namespace InterchangeArchitect.Tool
             };
         }
 
-        /// <summary>Cuts the edge that leaves the area just inside it; false when either part would be too short to bother.</summary>
-        private static bool Cut(LastStretch stretch, OldEdge old, Entity outer, float2[] boundary)
+        private const int LineSteps = 64;
+
+        /// <summary>The edge's curve sampled from its inner node (the one nearer the open end) out, with the parameter of each sample.</summary>
+        private static (float2[] Points, float[] T) Line(Bezier4x3 curve, bool innerAtStart)
         {
-            bool outerAtStart = old.StartNode == outer;
-            // From the outer node in: the first point inside the area, then a little further in.
-            const int steps = 64;
-            var points = new float3[steps + 1];
-            var along = new float[steps + 1];
-            for (int step = 0; step <= steps; step++)
+            var points = new float2[LineSteps + 1];
+            var parameters = new float[LineSteps + 1];
+            for (int step = 0; step <= LineSteps; step++)
             {
-                float t = step / (float)steps;
-                points[step] = MathUtils.Position(old.Curve, outerAtStart ? t : 1f - t);
-                along[step] = step == 0 ? 0f : along[step - 1] + math.distance(points[step - 1], points[step]);
+                parameters[step] = innerAtStart ? step / (float)LineSteps : 1f - step / (float)LineSteps;
+                points[step] = MathUtils.Position(curve, parameters[step]).xz;
             }
-            int first = 1;
-            while (first <= steps && !SiteGeometry.Contains(boundary, points[first].xz)) first++;
-            if (first > steps) return false;
-            float total = along[steps], cut = math.max(along[first] + Inside, ShortestPiece);
-            if (total - cut < ShortestPiece) return false;
-            int at = 1;
-            while (at < steps && along[at] < cut) at++;
-            float fraction = (at - 1 + math.saturate((cut - along[at - 1]) / math.max(along[at] - along[at - 1], 1e-3f))) / steps;
-            float tCut = outerAtStart ? fraction : 1f - fraction;
+            return (points, parameters);
+        }
+
+        /// <summary>
+        /// Cuts the edge just inside where it first leaves the area (<paramref name="exit"/> metres from its inner node); false when
+        /// either part would be too short to bother.
+        /// </summary>
+        private static bool Cut(LastStretch stretch, OldEdge old, Entity outer, (float2[] Points, float[] T) line, float exit)
+        {
+            float total = 0f;
+            for (int step = 1; step <= LineSteps; step++) total += math.distance(line.Points[step - 1], line.Points[step]);
+            float cut = exit - Inside;
+            if (cut < ShortestPiece || total - cut < ShortestPiece) return false;
+            float left = cut, tCut = line.T[LineSteps];
+            for (int step = 1; step <= LineSteps; step++)
+                if (SegmentReaches(ref left, math.distance(line.Points[step - 1], line.Points[step]), out float fraction))
+                {
+                    tCut = math.lerp(line.T[step - 1], line.T[step], fraction);
+                    break;
+                }
             // In the old edge's own direction: a one-way road's curve runs the way its traffic goes.
+            bool outerAtStart = old.StartNode == outer;
             stretch.Kept = MathUtils.Cut(old.Curve, outerAtStart ? new float2(0f, tCut) : new float2(tCut, 1f));
             stretch.CutAtEnd = outerAtStart;
             float cutElevation = math.lerp(old.StartElevation, old.EndElevation, tCut);
             stretch.KeptStartElevation = outerAtStart ? old.StartElevation : cutElevation;
             stretch.KeptEndElevation = outerAtStart ? cutElevation : old.EndElevation;
-            stretch.Length += total - cut;
+            stretch.Length += exit - Inside;
             stretch.Outer = outer;
             return true;
+        }
+
+        /// <summary>Uses up a segment's length from what is left to walk; true, with how far along it, when the walk ends on it.</summary>
+        private static bool SegmentReaches(ref float left, float length, out float fraction)
+        {
+            fraction = length > 1e-4f ? math.saturate(left / length) : 0f;
+            if (left <= length) return true;
+            left -= length;
+            return false;
         }
 
         /// <summary>The open end moved back to where the stretch starts: its road, heading in, at its height there.</summary>
@@ -229,6 +252,14 @@ namespace InterchangeArchitect.Tool
                 HeightAboveGround = math.isfinite(ground) ? position.y - ground : end.HeightAboveGround,
                 Prefab = end.Prefab, Width = end.Width, Highway = end.Highway, LanesIn = end.LanesIn, LanesOut = end.LanesOut, Class = end.Class,
             };
+        }
+
+        /// <summary>The stretches a plan takes up: those of the roads it rebuilds from where they could start, no others.</summary>
+        internal static LastStretch[] TakenUp(InterchangePlan plan, SiteSnapshot snapshot)
+        {
+            if (plan == null || snapshot == null) return new LastStretch[0];
+            var rebuilt = plan.RebuildsEnds(snapshot.Ends);
+            return snapshot.Stretches.Where(stretch => rebuilt[stretch.End]).ToArray();
         }
 
         /// <summary>"Rebuilds 420 m of Meadow Highway inside your area.", and why any stretch stops short, for the panel.</summary>

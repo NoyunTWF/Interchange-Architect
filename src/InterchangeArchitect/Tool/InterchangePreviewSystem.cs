@@ -90,7 +90,7 @@ namespace InterchangeArchitect.Tool
                 var shown = tool.State.Stage == ToolStage.Planned ? tool.ShownPlan : null;
                 // The roads the design takes up and rebuilds, under it in red.
                 if (shown != null && shown.Buildable && shown.Rebuilt)
-                    foreach (var stretch in tool.PlannedSnapshot?.Stretches ?? new LastStretch[0])
+                    foreach (var stretch in LastStretch.TakenUp(shown, tool.PlannedSnapshot))
                     {
                         float roadWidth = math.max(tool.PlannedSnapshot.Ends[stretch.End].Width, 4f);
                         foreach (var curve in stretch.Removed())
