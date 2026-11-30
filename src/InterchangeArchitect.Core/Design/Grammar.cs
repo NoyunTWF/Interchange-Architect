@@ -802,6 +802,10 @@ namespace InterchangeArchitect.Core.Design
             return true;
         }
 
+        /// <summary>Room between a collector road and its main line beyond their edges: a pillar needs about 10 m to the
+        /// centre of the road beside it either way (Rules), so 12 m keeps one standing between them.</summary>
+        internal const float CollectorApart = 12f;
+
         /// <summary>
         /// How much further out a right turn leaves and joins to wrap round the loop in its quadrant: the loop's own reach along
         /// the main line (about two radii and its lead) and an exit-to-entry nose spacing.
@@ -964,6 +968,10 @@ namespace InterchangeArchitect.Core.Design
                         Lanes = strand.Lanes >= 3 ? 2 : 1,
                         Start = Anchor.Exit(strand.Id, 0f, leave), End = Anchor.Entry(strand.Id, join, strand.Path.Length),
                     };
+                    // Once clear of the main line it turns back to run alongside it, as real collector roads do, with room
+                    // between the two for a flyover's pillar.
+                    collector.Start.Parallel = collector.End.Parallel = true;
+                    collector.Start.Apart = collector.End.Apart = CollectorApart;
                     var placed = layout.Place(collector);
                     if (placed == null) return false;
                     placed.Corridor = strand.Corridor;

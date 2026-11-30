@@ -115,6 +115,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Exit or entry: the lead turns back alongside the host once clear of it (a collector road), instead of running off.</summary>
         public bool Parallel;
 
+        /// <summary>Exit or entry: this much more room between the host and a lead that turns back alongside it.</summary>
+        public float Apart;
+
         /// <summary>Exit or entry: the side its lead leaves or joins on, −1 right (the slow side) or +1 left (a branch only).</summary>
         public float LeadSide = -1f;
 
@@ -611,7 +614,7 @@ namespace InterchangeArchitect.Core.Design
                     var host = Strands[anchor.Host];
                     bool exit = anchor.Kind == AnchorKind.Exit;
                     float total = exit ? Standards.ExitLead : Standards.EntryLead;
-                    float clear = host.HalfWidth + clearHalfWidth + 1.5f;
+                    float clear = host.HalfWidth + clearHalfWidth + 1.5f + anchor.Apart;
                     float margin = Standards.MinimumPiece(host.Width) + 2f;
                     float from = math.max(anchor.From, host.SplitStart + margin), to = math.min(anchor.To, host.Path.Length - host.SplitEnd - margin);
                     // About twenty-five places along the road at most, however long it is.
