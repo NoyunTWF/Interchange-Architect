@@ -42,6 +42,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>A slip road leaves or joins the street that carries on at a junction this far off its line, leaning with the traffic.</summary>
         private const float SlipDegrees = 45f;
 
+        /// <summary>How far off square a slip road may meet the other street at a skewed diamond's junction, degrees.</summary>
+        private const float MostSkew = 40f;
+
         /// <summary>How a slip road meets a roundabout: nearly radial, a little with the traffic going round (as ServiceRings).</summary>
         private const float RingApproach = 70f;
 
@@ -196,10 +199,15 @@ namespace InterchangeArchitect.Core.Design
                     else
                     {
                         // A diamond's junction: the slip road off arrives from upstream, the one on leaves downstream, one crossroads.
+                        // Both run along the street that carries on as they meet the other (square on where the streets cross
+                        // square), so on a skewed crossing a slip road in the narrow corner needn't swing out and back in an S.
                         float from = crossAt + outward * first, to = crossAt + outward * last;
                         int share = t > 0 ? 0 : 1;
-                        off.End = Anchor.Terminal(cross.Id, math.min(from, to), math.max(from, to), upstreamSide, share, outward, Grammar.DiagonalApproach);
-                        on.Start = Anchor.Terminal(cross.Id, math.min(from, to), math.max(from, to), -upstreamSide, share, outward, Grammar.DiagonalApproach);
+                        float along = math.dot(heading, crossHeading * outward);
+                        float offApproach = math.clamp(math.degrees(math.acos(math.clamp(-along, -1f, 1f))), 90f - MostSkew, 90f + MostSkew);
+                        float onApproach = math.clamp(math.degrees(math.acos(math.clamp(along, -1f, 1f))), 90f - MostSkew, 90f + MostSkew);
+                        off.End = Anchor.Terminal(cross.Id, math.min(from, to), math.max(from, to), upstreamSide, share, outward, offApproach);
+                        on.Start = Anchor.Terminal(cross.Id, math.min(from, to), math.max(from, to), -upstreamSide, share, outward, onApproach);
                     }
                     specs.Add(off);
                     specs.Add(on);
