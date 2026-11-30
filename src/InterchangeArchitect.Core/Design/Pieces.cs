@@ -119,11 +119,15 @@ namespace InterchangeArchitect.Core.Design
                 {
                     float travelled = 0f;
                     var segments = strand.Path.Segments;
+                    // Smoothed, a spiral's curvature steps by a small share of the road's sharpest at each of its short arcs: only a
+                    // real jump (a road the pass left as laid) needs a break.
+                    float sharpest = 0f;
+                    foreach (var segment in segments) sharpest = math.max(sharpest, math.abs(segment.Curvature));
+                    float jump = smooth ? math.max(1e-5f, 0.3f * sharpest) : 1e-5f;
                     for (int s = 0; s + 1 < segments.Count; s++)
                     {
                         travelled += segments[s].Length;
-                        // Smoothed, the curvature changes steadily along a spiral and a piece is limited by all it turns instead.
-                        if (!smooth && math.abs(segments[s].Curvature - segments[s + 1].Curvature) > 1e-5f) bends.Add(travelled);
+                        if (math.abs(segments[s].Curvature - segments[s + 1].Curvature) > jump) bends.Add(travelled);
                     }
                 }
 
@@ -155,12 +159,12 @@ namespace InterchangeArchitect.Core.Design
                     if (clear) hard.Add(station);
                 }
                 // A split's reverse curve is two pieces, one per bend (Levels.SplitBreak).
-                if (smooth)
+                if (smooth && Smooth.On("splitcut"))
                     foreach (bool first in new[] { true, false })
                     {
                         float split = first ? strand.SplitStart : strand.SplitEnd;
                         if (split <= 0f) continue;
-                        float station = Levels.SplitBreak(strand, first ? 0f : length - split, first ? split : length);
+                        float station = Levels.SplitBreak(layout, strand, first);
                         if (float.IsNaN(station)) continue;
                         bool clear = true;
                         foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
@@ -168,7 +172,7 @@ namespace InterchangeArchitect.Core.Design
                     }
                 // The piece the game merges into the city's road ends where the smooth pass held the road straight and on the
                 // road's own grade, so the merged edge is one straight road (Smooth.CityPiece).
-                if (smooth)
+                if (smooth && Smooth.On("citycut"))
                     foreach (bool first in new[] { true, false })
                     {
                         if (!Smooth.Merges(layout, strand, first) || length < 3f * Smooth.CityPiece) continue;
@@ -338,16 +342,17 @@ namespace InterchangeArchitect.Core.Design
             for (int guard = 0; guard < 64; guard++)
             {
                 float rest = b - previous;
-                float most = turned != null ? MaximumSmoothTurn : MaximumTurn;
-                int left = (int)math.max(math.ceil(rest / limit), math.ceil(Turn(previous, b) / most));
-                // Cuts for a vertical curve are a nicety: never forced where a pillar or a parting can't have one.
+                int left = (int)math.max(math.ceil(rest / limit), math.ceil(math.abs(strand.Path.TurnBetween(previous, b)) / MaximumTurn));
+                // Smoothed, a curve is cut into more, even pieces (by all it turns, and on a raised vertical curve by its change of
+                // grade), but those extra cuts are a nicety: never forced where a pillar or a parting can't have one.
                 bool needed = left > 1;
-                if (turned != null && elevated) left = math.max(left, (int)math.ceil(GradeChange(strand, previous, b) / GradeStep - 0.25f));
+                if (turned != null) left = math.max(left, (int)math.ceil(Turn(previous, b) / MaximumSmoothTurn));
+                if (turned != null && elevated && Smooth.On("vertical")) left = math.max(left, (int)math.ceil(GradeChange(strand, previous, b) / GradeStep - 0.25f));
                 if (left <= 1) break;
                 float target = previous + rest / left;
                 float low = previous + (previous == a ? roomA : minimum), high = math.min(previous + limit, b - roomB);
                 // One cubic follows at most MaximumTurn of arc.
-                while (high > low && Turn(previous, high) > most) high -= 1f;
+                while (high > low && math.abs(strand.Path.TurnBetween(previous, high)) > MaximumTurn) high -= 1f;
                 // Free stations: every metre, and every zone's edges (between two zones that nearly touch, only the edges are free).
                 var free = new List<float>();
                 for (float station = math.ceil(low); station <= high; station += 1f) free.Add(station);
@@ -456,13 +461,13 @@ namespace InterchangeArchitect.Core.Design
             float2 c0 = p0 + t0 * handle, c1 = p3 - t1 * handle;
             // Over a spiral the curvature isn't constant: the handles that follow the road best, by least squares, unless that
             // cubic comes out sharper anywhere than the road it follows (then the arc's own handles, the gentler of the two).
-            if (smooth && math.abs(strand.Path.CurvatureAt(s0 + 0.01f) - strand.Path.CurvatureAt(s1 - 0.01f)) > 1e-6f)
+            if (smooth && Smooth.On("fit") && math.abs(strand.Path.CurvatureAt(s0 + 0.01f) - strand.Path.CurvatureAt(s1 - 0.01f)) > 1e-6f)
             {
                 var (f0, f1) = Fit(strand.Path, s0, s1, p0, t0, p3, t1, c0, c1);
                 float road = 0f;
                 for (int k = 0; k <= 12; k++) road = math.max(road, math.abs(strand.Path.CurvatureAt(math.lerp(s0, s1, k / 12f))));
-                float fitted = Sharpest(p0, f0, f1, p3), arc = Sharpest(p0, c0, c1, p3);
-                if (fitted <= road * 1.03f || fitted <= arc) (c0, c1) = (f0, f1);
+                float fitted = Sharpest(p0, f0, f1, p3), arc = Sharpest(p0, c0, c1, p3), floor = 1f / Smooth.RadiusFloor(strand);
+                if ((fitted <= road * 1.03f && fitted <= math.max(floor, road)) || fitted <= arc) (c0, c1) = (f0, f1);
             }
             float mid = (s0 + s1) * 0.5f;
             bool split = (strand.SplitStart > 0f && mid < strand.SplitStart) || (strand.SplitEnd > 0f && mid > strand.Path.Length - strand.SplitEnd);

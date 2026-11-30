@@ -54,13 +54,10 @@ namespace InterchangeArchitect.Core.Design
                 float tightest = Tightest(samples[i]);
                 // A cubic only approximates its arc and the sampled radius is noisy, so the roles' least radii carry a margin; a
                 // two-way road's halves part on a reverse curve that a cubic follows least closely of all.
-                float least = piece.Role == Role.Mainline || piece.Role == Role.Trunk ? 140f : piece.Role == Role.Split ? 40f
-                    : piece.Role == Role.Street || piece.Role == Role.Path || piece.Role == Role.Track ? Modes.LeastRadius(piece.Class) * 0.75f
-                    : Standards.MinimumRadius(piece.Role) * 0.75f;
+                float least = LeastRadius(piece.Role, piece.Class, piece.Width);
                 // Ramps never carry bus lanes: buses leave the highway like everyone else.
                 if (Ramp(piece.Role) && (piece.Prefab ?? "").IndexOf("bus", System.StringComparison.OrdinalIgnoreCase) >= 0)
                     { Blame(i); Mark("a ramp at " + At(piece.Start) + " carries bus lanes"); };
-                least = math.max(least, piece.Width + 3f);
                 if (tightest < least) { Blame(i); Mark(string.Format(CultureInfo.InvariantCulture, "a {0} curve at {1} is {2:0} m radius (least {3:0} m)", piece.Role, At(piece.Start), tightest, least)); };
             }
 
@@ -308,6 +305,15 @@ namespace InterchangeArchitect.Core.Design
                 }
             }
             return false;
+        }
+
+        /// <summary>The tightest radius the rules accept on a piece of this kind (the smooth pass keeps clear of it too).</summary>
+        public static float LeastRadius(Role role, LegClass kind, float width)
+        {
+            float least = role == Role.Mainline || role == Role.Trunk ? 140f : role == Role.Split ? 40f
+                : role == Role.Street || role == Role.Path || role == Role.Track ? Modes.LeastRadius(kind) * 0.75f
+                : Standards.MinimumRadius(role) * 0.75f;
+            return math.max(least, width + 3f);
         }
 
         public static float3 Bezier(PlannedPiece piece, float t)

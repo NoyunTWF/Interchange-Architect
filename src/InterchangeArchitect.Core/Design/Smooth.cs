@@ -53,28 +53,40 @@ namespace InterchangeArchitect.Core.Design
         public static void Plan(Layout layout)
         {
             if (!On("plan")) return;
-            bool changed = false;
+            // Every road is judged against the others as laid, then all the smoothed ones take their new lines at once.
+            var reshaped = new List<(Strand Strand, Path Path)>();
             foreach (var strand in layout.Strands)
             {
                 if (!Eligible(strand.Role) || strand.StartNode == strand.EndNode) continue;
                 var path = strand.Path;
                 // A stretch whose straights came out longer or shorter moves everything past it along the road by as much.
+                var moves = new List<(float From, float By)>();
                 float shift = 0f;
                 foreach (var (from, to) in Stretches(layout, strand))
                 {
-                    var eased = Ease(path, from + shift, to + shift);
+                    var eased = Ease(path, from + shift, to + shift, RadiusFloor(strand));
                     if (eased == null) continue;
                     float longer = eased.Length - path.Length;
-                    if (math.abs(longer) > 1e-4f) Restation(layout, strand, to + shift, longer);
+                    if (math.abs(longer) > 1e-4f) moves.Add((to + shift, longer));
                     shift += longer;
                     path = eased;
                 }
                 if (path == strand.Path) continue;
-                Layout.Reshape(strand, path);
-                changed = true;
+                // Never closer to another road than it was laid, where the two are near: the layout kept its gaps on purpose.
+                if (layout.Crowds(strand, path, out string why)) { Note?.Invoke($"{strand.Role} {strand.Id}: closer to another road, {why}"); continue; }
+                foreach (var (from, by) in moves) Restation(layout, strand, from, by);
+                reshaped.Add((strand, path));
             }
-            if (changed) layout.Reindex();
+            foreach (var (strand, path) in reshaped) Layout.Reshape(strand, path);
+            if (reshaped.Count > 0) layout.Reindex();
         }
+
+        /// <summary>
+        /// The tightest a smoothed road may curve: the rules' least radius for it, with a tenth more for the cubic's following
+        /// and the rules' sampled radius.
+        /// </summary>
+        internal static float RadiusFloor(Strand strand) =>
+            Rules.LeastRadius(strand.Role, strand.Class, strand.Width) * 1.1f;
 
         /// <summary>Everything placed along a road from a station on moves along it by so much (its places on the plan stay).</summary>
         private static void Restation(Layout layout, Strand strand, float from, float by)
@@ -121,7 +133,7 @@ namespace InterchangeArchitect.Core.Design
         /// The path with its curvature eased between two stations, its pose at both kept; null when there is nothing to ease or
         /// it can't be put back.
         /// </summary>
-        internal static Path Ease(Path path, float a, float b)
+        internal static Path Ease(Path path, float a, float b, float floor = 0f)
         {
             float span = b - a;
             int count = math.max(3, (int)math.ceil(span / Step));
@@ -244,7 +256,8 @@ namespace InterchangeArchitect.Core.Design
             }
             if (!fits) { Note?.Invoke($"ease {a:0}-{b:0}: no fit ({runs.Count} straights, heading {last.x:0.0000} off, end {last.y:0.000} m off after {last.z + 1} steps)"); return null; }
             // Hardly tighter than the road was laid (with its ends and length kept, a spiral leaves the arc between a little
-            // tighter; the rules keep a quarter in hand under each role's least radius), and never far from where it was laid.
+            // tighter), never past the floor (the rules' least radius with a margin), and never far from where it was laid.
+            float allowed = math.max(tightest * 1.002f, math.min(tightest * MostTightening, floor > 0f ? 1f / floor : float.MaxValue));
             float along = a;
             for (int i = 0; i < count; i++)
             {
@@ -254,7 +267,7 @@ namespace InterchangeArchitect.Core.Design
                 for (float near = -10f; near <= 10f; near += 1f)
                     moved = math.min(moved, math.distance(middles[i], path.PointAt(math.clamp(along + lengths[i] * 0.5f + near, a, b))));
                 along += lengths[i];
-                if (math.abs(curvature[i]) <= tightest * MostTightening + 1e-6f && moved <= MostShift) continue;
+                if (math.abs(curvature[i]) <= allowed + 1e-7f && moved <= MostShift) continue;
                 Note?.Invoke($"ease {a:0}-{b:0}: " + (moved > MostShift ? $"moved {moved:0.0} m" : $"tighter {1f / math.abs(curvature[i]):0} m < {1f / tightest:0} m"));
                 return null;
             }

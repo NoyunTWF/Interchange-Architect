@@ -345,6 +345,43 @@ namespace InterchangeArchitect.Core.Design
             strand.Points = path.Sample(Step, out strand.Stations);
         }
 
+        /// <summary>
+        /// Whether a new line for a road comes closer to another road than its old line did where the two run side by side
+        /// (edge to edge under 1.5 m, not crossing: a road passing over another is a crossing, whatever the gap in plan); the
+        /// index must still hold the old lines.
+        /// </summary>
+        internal bool Crowds(Strand strand, Path path, out string why)
+        {
+            const float near = 1.5f;
+            var found = new List<(int Strand, int Segment)>();
+            int closest = -1;
+            float Gap(float2 point)
+            {
+                found.Clear();
+                index.Within(point, near + strand.HalfWidth + 20f, found);
+                float gap = float.MaxValue;
+                foreach (var (other, segment) in found)
+                {
+                    if (other == strand.Id) continue;
+                    var road = Strands[other];
+                    float distance = Plan.DistanceToSegment(point, road.Points[segment], road.Points[segment + 1], out _) - road.HalfWidth - strand.HalfWidth;
+                    if (distance < gap) { gap = distance; closest = other; }
+                }
+                return gap;
+            }
+            var points = path.Sample(Step, out var stations);
+            why = null;
+            for (int k = 0; k < points.Length; k++)
+            {
+                float gap = Gap(points[k]);
+                if (gap >= near) continue;
+                int other = closest;
+                float was = Gap(strand.Path.PointAt(stations[k] * strand.Path.Length / path.Length));
+                if (was >= 0f && gap < was - 0.1f) { why = $"{gap:0.0} m from {Strands[other].Role} {other} at {stations[k]:0} of {path.Length:0}, laid {was:0.0} m"; return true; }
+            }
+            return false;
+        }
+
         /// <summary>The spatial index and the cut cache rebuilt from the roads as they are now.</summary>
         public void Reindex()
         {

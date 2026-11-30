@@ -47,12 +47,6 @@ namespace InterchangeArchitect.Core.Design
             public Path Path;
         }
 
-        /// <summary>
-        /// A swung leg first runs straight on its own line for the piece the game merges into the city's road, so the merged
-        /// edge stays one straight road (no sideways jog where the rebuilt road meets the interchange's); none when planning rough.
-        /// </summary>
-        private float CityLead => Request.Rough || Request.BentStart || !global::InterchangeArchitect.Core.Design.Smooth.On("lead") ? 0f : global::InterchangeArchitect.Core.Design.Smooth.CityPiece;
-
         /// <summary>Swings the highway legs onto the best frame, when they aren't on a clean one already.</summary>
         private void Realign()
         {
@@ -212,9 +206,8 @@ namespace InterchangeArchitect.Core.Design
             float t = Plan.Cross(centre - mouth, outward) / denominator, s = Plan.Cross(centre - mouth, heading) / denominator;
             if (t <= 0f || s <= 0f) return Reverse(fit, mouth, heading, centre, outward, design, least);
             float tangent = math.tan(math.abs(turn) * 0.5f);
-            // The arc as wide as the road's own radius, as the corner's room allows, never tighter than a main line may be; after
-            // the city piece, which runs straight on the road's own line (the game merges it into the road, Smooth.CityPiece).
-            float radius = math.min(design, math.min(t - CityLead, s * 0.6f) / tangent);
+            // The arc as wide as the road's own radius, as the corner's room allows, never tighter than a main line may be.
+            float radius = math.min(design, math.min(t, s * 0.6f) / tangent);
             if (radius < least || s - radius * tangent < MinimumReach) return Reverse(fit, mouth, heading, centre, outward, design, least);
             float reachArc = s - radius * tangent;
             fit.Core = centre + outward * reachArc;
@@ -234,8 +227,6 @@ namespace InterchangeArchitect.Core.Design
         private Fit Reverse(Fit fit, float2 mouth, float2 heading, float2 centre, float2 outward, float design, float least)
         {
             float radius = math.max(least, design * 0.5f);
-            // After the city piece, straight on the road's own line (Smooth.CityPiece).
-            mouth += heading * CityLead;
             float most = math.dot(mouth - centre, outward), start = Plan.Angle(heading), end = Plan.Angle(-outward);
             float expected = Plan.Wrap(end - start);
             // A reverse curve of two arcs shifts sideways by s over sqrt(s (4R − s)) at least.
@@ -257,7 +248,7 @@ namespace InterchangeArchitect.Core.Design
                     fit.Radius = radius;
                     fit.Core = core;
                     fit.Bend = turning;
-                    fit.Room = length + reach + CityLead;
+                    fit.Room = length + reach;
                     return fit;
                 }
             }
@@ -265,14 +256,13 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>The chosen fit's middle line, from the leg's open end onto the frame.</summary>
-        private static Path Build(Leg leg, Fit fit, float2 heading, float lead)
+        private static Path Build(Leg leg, Fit fit, float2 heading)
         {
             float start = Plan.Angle(leg.Heading);
             switch (fit.Kind)
             {
                 case FitKind.Arc: return Path.From(leg.Mouth, start).Line(fit.Line).Arc(math.sign(fit.Turn) / fit.Radius, fit.Radius * math.abs(fit.Turn));
-                case FitKind.Reverse:
-                    return Path.From(leg.Mouth, start).Line(lead).Then(Path.Csc(leg.Mouth + leg.Heading * lead, start, fit.Core, Plan.Angle(heading), fit.First * fit.Radius, fit.Second * fit.Radius));
+                case FitKind.Reverse: return Path.Csc(leg.Mouth, start, fit.Core, Plan.Angle(heading), fit.First * fit.Radius, fit.Second * fit.Radius);
                 default: return null;
             }
         }
@@ -316,7 +306,7 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private void Swing(Leg leg, Fit fit, float2 heading, Dictionary<Carriageway, float> offsets)
         {
-            fit.Path = Build(leg, fit, heading, CityLead);
+            fit.Path = Build(leg, fit, heading);
             if (fit.Path == null && math.abs(offsets[leg.In] - offsets[leg.Out]) < 0.05f && OnLine(leg, offsets)) return;
             leg.Realigned = true;
             leg.Mouth = fit.Core;
@@ -329,11 +319,7 @@ namespace InterchangeArchitect.Core.Design
                 float wanted = offsets[carriage] * math.sign(offset);
                 Path inbound = null;
                 if (math.abs(wanted - offset) > 0.05f)
-                {
-                    float2 along = Plan.Direction(Plan.Angle(leg.OpenHeading));
-                    var curve = Smooth(carriage.Node + along * CityLead, Plan.Angle(leg.OpenHeading), fit.Core + coreRight * wanted, Plan.Angle(heading), fit.Radius == float.PositiveInfinity ? Standards.MainlineRadius : fit.Radius, Standards.MinimumRadius(Role.Mainline) * 0.5f);
-                    if (curve != null) inbound = Path.From(carriage.Node, Plan.Angle(leg.OpenHeading)).Line(CityLead).Then(curve);
-                }
+                    inbound = Smooth(carriage.Node, Plan.Angle(leg.OpenHeading), fit.Core + coreRight * wanted, Plan.Angle(heading), fit.Radius == float.PositiveInfinity ? Standards.MainlineRadius : fit.Radius, Standards.MinimumRadius(Role.Mainline) * 0.5f);
                 if (inbound == null)
                 {
                     inbound = Path.From(carriage.Node, Plan.Angle(leg.OpenHeading));
