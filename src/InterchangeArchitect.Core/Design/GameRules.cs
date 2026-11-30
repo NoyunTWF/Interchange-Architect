@@ -6,7 +6,7 @@ using Unity.Mathematics;
 namespace InterchangeArchitect.Core.Design
 {
     /// <summary>What the game says when it refuses a piece: the names of its own error icons, plus the join it makes silently.</summary>
-    internal enum GameError { InvalidShape, NotEnoughClearance, OverlapExisting, SteepSlope, TightCurve, JoinedAtGrade, ElevationRange }
+    internal enum GameError { InvalidShape, NotEnoughClearance, OverlapExisting, SteepSlope, TightCurve, JoinedAtGrade }
 
     /// <summary>One piece the game would refuse, where, and why in plain words.</summary>
     internal readonly struct GameRefusal
@@ -66,8 +66,8 @@ namespace InterchangeArchitect.Core.Design
     ///   clear over a 12 m road); the 16 m cap under a 3-lane deck was refused hanging 8.9 m over a road, while the 8 m caps of
     ///   1-2 lane decks built over roads 8.2-9.2 m below: OverlapExisting.
     /// - SteepSlope over 20 % (30 % for an alley); TightCurve under 35 m radius for a train track (30 m refused, 40 m built);
-    ///   a road folds tighter than half its width and half a metre; an end past the prefab's ±50 m (±100 m for Road Builder's)
-    ///   from the ground is cut back (ElevationRange, the prefabs' range, not measured).
+    ///   a road folds tighter than half its width and half a metre. (The prefabs' elevation range isn't checked: the game
+    ///   cuts the height back rather than refusing, and the plan doesn't carry each prefab's own range.)
     /// </summary>
     internal static class GameRules
     {
@@ -639,7 +639,7 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
-        // ── slope, curves, heights ──
+        // ── slope and curves ──
 
         private static void Limits(List<PlannedPiece> pieces, Track[] tracks, List<GameRefusal> found)
         {
@@ -660,10 +660,6 @@ namespace InterchangeArchitect.Core.Design
                 else if (tightest < Rules.Width(piece) * 0.5f + 0.5f)
                     found.Add(new GameRefusal(GameError.InvalidShape, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
                         "a {0} curves at {1:0.0} m radius, tighter than half its width: its inner edge folds", piece.Role, tightest)));
-                float range = (piece.Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase) || Modes.FamilyOf(piece.Class) != Family.Motor || (piece.Prefab ?? "").IndexOf(" Road", System.StringComparison.OrdinalIgnoreCase) >= 0 ? 50f : 100f;
-                if (math.max(math.abs(piece.StartElevation), math.abs(piece.EndElevation)) > range)
-                    found.Add(new GameRefusal(GameError.ElevationRange, piece.Start, i, -1, string.Format(CultureInfo.InvariantCulture,
-                        "an end {0:0} m from the ground, past the road's ±{1:0} m: the game cuts it back", math.max(math.abs(piece.StartElevation), math.abs(piece.EndElevation)), range)));
             }
         }
     }
