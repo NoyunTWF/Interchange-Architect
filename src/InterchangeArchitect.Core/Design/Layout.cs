@@ -77,6 +77,9 @@ namespace InterchangeArchitect.Core.Design
         public float[] Stations, Heights, Original;
         public bool[] Bridge;
 
+        // Shared approaches have a one-lane nose and can carry the full city road at the other end.
+        public bool WidthFollowsLanes;
+        public float WidthAt(float station) => WidthFollowsLanes ? Standards.OneWayWidth(LanesAt(station)) : Width;
         public float HalfWidth => Width * 0.5f;
 
         public int LanesAt(float station)
@@ -184,6 +187,8 @@ namespace InterchangeArchitect.Core.Design
         public int Movement = -1;
         public Anchor Start, End;
         public float Radius;
+        public float MinimumRadius;
+        public bool ContinuousTurn;
 
         /// <summary>Lanes the ramp carries (0: one, as the grammar's ramps).</summary>
         public int Lanes;
@@ -235,7 +240,11 @@ namespace InterchangeArchitect.Core.Design
         private const float StationStep = 12f;
 
         public readonly Site Site;
+        public float ExtraDeckGap;
+        public float PillarMargin;
         public bool SpaceStreetPillars;
+        public bool WiderApproaches;
+        public bool GradeCollectorApproaches;
         public readonly Standards Standards;
         public readonly List<LayoutNode> Nodes = new List<LayoutNode>();
         public readonly List<Strand> Strands = new List<Strand>();
@@ -359,7 +368,24 @@ namespace InterchangeArchitect.Core.Design
             strand.Points = path.Sample(Step, out strand.Stations);
         }
 
-        /// <summary>Why a road's line (sampled) leaves the area or runs through a building or water; null when it doesn't.</summary>
+        internal string AlongExistingRoad(float2[] points, float halfWidth)
+        {
+            // Fixed roads (existing ones nearby) may only be crossed, and squarely enough.
+            foreach (var road in fixedRoads)
+                for (int i = 0; i + 1 < points.Length; i += 1)
+                    for (int j = 0; j + 1 < road.Points.Length; j++)
+                    {
+                        float distance = Plan.DistanceToSegment(points[i], road.Points[j], road.Points[j + 1], out _);
+                        if (distance > halfWidth + road.HalfWidth + 1f) continue;
+                        bool crossing = false;
+                        for (int k = math.max(0, i - 3); k < math.min(points.Length - 1, i + 3); k++)
+                            if (Plan.Intersect(points[k], points[k + 1], road.Points[j], road.Points[j + 1], out _, out _)) crossing = true;
+                        if (!crossing) return "it would run along an existing road";
+                    }
+            return null;
+        }
+
+        /// <summary>Why a sampled road leaves the area or runs through a building or water.</summary>
         internal string Outside(float2[] points)
         {
             int count = points.Length;
@@ -626,7 +652,7 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         public static float LoopLeadRadius(float loopRadius) => math.max(2f * loopRadius, 70f);
 
-        private List<Pose> Poses(Anchor anchor, bool start, float clearHalfWidth, bool loop, float loopRadius = 0f)
+        private List<Pose> Poses(Anchor anchor, bool start, float clearHalfWidth, bool loop, float loopRadius, bool shortTaper)
         {
             var poses = new List<Pose>();
             switch (anchor.Kind)
@@ -718,7 +744,7 @@ namespace InterchangeArchitect.Core.Design
                             Point = exit ? lead.EndPoint : lead.StartPoint, Angle = exit ? lead.EndAngle : lead.StartAngle,
                         });
                         // A tight site's ramps may also leave and join on a loop's short straight (a city interchange's taper).
-                        if (Site.Tight && !loop && !anchor.Parallel && float.IsNaN(anchor.LeadFrom) && anchor.LeadSide < 0f)
+                        if (shortTaper && Site.Tight && !loop && !anchor.Parallel && float.IsNaN(anchor.LeadFrom) && anchor.LeadSide < 0f)
                         {
                             var straight = StraightLead(point, heading, exit, clear, out float shortExempt);
                             poses.Add(new Pose
@@ -783,21 +809,33 @@ namespace InterchangeArchitect.Core.Design
             public int Start, End;
             public float Radius;
             public int Kind;
+            public Path Curve;
         }
 
         /// <summary>Places a ramp; false (with <see cref="Failure"/> set) when no candidate passes.</summary>
         public Strand Place(RampSpec spec)
         {
+            var placed = Place(spec, spec.Radius);
+            if (placed != null || !WiderApproaches || spec.MinimumRadius <= 0f || spec.Radius >= 1.5f * spec.MinimumRadius) return placed;
+            // A wider arc can carry a shared approach past the neighbouring carriageway before it merges.
+            Failure = null;
+            return Place(spec, 1.5f * spec.MinimumRadius);
+        }
+
+        private Strand Place(RampSpec spec, float radius)
+        {
             int lanes = math.max(1, spec.Lanes);
             float halfWidth = Standards.OneWayWidth(lanes) * 0.5f;
             bool loop = spec.Form == RampForm.Loop;
-            var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius);
-            var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius);
+            var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
+            var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
             if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
             float minimum = Standards.MinimumRadius(spec.Role);
             // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit).
-            var radii = Site.Tight ? new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f), minimum * 0.8f }
-                : new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f) };
+            var radii = Site.Tight ? new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f), minimum * 0.8f }
+                : new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f) };
+            if (spec.MinimumRadius > 0f)
+                for (int r = 0; r < radii.Length; r++) radii[r] = math.max(spec.MinimumRadius, radii[r]);
             var candidates = new List<Candidate>();
             for (int s = 0; s < starts.Count; s++)
                 for (int e = 0; e < ends.Count; e++)
@@ -809,6 +847,22 @@ namespace InterchangeArchitect.Core.Design
                     // half of one between a highway and a crossroad terminal.
                     float expected = Plan.Wrap(b.Angle - a.Angle);
                     if (loop && expected > 0f) expected -= 2f * math.PI;
+                    if (spec.ContinuousTurn)
+                    {
+                        foreach (float ratio in new[] { 1f, 0.6f, 1.6f })
+                        {
+                            var curve = Path.Biarc(a.Point, a.Angle, b.Point, b.Angle, ratio);
+                            if (curve == null || curve.MinimumRadius < spec.MinimumRadius || math.abs(curve.Turn - expected) > 0.02f) continue;
+                            float bend = 0f;
+                            foreach (var segment in curve.Segments) bend += math.abs(segment.Length * segment.Curvature);
+                            if (bend > math.abs(expected) + spec.ExtraTurn) continue;
+                            float length = curve.Length + a.LeadPath.Length + b.LeadPath.Length;
+                            if (spec.MostLength > 0f && length > spec.MostLength) continue;
+                            float cost = length + ReverseCost * (bend - math.abs(expected));
+                            candidates.Add(new Candidate { Cost = cost, Start = s, End = e, Radius = curve.MinimumRadius, Kind = AllKinds.Length, Curve = curve });
+                        }
+                        continue;
+                    }
                     for (int r = 0; r < radii.Length; r++)
                         for (int kind = 0; kind < AllKinds.Length; kind++)
                         {
@@ -851,8 +905,12 @@ namespace InterchangeArchitect.Core.Design
                 checkedCount++;
                 var a = starts[candidate.Start];
                 var b = ends[candidate.End];
-                var (s0, s1) = AllKinds[candidate.Kind];
-                var csc = Path.Csc(a.Point, a.Angle, b.Point, b.Angle, s0 * candidate.Radius, s1 * candidate.Radius);
+                var csc = candidate.Curve;
+                if (csc == null)
+                {
+                    var (s0, s1) = AllKinds[candidate.Kind];
+                    csc = Path.Csc(a.Point, a.Angle, b.Point, b.Angle, s0 * candidate.Radius, s1 * candidate.Radius);
+                }
                 if (csc == null) continue;
                 var path = Path.From(a.NodePoint, a.LeadPath.StartAngle).Then(a.LeadPath).Then(csc).Then(b.LeadPath);
                 string why = Check(path, halfWidth, spec, a, b, out int crossings);
@@ -1005,7 +1063,7 @@ namespace InterchangeArchitect.Core.Design
             // Room to climb from each end: past its lead (no piece ends there) and a piece, then the climb itself.
             float piece = Standards.MinimumPiece(2f * halfWidth) + Step;
             string why = Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings,
-                spec.Climb > 0f ? start.Lead + piece + spec.Climb : 0f, spec.Climb > 0f ? end.Lead + piece + spec.Climb : 0f);
+                spec.Climb > 0f ? start.Lead + piece + spec.Climb : 0f, spec.Climb > 0f ? end.Lead + piece + spec.Climb : 0f, spec.Role == Role.Direct || spec.Role == Role.SemiDirect);
             if (why == null && spec.ClearOfLoops && loopCrossings > 0) return "it would cross a loop";
             return why;
         }
@@ -1015,7 +1073,7 @@ namespace InterchangeArchitect.Core.Design
         /// Within the leads at either end it may lie beside the roads sharing its nodes (or hosting them).
         /// </summary>
         public string Clear(Path path, float halfWidth, int startNode, int startHost, float startLead, int endNode, int endHost, float endLead, out int crossings,
-            float climbStart = 0f, float climbEnd = 0f)
+            float climbStart = 0f, float climbEnd = 0f, bool turningRamp = false)
         {
             Site.Request.LargeSearch?.Cancellation.ThrowIfCancellationRequested();
             crossings = 0;
@@ -1050,7 +1108,8 @@ namespace InterchangeArchitect.Core.Design
                     if (Plan.Intersect(points[i], points[i + 1], b0, b1, out float along, out _))
                     {
                         float sine = math.abs(Plan.Cross(math.normalizesafe(points[i + 1] - points[i]), math.normalizesafe(b1 - b0)));
-                        if (sine < math.sin(math.radians(Standards.MinimumCrossingDegrees))) return "it would cross " + Words(strand.Role) + " too shallowly";
+                        float minimumDegrees = GradeCollectorApproaches && turningRamp && (strand.Role == Role.Direct || strand.Role == Role.SemiDirect) ? 45f : Standards.MinimumCrossingDegrees;
+                        if (sine < math.sin(math.radians(minimumDegrees))) return "it would cross " + Words(strand.Role) + " too shallowly";
                         float station = math.lerp(stations[i], stations[i + 1], along);
                         crossingsAt.Add((station, (halfWidth + strand.HalfWidth + 1f) / sine + Step));
                         if (strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Collector && strand.Role != Role.Split) rampCrossings++;
@@ -1067,18 +1126,8 @@ namespace InterchangeArchitect.Core.Design
                 }
                 if (isClose) { close.Add(i); closeRole.Add(role); }
             }
-            // Fixed roads (existing ones nearby) may only be crossed, and squarely enough.
-            foreach (var road in fixedRoads)
-                for (int i = 0; i + 1 < count; i += 1)
-                    for (int j = 0; j + 1 < road.Points.Length; j++)
-                    {
-                        float distance = Plan.DistanceToSegment(points[i], road.Points[j], road.Points[j + 1], out _);
-                        if (distance > halfWidth + road.HalfWidth + 1f) continue;
-                        bool crossing = false;
-                        for (int k = math.max(0, i - 3); k < math.min(count - 1, i + 3); k++)
-                            if (Plan.Intersect(points[k], points[k + 1], road.Points[j], road.Points[j + 1], out _, out _)) crossing = true;
-                        if (!crossing) return "it would run along an existing road";
-                    }
+            string existingRoad = AlongExistingRoad(points, halfWidth);
+            if (existingRoad != null) return existingRoad;
             foreach (int i in close)
             {
                 bool explained = false;

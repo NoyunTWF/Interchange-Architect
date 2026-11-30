@@ -1,11 +1,12 @@
 // Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
 using System.Collections.Generic;
+using System.Threading;
 using Unity.Mathematics;
 
 namespace InterchangeArchitect.Core.Design
 {
     /// <summary>How a fan's left turns are made: tight flyovers, wide sweeping ones, or loops where a loop's turn fits.</summary>
-    internal enum FanStyle { None, Tight, Sweep, Loops }
+    internal enum FanStyle { None, Tight, Sweep, Loops, Shared }
 
     internal static partial class Network
     {
@@ -17,6 +18,41 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>Hosts tried at each end of a fan's ramp before it is left out.</summary>
         private const int FanHosts = 4;
+
+        // Keep a connected fan when an extra local turn would put its approach too close to another ramp.
+        private static InterchangePlan FitDirectionalFans(Site site, Core core, Weights weights, CancellationToken cancel, int possibleMovements)
+        {
+            InterchangePlan Fit(int turnLimit, bool keepHosts) => Build(site, core, new Variant
+            {
+                Core = core.Solved[0], Style = FanStyle.Shared, FanTurnLimit = turnLimit, KeepFanHosts = keepHosts,
+            }, weights, cancel, out _);
+
+            var approaches = Fit(0, false);
+            bool keepHosts = false;
+            if (!CompleteWideSite(site, approaches))
+            {
+                // Switching the highway one branch joins can leave too little climb for its opposite carriageway.
+                foreach (int limit in new[] { int.MaxValue, 0 })
+                {
+                    var fixedHosts = Fit(limit, true);
+                    if (fixedHosts == null || !BetterWideSite(fixedHosts, approaches)) continue;
+                    approaches = fixedHosts;
+                    keepHosts = true;
+                    if (CompleteWideSite(site, approaches)) break;
+                }
+            }
+            var best = approaches != null && BetterWideSite(approaches, core.Shared) ? approaches : core.Shared;
+            if (!CompleteWideSite(site, approaches)) return best;
+            // A single flyover can give several roads a new turn. Add more only while every end remains connected.
+            foreach (int limit in new[] { 1, 2, 4 })
+            {
+                if (best.Movements.Count == possibleMovements) break;
+                var extra = Fit(limit, keepHosts);
+                if (!CompleteWideSite(site, extra) || extra.Movements.Count <= best.Movements.Count) break;
+                best = extra;
+            }
+            return best;
+        }
 
         /// <summary>
         /// Highway legs the core interchange doesn't take (a fifth or sixth leg) each get a fan. Its inbound road runs on as the
@@ -90,9 +126,9 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>
-        /// More highway legs than one interchange joins within five levels: the two with the most room round them get ramps of
+        /// When more approaches meet than can have individual fans, the two with the most room round them get ramps of
         /// their own (a whole highway crossing the core when two face each other), one more highway may carry straight on
-        /// through it (the straightest pair; every level over five would be another), and the rest are left as they are.
+        /// through it (the straightest pair), and the rest are left as they are.
         /// </summary>
         private static void Crowd(Site site, Attempt attempt, HashSet<Leg> used)
         {
@@ -110,6 +146,58 @@ namespace InterchangeArchitect.Core.Design
                     if (a.Index < b.Index && math.dot(a.Heading, b.Heading) < straightest) { straightest = math.dot(a.Heading, b.Heading); keepA = a; keepB = b; }
             foreach (var leg in attempt.Passing)
                 if (leg != keepA && leg != keepB) { used.Add(leg); attempt.Left[leg] = Crowded(site); }
+        }
+
+        /// <summary>
+        /// A way between two highway legs that turns back more than this is left out: the two leave the area side by side, and
+        /// a ramp between them would double back on itself (TevBenji: leave out what makes no sense, with the reason).
+        /// </summary>
+        private const float TurnBackDegrees = 150f;
+
+        /// <summary>
+        /// Every way between two joined highway legs that the roads placed don't serve yet gets a ramp of its own (right turns
+        /// first, then left turns), from a road carrying only the first leg's traffic to one carrying only traffic to the
+        /// other: the ways between legs that share an approach, and anything the core's ramps can't take. A way that turns
+        /// back on itself is left out with its reason, as is a ramp that doesn't fit.
+        /// </summary>
+        private static void Fill(Site site, Attempt attempt, Dictionary<(int, int), string> dropped, Dictionary<(int, int), int> retries, FanStyle style, int remaining)
+        {
+            if (remaining == 0) return;
+            var layout = attempt.Layout;
+            var joined = new List<Leg>();
+            foreach (var leg in site.Legs)
+                if (leg.Class == LegClass.Highway && !leg.KeptTwoWay && (RoadIn(layout, leg) != null || RoadOut(layout, leg) != null)) joined.Add(leg);
+            var movements = new List<(float Turn, Leg From, Leg To)>();
+            foreach (var from in joined)
+                foreach (var to in joined)
+                    if (from != to) movements.Add((Grammar.Turn(from, to), from, to));
+            movements.Sort((a, b) => a.Turn != b.Turn ? a.Turn.CompareTo(b.Turn) : a.From.Index != b.From.Index ? a.From.Index.CompareTo(b.From.Index) : a.To.Index.CompareTo(b.To.Index));
+            var fill = style == FanStyle.Shared ? (site.DirectionalFans ? FanStyle.Sweep : FanStyle.Loops) : style;
+            foreach (var (turn, from, to) in movements)
+            {
+                if (attempt.Explained.Contains((from.In.End, to.In.End)) || Reaches(layout, from, to)) continue;
+                string words = "from the highway from the " + Compass(site, from) + " to the highway to the " + Compass(site, to);
+                if (math.abs(turn) > TurnBackDegrees)
+                {
+                    attempt.SharedReasons[(from.In.End, to.In.End)] = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "A ramp between these neighbouring approaches would turn back {0:0}°, nearly a U-turn.", math.abs(turn));
+                    continue;
+                }
+                Note("fill " + words);
+                // Fewer options than a fan's own ramps: many-highway sites ask this for every way the shared approaches miss.
+                bool needsInbound = RoadIn(layout, from) == null, needsOutbound = RoadOut(layout, to) == null;
+                Strand ramp = dropped.TryGetValue((from.In.End, to.In.End), out string why) ? null :
+                    FanRamp(site, attempt, from, to, fill, Tries(retries, from, to), out why, 6);
+                if (ramp != null && (needsInbound || needsOutbound))
+                {
+                    ramp.WidthFollowsLanes = true;
+                    if (needsInbound) attempt.HalfLeft.RemoveAll(half => half.Leg == from && half.End == from.In.End);
+                    if (needsOutbound) attempt.HalfLeft.RemoveAll(half => half.Leg == to && half.End == to.Out.End);
+                }
+                if (ramp == null)
+                    attempt.SharedReasons[(from.In.End, to.In.End)] = Sentence(why ?? "its ramp doesn't fit beside the others");
+                else if (--remaining == 0) return;
+            }
         }
 
         /// <summary>
@@ -165,13 +253,14 @@ namespace InterchangeArchitect.Core.Design
         /// off a road carrying only its traffic; into the other's open end when its outbound road isn't placed yet (an outbound
         /// spine), or onto a road carrying traffic only to it.
         /// </summary>
-        private static Strand FanRamp(Site site, Attempt attempt, Leg from, Leg to, FanStyle style, int retry, out string why)
+        private static Strand FanRamp(Site site, Attempt attempt, Leg from, Leg to, FanStyle style, int retry, out string why, int most = 12)
         {
             why = null;
             var layout = attempt.Layout;
             var standards = layout.Standards;
             float turn = Grammar.Turn(from, to);
-            bool spineIn = OpenEndNode(layout, from.In.End) < 0, spineOut = OpenEndNode(layout, to.Out.End) < 0;
+            bool spineIn = site.DirectionalFans ? RoadIn(layout, from) == null : OpenEndNode(layout, from.In.End) < 0;
+            bool spineOut = site.DirectionalFans ? RoadOut(layout, to) == null : OpenEndNode(layout, to.Out.End) < 0;
             bool spine = spineIn || spineOut;
             var form = turn <= 0f ? RampForm.Direct : style == FanStyle.Sweep ? RampForm.Sweep
                 : style == FanStyle.Loops && !spine && turn >= 45f && turn <= 165f ? RampForm.Loop : RampForm.SemiDirect;
@@ -196,7 +285,7 @@ namespace InterchangeArchitect.Core.Design
                     if (s >= starts.Count || e >= ends.Count || s >= FanHosts || e >= FanHosts) continue;
                     foreach (var f in forms) options.Add((f, s, e));
                 }
-            for (int k = 0; k < options.Count && k < 12; k++)
+            for (int k = 0; k < options.Count && k < most; k++)
             {
                 var (f, s, e) = options[(k + retry) % options.Count];
                 var role = f == RampForm.Loop ? Role.Loop : f == RampForm.Direct ? Role.Direct : Role.SemiDirect;
@@ -204,6 +293,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     Name = name, Form = f, Role = role, Radius = standards.Radius(role) * (f == RampForm.Sweep ? Grammar.SweepScale : 1f),
                     // Turned down before: weigh crossings more and look further, so it finds a way over fewer roads.
+                    MinimumRadius = spine && site.DirectionalFans ? Standards.LeadRadius * (1f + 0.15f * retry) : 0f,
                     Lanes = lanes, CrossingCost = FanCrossingCost * (1 + retry), Candidates = 4 + 4 * retry, Start = starts[s], End = ends[e],
                     // It starts and ends low: room to climb a level at 1.5 times its grade before it crosses anything.
                     Climb = Standards.CrossingGap / (standards.Grade(role) * 1.5f),
