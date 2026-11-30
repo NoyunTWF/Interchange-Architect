@@ -743,9 +743,8 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>
-        /// Where a two-way road's split may break: past the turn from one bend of its reverse curve into the other, where its
-        /// deck has parted from the other half's (1 m clear) with a piece's room to spare before the split ends; NaN when there
-        /// is no such place.
+        /// Where a two-way road's split may break: the first place its deck has parted from the other half's (1 m clear), with a
+        /// piece's room to spare either side; NaN when there is no such place.
         /// </summary>
         public static float SplitBreak(Layout layout, Strand strand, bool start)
         {
@@ -761,22 +760,15 @@ namespace InterchangeArchitect.Core.Design
                 if (candidate.SplitStart > 0f && candidate.StartNode == node) { other = candidate; otherStarts = true; }
                 else if (candidate.SplitEnd > 0f && candidate.EndNode == node) { other = candidate; otherStarts = false; }
             }
-            if (other == null) return float.NaN;
-            // The bend turns into the other where the heading stops moving away from the road's own line.
-            float first = start ? strand.Path.AngleAt(0.01f) : strand.Path.AngleAt(length - 0.01f), inflection = float.NaN, widest = 0f;
-            for (float along = 2f; along < split; along += 2f)
-            {
-                float swing = math.abs(Plan.Wrap((start ? strand.Path.AngleAt(along) : strand.Path.AngleAt(length - along)) - first));
-                if (swing > widest) { widest = swing; inflection = along; }
-            }
-            if (float.IsNaN(inflection)) return float.NaN;
+            if (other == null) { Smooth.Note?.Invoke($"split {strand.Id}: no other half"); return float.NaN; }
             float room = Standards.MinimumPiece(strand.Width);
-            for (float along = inflection; along < split - room; along += 1f)
+            for (float along = room; along < split - room; along += 1f)
             {
                 float2 here = strand.Path.PointAt(start ? along : length - along);
                 float2 there = other.Path.PointAt(otherStarts ? along : other.Path.Length - along);
-                if (along > room && math.distance(here, there) >= strand.HalfWidth + other.HalfWidth + 1f) return start ? along : length - along;
+                if (math.distance(here, there) >= strand.HalfWidth + other.HalfWidth + 1f) return start ? along : length - along;
             }
+            Smooth.Note?.Invoke($"split {strand.Id}: never parted (split {split:0}, widths {strand.Width:0}/{other.Width:0})");
             return float.NaN;
         }
 
