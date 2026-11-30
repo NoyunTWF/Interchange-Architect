@@ -398,9 +398,26 @@ namespace InterchangeArchitect.Core
         public InterchangePlan Best;
         public LargeSiteSearch(CancellationToken cancellation) { Cancellation = cancellation; }
 
-        public void Remember(InterchangePlan plan)
+        public void Remember(InterchangePlan plan, PlanRequest request = null)
         {
-            if (plan.Buildable) Best = Best == null ? plan : Planner.Keep(Best, plan);
+            if (plan == null || !plan.Buildable || !Better(plan, Best)) return;
+            if (request != null)
+            {
+                plan.SiteLine = Design.SiteLine.Describe(request);
+                plan.SummaryLine = Search.Summary(Planner.Count(request.Ends.Length, "open end"), plan);
+                plan.Size = request.Size;
+                plan.Tight = request.Tight;
+                plan.Rebuilt = request.Rebuilt;
+            }
+            Best = plan;
+        }
+
+        internal static bool Better(InterchangePlan candidate, InterchangePlan current)
+        {
+            if (current == null || !current.Buildable) return true;
+            if (candidate.Unconnected.Count != current.Unconnected.Count) return candidate.Unconnected.Count < current.Unconnected.Count;
+            if (candidate.Movements.Count != current.Movements.Count) return candidate.Movements.Count > current.Movements.Count;
+            return Planner.Shortfall(candidate) < Planner.Shortfall(current);
         }
     }
 
@@ -419,7 +436,7 @@ namespace InterchangeArchitect.Core
             try
             {
                 var plan = PlanSite(limited, deadline.Token);
-                var best = search.Best == null ? plan : Keep(plan, search.Best);
+                var best = search.Best != null && LargeSiteSearch.Better(search.Best, plan) ? search.Best : plan;
                 if (best != plan)
                 {
                     best.Milliseconds = plan.Milliseconds;
@@ -481,7 +498,7 @@ namespace InterchangeArchitect.Core
             return plan;
         }
 
-        internal static InterchangePlan Keep(InterchangePlan best, InterchangePlan other) => Shortfall(other) < Shortfall(best) ? other : best;
+        private static InterchangePlan Keep(InterchangePlan best, InterchangePlan other) => Shortfall(other) < Shortfall(best) ? other : best;
 
         private static InterchangePlan Tight(InterchangePlan plan, float size)
         {

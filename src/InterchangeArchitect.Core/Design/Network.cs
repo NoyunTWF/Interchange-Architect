@@ -223,6 +223,7 @@ namespace InterchangeArchitect.Core.Design
                 tried++;
                 clock.Restart();
                 var built = Build(site, core, variant, weights, cancel, out string why);
+                site.Request.LargeSearch?.Remember(built, site.Request);
                 Note($"network round {tried}: {clock.ElapsedMilliseconds} ms, {(built == null ? why : built.Label + " " + built.Score)}");
                 if (built == null) { failure = failure ?? why; continue; }
                 // Hubs are all built and compared; the grammar's designs come best first already.
@@ -244,6 +245,7 @@ namespace InterchangeArchitect.Core.Design
             for (int i = 0; none && core != null && i < core.Solved.Count && i < 6; i++)
             {
                 var alone = Build(site, core, new Variant { Core = core.Solved[i], CoreOnly = true }, weights, cancel, out string coreOnly);
+                site.Request.LargeSearch?.Remember(alone, site.Request);
                 failure = failure ?? coreOnly;
                 if (alone != null) { best = alone; none = false; }
             }
@@ -386,15 +388,10 @@ namespace InterchangeArchitect.Core.Design
                     {
                         foreach (var leg in site.Legs)
                             if (!valid[i].Legs.Contains(leg)) Unconnected(site, built, leg, "no checked connection to this interchange was found");
-                        built.SiteLine = SiteLine.Describe(site.Request);
-                        built.SummaryLine = Search.Summary(Planner.Count(site.Request.Ends.Length, "open end"), built);
                         built.Reason = "The highway interchange fits. The remaining connections could not all be made.";
-                        built.Size = site.Request.Size;
-                        built.Tight = site.Request.Tight;
-                        built.Rebuilt = site.Request.Rebuilt;
                         built.Metrics["interchange"] = 1f;
                         built.Metrics["unconnected"] = built.Unconnected.Count;
-                        site.Request.LargeSearch.Remember(built);
+                        site.Request.LargeSearch.Remember(built, site.Request);
                     }
                     sound.Add(core.Solved[k]);
                 }
@@ -434,11 +431,21 @@ namespace InterchangeArchitect.Core.Design
             tried = variants.Count;
             var built = new InterchangePlan[variants.Count];
             var why = new string[variants.Count];
-            System.Threading.Tasks.Parallel.For(0, variants.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
+            try
             {
-                try { built[i] = Build(site, core, variants[i], weights, cancel, out why[i]); }
-                catch (Exception exception) when (!(exception is OperationCanceledException)) { why[i] = "the solver failed (" + exception.GetType().Name + ")"; }
-            });
+                System.Threading.Tasks.Parallel.For(0, variants.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
+                {
+                    try { built[i] = Build(site, core, variants[i], weights, cancel, out why[i]); }
+                    catch (Exception exception) when (!(exception is OperationCanceledException)) { why[i] = "the solver failed (" + exception.GetType().Name + ")"; }
+                });
+            }
+            finally
+            {
+                // A later fan may time out after an earlier one passed. All workers have stopped here, so
+                // keep their completed candidates in design order, including when the batch was cancelled.
+                if (site.Request.LargeSearch != null)
+                    foreach (var candidate in built) site.Request.LargeSearch.Remember(candidate, site.Request);
+            }
             cancel.ThrowIfCancellationRequested();
             var plans = new List<InterchangePlan>();
             failure = null;
