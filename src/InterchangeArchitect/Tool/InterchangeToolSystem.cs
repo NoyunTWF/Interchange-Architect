@@ -554,14 +554,14 @@ namespace InterchangeArchitect.Tool
                 foreach (var alternative in plan.Alternatives) if (alternative != null && alternative.Buildable) designs.Add(alternative);
             }
             State.Summary = plan.SummaryLine;
-            // The planner's own lines on movements it chose not to serve go with its messages.
-            State.Messages = plan.Messages.Concat(plan.LeftOut).Distinct().ToArray();
+            // The planner's own lines on movements it chose not to serve go with its messages, in plain words; the detail is logged.
+            State.Messages = Core.Plain.Lines(plan.Messages.Concat(plan.LeftOut)).ToArray();
             if (State.Stage != ToolStage.Building) State.Stage = plan.Buildable ? ToolStage.Planned : ToolStage.Drawing;
             if (!IsActive && State.Stage != ToolStage.Building) State.Stage = ToolStage.Closed;
             ShowDesign();
             StartRoom(plan, taskRequest);
             Log(Invariant($"plan in {plan.Milliseconds:0.0} ms: {plan.Movements.Count} movements, {plan.Pieces.Count} pieces, {designs.Count} designs ({plan.DesignsTried} tried, {plan.DesignsPassed} passed); {plan.SummaryLine} {plan.Reason}"));
-            foreach (var message in plan.Messages) Log(message);
+            foreach (var message in plan.Messages.Concat(plan.LeftOut).Distinct()) Log(message);
         }
 
         private void RefreshStage()
@@ -618,7 +618,7 @@ namespace InterchangeArchitect.Tool
                 // An alternative can leave out other ends or ramps than the best: its own text, not the best's.
                 State.Summary = shown.SummaryLine;
                 var rebuilds = LastStretch.Words(LastStretch.TakenUp(shown, PlannedSnapshot));
-                State.Messages = rebuilds.Concat(shown.Messages).Concat(shown.LeftOut).Distinct().ToArray();
+                State.Messages = Core.Plain.Lines(rebuilds.Concat(shown.Messages).Concat(shown.LeftOut)).ToArray();
                 State.Warning = Warning(PlannedSnapshot, shown.Rebuilt);
                 var (ramps, bridges, levels) = InterchangeArchitect.Build.BuildChecks.Count(shown);
                 State.Ramps = ramps;
