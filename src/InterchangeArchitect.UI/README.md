@@ -44,6 +44,7 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `warning` | string | One warning shown apart (e.g. Traffic mod lane connections); empty when none |
 | `messages` | string[] | Things the player should know |
 | `discord` | boolean | A Discord link is set, so its buttons show |
+| `picker` | object | The design picker, below |
 | `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, -1-1, below 0 for its usual place), `panelCollapsed`; `priority` (one of `Balanced`, `TrafficFlow`, `Looks`, `Compact`, `Cheapest`, `LowProfile`, `Quiet`, `FitsTheLand`, `RoomToGrow`, `Safety`; anything else reads as `Balanced`), `size` (0 Compact to 1 Realistic, 0.5 by default), `shapeGround` (true by default) |
 
 | Trigger | Argument | Does |
@@ -61,3 +62,25 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `setPanelPlace` | number, number | Saves the panel's place; below 0 puts it back |
 | `setPanelCollapsed` | boolean | Folds or unfolds the panel |
 | `openLink` | `bug` or `discord` | Opens that link; any other key does nothing |
+| `pickDesign` | string | `""` for Auto, `family:<name>` for a listed family, `saved:<name>` for a saved design; anything else does nothing. Plans again |
+| `editDesign` | string | Changes the design on show and plans exactly that here: `turn <n> <form>` (0-based, a form from `choices`), `collectors on` or `off`, `levels <n>` (0 for any) |
+| `saveDesign` | string | Saves the design on show under the name (trimmed, one line, at most `longestName` characters; empty takes the first free "My design N"); the same name replaces |
+| `deleteDesign` | string | Deletes that saved design; deleting the pick goes back to Auto |
+
+The `picker` object. A new area starts on Auto. Saved designs are recipes (each turn's kind of ramp, collector roads, the most
+levels), kept in `ModsData/InterchangeArchitect/Designs.txt` (one per line: name, a tab, the recipe's words), so they fit any
+site of their kind in any city.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `pick` | string | `""` (Auto), `family:<name>`, `saved:<name>`, or `edit` (the editor's changes) |
+| `options` | object[] | Every named family, then the saved designs, at most 500: `name`, `group` (the kind of site, `Custom` for saved ones), `also` (other words to search by), `saved`, `applies` (made for this kind of site), `fits`, `squeezed` (fits only with the shortest ramps), `reason` (why it doesn't fit; empty when it does) |
+| `failed` | string | Why the pick can't be built here; empty when it can |
+| `others` | string[] | Up to 3 family names to try instead (with `failed`, ones that fit; with `cramped`, a roomier one) |
+| `cramped` | string | Why the pick would look cramped here (squeezed, or more levels than real ones of its family); it can still be built |
+| `canSave`, `custom`, `canEdit` | boolean | The design on show can be saved; it is no named type; it can be changed |
+| `turns` | object[] | The design's turns, at most 8: `label` (e.g. "From the west to the north") and `form` (`Loop`, `Flyover`, `Sweep`, `Diagonal` or `Both`; others are dropped) |
+| `choices` | object[] | The forms a turn may take: `form` and its `label` (e.g. "Sweeping flyover") |
+| `collectorsShown`, `collectors` | boolean | Collector roads can go with these turns, and are on |
+| `levels`, `mostLevels` | number | The most levels the design may stack (0 for any) and the highest choice, 1-20 |
+| `longestName` | number | The longest name Save keeps, 1-200 |

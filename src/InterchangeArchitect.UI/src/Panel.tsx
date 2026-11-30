@@ -11,6 +11,7 @@ import {
 } from "./lib/state";
 import { HELP, Tip } from "./lib/tips";
 import { vanilla } from "./lib/vanilla";
+import { DesignChanges, DesignPicker } from "./components/DesignPicker";
 import icon from "./assets/interchange-architect.svg";
 import closeIcon from "./assets/close.svg";
 import chevronIcon from "./assets/chevron.svg";
@@ -31,7 +32,7 @@ const LINKS = [
 
 type Sound = "select-item" | "toggle-on" | "toggle-off";
 
-function Button({ children, onSelect, disabled = false, className, label, sound = "select-item" }: React.PropsWithChildren<{
+export function Button({ children, onSelect, disabled = false, className, label, sound = "select-item" }: React.PropsWithChildren<{
     onSelect: () => void; disabled?: boolean; className?: string; label?: string; sound?: Sound;
 }>) {
     return <button type="button" aria-label={label}
@@ -227,7 +228,10 @@ function InterchangePanel() {
     const building = state.stage === "Building";
     const planned = state.stage === "Planned" && state.label.length > 0;
     // The tool lists its summary among the messages too; showing it twice reads as noise.
-    const messages = state.messages.filter(message => message !== state.summary && message !== statusLine(state) && message !== state.warning);
+    const messages = state.messages.filter(message => message !== state.summary && message !== statusLine(state) && message !== state.warning
+        && message !== state.picker.failed);
+    // The picker stays while the area is planned again (a pick or a change starts a new plan) and when a pick can't be built.
+    const picking = state.areaClosed && state.picker.options.length > 0;
 
     return <div className={styles.dock}>
         <div className={styles.wrap} ref={place.dock}>
@@ -277,7 +281,9 @@ function InterchangePanel() {
                             </div>
                         </Section> : null}
 
-                        {planned ? <Section title="Design" help="design">
+                        {planned || picking ? <Section title="Design" help="design">
+                            {picking ? <DesignPicker picker={state.picker} disabled={building} /> : null}
+                            {planned ? <>
                             <div className={styles.designLabel}>{state.label}</div>
                             {state.reason ? <div className={styles.reason}>{state.reason}</div> : null}
                             {state.description ? <div className={styles.description}>{state.description}</div> : null}
@@ -290,6 +296,8 @@ function InterchangePanel() {
                             <Tip label="Next design"><div className={styles.actions}>
                                 <Button className={classes(styles.pill, styles.wide)} disabled={state.designs < 2} onSelect={() => act("nextDesign")}>Next design</Button>
                             </div></Tip>
+                            </> : null}
+                            {planned ? <DesignChanges picker={state.picker} disabled={building} /> : null}
                         </Section> : null}
 
                         {state.report.length > 0 ? <div className={styles.report}>
