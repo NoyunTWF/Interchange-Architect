@@ -36,6 +36,11 @@ namespace InterchangeArchitect.Tool
         private const float ShortestPiece = 10f;
         // The new start stays this far inside the area.
         private const float Inside = 2f;
+        // A street's kept outside part and the rebuilt street carry on straight with one prefab, so the game merges them, and it
+        // folds a part shorter than this (InvalidShape; the planner's own rule for street ends, GameRules.StreetEndPiece). On
+        // 30 November a player's street kept 22 m outside and was refused there; another run left a node there that read as an
+        // at-grade join.
+        private const float StreetKept = 40f;
 
         /// <summary>The open end's index in the snapshot.</summary>
         public int End;
@@ -111,7 +116,8 @@ namespace InterchangeArchitect.Tool
                 float exit = SiteGeometry.FirstExit(boundary, line.Points);
                 if (exit >= 0f)
                 {
-                    if (Cut(stretch, old, outer, line, exit)) stretch.Edges.Add(old);
+                    bool street = end.Class == LegClass.Arterial || end.Class == LegClass.Local || end.Class == LegClass.BusRoad || end.Class == LegClass.BikeRoad;
+                    if (Cut(stretch, old, outer, line, exit, street ? StreetKept : ShortestPiece)) stretch.Edges.Add(old);
                     break;
                 }
                 var others = new List<Entity>();
@@ -182,14 +188,15 @@ namespace InterchangeArchitect.Tool
         }
 
         /// <summary>
-        /// Cuts the edge just inside where it first leaves the area (<paramref name="exit"/> metres from its inner node); false when
-        /// either part would be too short to bother.
+        /// Cuts the edge just inside where it first leaves the area (<paramref name="exit"/> metres from its inner node), or further in
+        /// so the kept outside part is at least <paramref name="kept"/> long; false when either part would be too short to bother.
         /// </summary>
-        private static bool Cut(LastStretch stretch, OldEdge old, Entity outer, (float2[] Points, float[] T) line, float exit)
+        private static bool Cut(LastStretch stretch, OldEdge old, Entity outer, (float2[] Points, float[] T) line, float exit, float kept)
         {
             float total = 0f;
             for (int step = 1; step <= LineSteps; step++) total += math.distance(line.Points[step - 1], line.Points[step]);
             float cut = exit - Inside;
+            if (kept > ShortestPiece) cut = math.min(cut, total - kept);
             if (cut < ShortestPiece || total - cut < ShortestPiece) return false;
             float left = cut, tCut = line.T[LineSteps];
             for (int step = 1; step <= LineSteps; step++)
@@ -205,7 +212,7 @@ namespace InterchangeArchitect.Tool
             float cutElevation = math.lerp(old.StartElevation, old.EndElevation, tCut);
             stretch.KeptStartElevation = outerAtStart ? old.StartElevation : cutElevation;
             stretch.KeptEndElevation = outerAtStart ? cutElevation : old.EndElevation;
-            stretch.Length += exit - Inside;
+            stretch.Length += cut;
             stretch.Outer = outer;
             return true;
         }
