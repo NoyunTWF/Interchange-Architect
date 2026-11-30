@@ -371,7 +371,7 @@ namespace InterchangeArchitect.Core.Design
                     // A crest's shoulder: a parabola from level at the stretch to the road's grade a shoulder away, where the cone
                     // below carries on (so the road starts its climb that much sooner). Never along a ramp's own lead, which keeps
                     // level with the road beside it (Beside).
-                    else if (shaped && (strand.LeadStart <= 0f || stations[k] > Parted(strand, true)) && (strand.LeadEnd <= 0f || stations[k] < strand.Path.Length - Parted(strand, false)))
+                    else if (shaped && Smooth.On("shoulders") && (strand.LeadStart <= 0f || stations[k] > Parted(strand, true)) && (strand.LeadEnd <= 0f || stations[k] < strand.Path.Length - Parted(strand, false)))
                     {
                         float outside = math.max(from - Layout.Step - stations[k], stations[k] - to - Layout.Step);
                         if (outside < 2f * Shoulder) lower[k] = math.max(lower[k], required - grade / (4f * Shoulder) * outside * outside);
@@ -430,7 +430,7 @@ namespace InterchangeArchitect.Core.Design
             // and its own grade limit counts from there.
             float length = stations[count - 1];
             float cityStart = 0f, cityEnd = 0f, startGrade = 0f, endGrade = 0f;
-            if (shaped && length >= 3f * Smooth.CityPiece)
+            if (shaped && Smooth.On("city") && length >= 3f * Smooth.CityPiece)
             {
                 var first = layout.Nodes[strand.StartNode];
                 var last = layout.Nodes[strand.EndNode];
@@ -546,7 +546,7 @@ namespace InterchangeArchitect.Core.Design
                 // Smoothed, a fork's or join's other branch counts like a host along their taper too: two ramps joining side by side
                 // more than 1 m apart in height were judged crossing (GameRules' height gap at a merge).
                 Strand branch = null;
-                if (shaped && host == null)
+                if (shaped && Smooth.On("joins") && host == null)
                     foreach (var other in layout.Strands)
                         if (other.Id != strand.Id && (start ? other.StartNode == node.Id : other.EndNode == node.Id)) { branch = other; break; }
                 for (int k = 0; k < stations.Length; k++)

@@ -51,7 +51,7 @@ namespace InterchangeArchitect.Core.Design
         /// A swung leg first runs straight on its own line for the piece the game merges into the city's road, so the merged
         /// edge stays one straight road (no sideways jog where the rebuilt road meets the interchange's); none when planning rough.
         /// </summary>
-        private float CityLead => Request.Rough || Request.BentStart ? 0f : global::InterchangeArchitect.Core.Design.Smooth.CityPiece;
+        private float CityLead => Request.Rough || Request.BentStart || !global::InterchangeArchitect.Core.Design.Smooth.On("lead") ? 0f : global::InterchangeArchitect.Core.Design.Smooth.CityPiece;
 
         /// <summary>Swings the highway legs onto the best frame, when they aren't on a clean one already.</summary>
         private void Realign()

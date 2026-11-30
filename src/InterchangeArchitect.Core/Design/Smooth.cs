@@ -42,11 +42,17 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Tests' window into stretches left as they were, and why.</summary>
         internal static System.Action<string> Note;
 
+        /// <summary>Tests' switch to leave parts of the pass out, by name ("plan", "shoulders", "city", "joins", "cuts", "lead"), to see what each does.</summary>
+        internal static string Without = "";
+
+        internal static bool On(string part) => Without.IndexOf(part, System.StringComparison.Ordinal) < 0;
+
         /// <summary>Roads meeting others at grade keep their shapes (their junction corners were laid for them).</summary>
         private static bool Eligible(Role role) => role != Role.Street && role != Role.Path && role != Role.Track && role != Role.Ring && role != Role.Crossroad;
 
         public static void Plan(Layout layout)
         {
+            if (!On("plan")) return;
             bool changed = false;
             foreach (var strand in layout.Strands)
             {
@@ -159,7 +165,8 @@ namespace InterchangeArchitect.Core.Design
                 if (eased[i] != 0f) { i++; continue; }
                 int end = i;
                 while (end < count && eased[end] == 0f) end++;
-                if (end - i >= 3) runs.Add((i, end));
+                // Long enough to give or take a few metres without vanishing.
+                if ((end - i) * ds >= 20f) runs.Add((i, end));
                 i = end;
             }
             // Unknowns: the three curvature changes, then each straight's change of length.
@@ -201,7 +208,7 @@ namespace InterchangeArchitect.Core.Design
                 }
                 var error = new float3((angle - targetAngle) * span, point - targetPoint);
                 last = new float3(angle - targetAngle, math.length(point - targetPoint), iteration);
-                if (math.abs(angle - targetAngle) < 1e-4f && math.length(error.yz) < 0.005f) { fits = true; break; }
+                if (math.abs(angle - targetAngle) < 1e-4f && math.length(error.yz) < 0.01f) { fits = true; break; }
                 // A turn at a cell turns the end with it and swings it at right angles to the line from the cell to the end; a
                 // straight made longer carries the end on along it.
                 var columns = new float3[unknowns];
@@ -227,9 +234,12 @@ namespace InterchangeArchitect.Core.Design
                     normal.c1 += columns[u] * (weights[u] * columns[u].y);
                     normal.c2 += columns[u] * (weights[u] * columns[u].z);
                 }
+                // A touch of ridge keeps a stretch with little to work with from asking for wild changes.
                 float scale = (normal.c0.x + normal.c1.y + normal.c2.z) / 3f;
-                if (scale <= 0f || math.abs(math.determinant(normal)) < 1e-9f * scale * scale * scale) break;
+                if (!(scale > 0f)) break;
+                normal += float3x3.identity * (1e-7f * scale);
                 float3 multiplier = math.mul(math.inverse(normal), error);
+                if (!math.all(math.isfinite(multiplier))) break;
                 for (int u = 0; u < unknowns; u++) unknown[u] -= weights[u] * math.dot(columns[u], multiplier);
             }
             if (!fits) { Note?.Invoke($"ease {a:0}-{b:0}: no fit ({runs.Count} straights, heading {last.x:0.0000} off, end {last.y:0.000} m off after {last.z + 1} steps)"); return null; }

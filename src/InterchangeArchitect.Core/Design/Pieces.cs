@@ -17,13 +17,16 @@ namespace InterchangeArchitect.Core.Design
     {
         private const float MaximumTurn = math.PI / 3f;
 
+        /// <summary>Smoothed, a piece turns at most this much in all, so a curve is cut into more, even pieces.</summary>
+        private const float MaximumSmoothTurn = math.PI / 4f;
+
         /// <summary>The shortest piece a street starts with at its open end.</summary>
         private const float StreetEndPiece = 40f;
 
         public static void Emit(Layout layout, List<Crossing> crossings, Ground ground, InterchangePlan plan)
         {
             var site = layout.Site;
-            bool smooth = !site.Request.Rough;
+            bool smooth = !site.Request.Rough && Smooth.On("cuts");
             float GroundAt(float2 point)
             {
                 if (ground == null) return site.Ground(point);
@@ -335,7 +338,8 @@ namespace InterchangeArchitect.Core.Design
             for (int guard = 0; guard < 64; guard++)
             {
                 float rest = b - previous;
-                int left = (int)math.max(math.ceil(rest / limit), math.ceil(Turn(previous, b) / MaximumTurn));
+                float most = turned != null ? MaximumSmoothTurn : MaximumTurn;
+                int left = (int)math.max(math.ceil(rest / limit), math.ceil(Turn(previous, b) / most));
                 // Cuts for a vertical curve are a nicety: never forced where a pillar or a parting can't have one.
                 bool needed = left > 1;
                 if (turned != null && elevated) left = math.max(left, (int)math.ceil(GradeChange(strand, previous, b) / GradeStep - 0.25f));
@@ -343,7 +347,7 @@ namespace InterchangeArchitect.Core.Design
                 float target = previous + rest / left;
                 float low = previous + (previous == a ? roomA : minimum), high = math.min(previous + limit, b - roomB);
                 // One cubic follows at most MaximumTurn of arc.
-                while (high > low && Turn(previous, high) > MaximumTurn) high -= 1f;
+                while (high > low && Turn(previous, high) > most) high -= 1f;
                 // Free stations: every metre, and every zone's edges (between two zones that nearly touch, only the edges are free).
                 var free = new List<float>();
                 for (float station = math.ceil(low); station <= high; station += 1f) free.Add(station);
@@ -401,6 +405,21 @@ namespace InterchangeArchitect.Core.Design
             return change;
         }
 
+        /// <summary>The largest curvature along a plan cubic, sampled.</summary>
+        private static float Sharpest(float2 p0, float2 p1, float2 p2, float2 p3)
+        {
+            float sharpest = 0f;
+            for (int k = 0; k <= 16; k++)
+            {
+                float t = k / 16f, u = 1f - t;
+                float2 first = 3f * u * u * (p1 - p0) + 6f * u * t * (p2 - p1) + 3f * t * t * (p3 - p2);
+                float2 second = 6f * u * (p2 - 2f * p1 + p0) + 6f * t * (p3 - 2f * p2 + p1);
+                float speed = math.length(first);
+                if (speed > 1e-4f) sharpest = math.max(sharpest, math.abs(Plan.Cross(first, second)) / (speed * speed * speed));
+            }
+            return sharpest;
+        }
+
         /// <summary>
         /// The cubic's handles along its end tangents that come closest to the road between two stations: with the ends and
         /// tangents fixed the cubic is linear in the two handle lengths, so it is a 2x2 least-squares problem.
@@ -435,9 +454,16 @@ namespace InterchangeArchitect.Core.Design
             float2 t0 = Plan.Direction(strand.Path.AngleAt(math.min(s1, s0 + 0.01f))), t1 = Plan.Direction(strand.Path.AngleAt(math.max(s0, s1 - 0.01f)));
             float y0 = start.Position.y, y1 = end.Position.y;
             float2 c0 = p0 + t0 * handle, c1 = p3 - t1 * handle;
-            // Over a spiral the curvature isn't constant: the handles that follow the road best, by least squares.
+            // Over a spiral the curvature isn't constant: the handles that follow the road best, by least squares, unless that
+            // cubic comes out sharper anywhere than the road it follows (then the arc's own handles, the gentler of the two).
             if (smooth && math.abs(strand.Path.CurvatureAt(s0 + 0.01f) - strand.Path.CurvatureAt(s1 - 0.01f)) > 1e-6f)
-                (c0, c1) = Fit(strand.Path, s0, s1, p0, t0, p3, t1, c0, c1);
+            {
+                var (f0, f1) = Fit(strand.Path, s0, s1, p0, t0, p3, t1, c0, c1);
+                float road = 0f;
+                for (int k = 0; k <= 12; k++) road = math.max(road, math.abs(strand.Path.CurvatureAt(math.lerp(s0, s1, k / 12f))));
+                float fitted = Sharpest(p0, f0, f1, p3), arc = Sharpest(p0, c0, c1, p3);
+                if (fitted <= road * 1.03f || fitted <= arc) (c0, c1) = (f0, f1);
+            }
             float mid = (s0 + s1) * 0.5f;
             bool split = (strand.SplitStart > 0f && mid < strand.SplitStart) || (strand.SplitEnd > 0f && mid > strand.Path.Length - strand.SplitEnd);
             int lanes = strand.LanesAt(mid);
