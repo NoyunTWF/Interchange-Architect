@@ -43,6 +43,7 @@ namespace InterchangeArchitect.Core.Design
             foreach (var strand in layout.Strands)
             {
                 if (strand.Role != Role.Mainline && strand.Role != Role.Collector) continue;
+                if (strand.Role == Role.Collector && strand.Lanes >= 2) { plans.Add((strand, Fan(layout, strand))); continue; }
                 List<(float, int)> steps = null;
                 int delta = 0;
                 Strand open = null;
@@ -71,6 +72,24 @@ namespace InterchangeArchitect.Core.Design
             }
             foreach (var (strand, steps) in plans) Apply(strand, steps);
             return -1;
+        }
+
+        /// <summary>
+        /// A collector road's fan: its ramps peel off one after another, each exit taking one of its lanes while more than one is
+        /// left (an exit-only lane), each entry adding one back up to its own lanes, so it rejoins the main line as wide as it left.
+        /// </summary>
+        internal static List<(float Station, int Delta)> Fan(Layout layout, Strand strand)
+        {
+            var steps = new List<(float, int)>();
+            int lanes = strand.Lanes;
+            foreach (var (station, node, kind) in strand.Attachments)
+            {
+                if (kind == NodeKind.Diverge && lanes > 1 && RampAt(layout, strand, node, true) != null) lanes--;
+                else if (kind == NodeKind.Merge && lanes < strand.Lanes && RampAt(layout, strand, node, false) != null) lanes++;
+                else continue;
+                steps.Add((station, lanes - strand.Lanes));
+            }
+            return steps;
         }
 
         private static int Culprit(Strand ramp) => ramp != null && ramp.Movement >= 0 ? ramp.Movement : -2;
