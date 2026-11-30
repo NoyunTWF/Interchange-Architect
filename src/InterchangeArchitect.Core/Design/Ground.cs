@@ -8,6 +8,8 @@ namespace InterchangeArchitect.Core.Design
     /// its own height, and the ground round it eases back to the hill no steeper than the bank grade. Each held node casts an
     /// upper and a lower cone (its height ± bank grade × distance), and every other node keeps its own ground clamped between
     /// them, so the change fades out by itself. Bridges are not held: the ground under them stays the hill's (or a road's below).
+    /// A track or path below the ground is a cutting where its corridor is held down at its height, and a tunnel where the ground
+    /// over it is held as it is.
     /// The cones grow by shortest paths on the 8-neighbour grid, which overstate distance by up to 8 %, so they use the grade
     /// ÷ 1.082 (as Stepped Streets does).
     /// </summary>
@@ -72,6 +74,9 @@ namespace InterchangeArchitect.Core.Design
                 for (int k = 0; k + 1 < strand.Points.Length; k++)
                 {
                     if (strand.Bridge[k] || strand.Bridge[k + 1]) continue;
+                    // Over a tunnel the ground stays as it is, held so the cutting before it ends in a cliff at the portal: the
+                    // game builds the piece into it as its own cutting and then a tunnel (GAME-FACTS 10, run 20261128-065022).
+                    bool tunnel = strand.Tunnel != null && strand.Tunnel[k] && strand.Tunnel[k + 1];
                     float corridor = math.max(strand.WidthAt(strand.Stations[k]), strand.WidthAt(strand.Stations[k + 1])) * 0.5f + Standards.Shoulder;
                     float2 a = strand.Points[k], b = strand.Points[k + 1];
                     int x0 = (int)math.floor((math.min(a.x, b.x) - corridor - field.Origin.x) / field.Cell), x1 = (int)math.ceil((math.max(a.x, b.x) + corridor - field.Origin.x) / field.Cell);
@@ -83,7 +88,7 @@ namespace InterchangeArchitect.Core.Design
                             float distance = Plan.DistanceToSegment(field.Position(index), a, b, out float fraction);
                             if (distance > corridor || distance >= nearest[index]) continue;
                             nearest[index] = distance;
-                            held[index] = math.lerp(strand.Heights[k], strand.Heights[k + 1], fraction);
+                            held[index] = tunnel ? field.Original[index] : math.lerp(strand.Heights[k], strand.Heights[k + 1], fraction);
                         }
                 }
             }

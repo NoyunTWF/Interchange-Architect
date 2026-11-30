@@ -94,7 +94,7 @@ namespace InterchangeArchitect.Core.Design
                         // Highway pieces leaving one joint side by side: the game splits a raised one where it nears the ground,
                         // and the part beyond is judged as crossing the other (docs/PLANNER-REQUESTS 11, 12). Within the join band,
                         // or a full gap. (Streets meeting at a junction weren't seen refused this way.)
-                        if (i < j && a.Class == LegClass.Highway && b.Class == LegClass.Highway && Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, boxes[j], out float3 at, out float apart, Standards.JoinBand))
+                        if (i < j && a.Class == LegClass.Highway && b.Class == LegClass.Highway && Overlap(samples[i], a, samples[j], b, boxes[j], out float3 at, out float apart, out _, Standards.JoinBand))
                         {
                             Blame(i);
                             Blame(j);
@@ -102,11 +102,19 @@ namespace InterchangeArchitect.Core.Design
                         }
                         continue;
                     }
-                    if (Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, boxes[j], out float3 where, out float gap))
+                    if (Overlap(samples[i], a, samples[j], b, boxes[j], out float3 where, out float gap, out bool grounded))
                     {
                         Blame(i);
                         Blame(j);
                         Mark(string.Format(CultureInfo.InvariantCulture, "two roads meet at {0} only {1:0.0} m apart in height ({2} and {3})", At(where), gap, a.Role, b.Role));
+                    }
+                    // The game lays a piece that isn't raised on its ground, and its own cutting hits a road on the ground above it
+                    // (GAME-FACTS 10): over anything but a tunnel, the road above must be a bridge.
+                    else if (grounded)
+                    {
+                        Blame(i);
+                        Blame(j);
+                        Mark(string.Format(CultureInfo.InvariantCulture, "a {0} on the ground at {1} passes over a {2} that isn't in a tunnel", a.Role, At(where), b.Role));
                     }
                 }
 
@@ -131,7 +139,8 @@ namespace InterchangeArchitect.Core.Design
                     for (int i = 0; i < pieces.Count; i++)
                     {
                         var piece = pieces[i];
-                        if (piece.StartJoint == jointIndex || piece.EndJoint == jointIndex) continue;
+                        // A pillar over a tunnel stands on the ground above it.
+                        if (piece.StartJoint == jointIndex || piece.EndJoint == jointIndex || piece.Structure == Structure.Tunnel) continue;
                         for (int k = 0; k + 1 < samples[i].Length; k++)
                         {
                             float distance = Plan.DistanceToSegment(joint.Position.xz, samples[i][k].xz, samples[i][k + 1].xz, out float fraction);
@@ -179,6 +188,7 @@ namespace InterchangeArchitect.Core.Design
             for (int j = 0; j < joints.Count; j++) { incoming[j] = new List<int>(); outgoing[j] = new List<int>(); }
             for (int i = 0; i < pieces.Count; i++) { outgoing[pieces[i].StartJoint].Add(i); incoming[pieces[i].EndJoint].Add(i); }
             float side = request.LeftHandTraffic ? -1f : 1f;
+            var swapped = new Dictionary<int, bool>();
             for (int j = 0; j < joints.Count; j++)
             {
                 var joint = joints[j];
@@ -197,13 +207,13 @@ namespace InterchangeArchitect.Core.Design
                         // AASHTO lane balance (WSDOT 1360.04(1)): approach = beyond + exit − 1, or a clean split; no lane may vanish.
                         if (incoming[j].Count != 1 || outgoing[j].Count != 2) { Mark("a split at " + where + " doesn't have one road in and two out"); break; }
                         if (lanesIn > lanesOut || lanesIn < lanesOut - 1) Mark(string.Format(CultureInfo.InvariantCulture, "lane balance: {0} lanes split into {1} at {2}", lanesIn, lanesOut, where));
-                        if (joint.Kind == JointKind.Diverge && !SlowSide(pieces, incoming[j][0], outgoing[j], side, true)) Mark("an exit at " + where + " leaves on the fast side");
+                        if (joint.Kind == JointKind.Diverge && !SlowSide(pieces, joints, incoming[j][0], outgoing[j], side, true, swapped)) Mark("an exit at " + where + " leaves on the fast side");
                         break;
                     case JointKind.Merge:
                     case JointKind.Join:
                         if (incoming[j].Count != 2 || outgoing[j].Count != 1) { Mark("a merge at " + where + " doesn't have two roads in and one out"); break; }
                         if (lanesOut < lanesIn - 1) Mark(string.Format(CultureInfo.InvariantCulture, "lane balance: {0} lanes merge into {1} at {2}", lanesIn, lanesOut, where));
-                        if (joint.Kind == JointKind.Merge && !SlowSide(pieces, outgoing[j][0], incoming[j], side, false)) Mark("an entry at " + where + " joins on the fast side");
+                        if (joint.Kind == JointKind.Merge && !SlowSide(pieces, joints, outgoing[j][0], incoming[j], side, false, swapped)) Mark("an entry at " + where + " joins on the fast side");
                         break;
                     case JointKind.LaneChange:
                         if (math.abs(lanesIn - lanesOut) != 1) Mark("lanes change by more than one at " + where);
@@ -277,10 +287,15 @@ namespace InterchangeArchitect.Core.Design
         /// crossing gap apart in height.
         /// </summary>
         /// <param name="band">Gaps under this are fine too (roads meeting at a joint), 0: none.</param>
-        private static bool Overlap(float3[] a, float halfA, LegClass classA, float3[] b, float halfB, LegClass classB, (float2 Min, float2 Max) bounds, out float3 where, out float gap, float band = 0f)
+        private static bool Overlap(float3[] a, PlannedPiece pieceA, float3[] b, PlannedPiece pieceB, (float2 Min, float2 Max) bounds, out float3 where, out float gap, out bool grounded, float band = 0f)
         {
             where = default;
             gap = 0f;
+            grounded = false;
+            float halfA = Width(pieceA) * 0.5f, halfB = Width(pieceB) * 0.5f;
+            LegClass classA = pieceA.Class, classB = pieceB.Class;
+            // Only a piece that isn't a bridge, over one that isn't a tunnel, can lie on ground the other runs below.
+            bool mayGround = band == 0f && !pieceA.Elevated && pieceB.Structure != Structure.Tunnel;
             for (int p = 0; p < a.Length; p++)
             {
                 float2 along = math.normalizesafe(a[math.min(p + 1, a.Length - 1)].xz - a[math.max(p - 1, 0)].xz);
@@ -301,7 +316,11 @@ namespace InterchangeArchitect.Core.Design
                         float under = math.lerp(b[q].y, b[q + 1].y, fraction);
                         gap = math.abs(a[p].y - under);
                         float need = a[p].y >= under ? Modes.Gap(classA, classB) : Modes.Gap(classB, classA);
-                        if (gap >= need - 0.05f || gap < band) continue;
+                        if (gap >= need - 0.05f || gap < band)
+                        {
+                            if (mayGround && !grounded && a[p].y > under + Standards.JoinBand) { grounded = true; where = new float3(point.x, a[p].y, point.y); }
+                            continue;
+                        }
                         where = new float3(point.x, a[p].y, point.y);
                         return true;
                     }
@@ -339,8 +358,13 @@ namespace InterchangeArchitect.Core.Design
             return tightest;
         }
 
-        /// <summary>The branch that isn't the through road leaves (or joins) on the slow side: the right for right-hand traffic.</summary>
-        private static bool SlowSide(List<PlannedPiece> pieces, int through, List<int> branches, float side, bool exit)
+        /// <summary>
+        /// The branch that isn't the through road leaves (or joins) on the slow side: the right for right-hand traffic. Or on
+        /// the outside where a carriageway has swapped sides with its own highway's other carriageway (a braided interchange,
+        /// as the Gothic and braided ones at Detroit M-10/I-94 and Oklahoma City I-40/I-44: the swap is what puts their left
+        /// exits on the outside), with no road the other way beside the branch.
+        /// </summary>
+        private static bool SlowSide(List<PlannedPiece> pieces, List<PlanJoint> joints, int through, List<int> branches, float side, bool exit, Dictionary<int, bool> swapped)
         {
             var main = pieces[through];
             foreach (int i in branches)
@@ -351,9 +375,75 @@ namespace InterchangeArchitect.Core.Design
                 // The through road's heading at the joint: the end of the piece arriving (exit) or the start of the one leaving (entry).
                 float2 heading = math.normalizesafe(exit ? (main.End - main.EndControl).xz : (main.StartControl - main.Start).xz);
                 float2 point = Bezier(other, 0.5f).xz;
-                if (Plan.Cross(heading, point - joint.xz) * side > 0f) return false;
+                float across = Plan.Cross(heading, point - joint.xz);
+                if (across * side > 0f && (!Swapped(pieces, joints, main.Strand, swapped) || OppositeBeside(pieces, joint.xz, heading, across > 0f ? 1f : -1f))) return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Whether a main line crosses its own highway's other carriageway (the one leaving by the leg it came in on and coming
+        /// in by the leg it leaves by): it has swapped sides with it. Another highway's carriageway never counts, however
+        /// skewed the crossing.
+        /// </summary>
+        private static bool Swapped(List<PlannedPiece> pieces, List<PlanJoint> joints, int strand, Dictionary<int, bool> known)
+        {
+            if (known.TryGetValue(strand, out bool found)) return found;
+            // Each main line's open ends: where it comes in and where it leaves.
+            bool Ends(int of, out float2 first, out float2 last)
+            {
+                bool hasFirst = false, hasLast = false;
+                first = last = default;
+                foreach (var piece in pieces)
+                {
+                    if (piece.Strand != of) continue;
+                    if (joints[piece.StartJoint].Kind == JointKind.OpenEnd) { first = piece.Start.xz; hasFirst = true; }
+                    if (joints[piece.EndJoint].Kind == JointKind.OpenEnd) { last = piece.End.xz; hasLast = true; }
+                }
+                return hasFirst && hasLast;
+            }
+            if (Ends(strand, out float2 start, out float2 end))
+            {
+                var partners = new HashSet<int>();
+                foreach (var piece in pieces)
+                    if (piece.Role == Role.Mainline && piece.Strand != strand && !partners.Contains(piece.Strand)
+                        && Ends(piece.Strand, out float2 otherStart, out float2 otherEnd)
+                        && math.distance(otherStart, end) < PartnerReach && math.distance(otherEnd, start) < PartnerReach)
+                        partners.Add(piece.Strand);
+                foreach (var a in pieces)
+                {
+                    if (a.Strand != strand || a.Role != Role.Mainline || found) continue;
+                    foreach (var b in pieces)
+                    {
+                        if (!partners.Contains(b.Strand) || b.Role != Role.Mainline || found) continue;
+                        for (int k = 0; k < 8 && !found; k++)
+                            for (int m = 0; m < 8 && !found; m++)
+                                found = Plan.Intersect(Bezier(a, k / 8f).xz, Bezier(a, (k + 1) / 8f).xz, Bezier(b, m / 8f).xz, Bezier(b, (m + 1) / 8f).xz, out _, out _);
+                    }
+                }
+            }
+            known[strand] = found;
+            return found;
+        }
+
+        /// <summary>How far apart one leg's two open ends may be: its carriageways side by side (a leg is never this close to another).</summary>
+        private const float PartnerReach = 120f;
+
+        /// <summary>Whether a main line carrying traffic the other way runs beside a point, on the given side of a heading (+1 left).</summary>
+        private static bool OppositeBeside(List<PlannedPiece> pieces, float2 at, float2 heading, float side)
+        {
+            foreach (var piece in pieces)
+            {
+                if (piece.Role != Role.Mainline) continue;
+                for (int k = 0; k < 8; k++)
+                {
+                    float3 a = Bezier(piece, k / 8f), b = Bezier(piece, (k + 1) / 8f);
+                    if (math.dot(math.normalizesafe(b.xz - a.xz), heading) > -0.7f) continue;
+                    float distance = Plan.DistanceToSegment(at, a.xz, b.xz, out float fraction);
+                    if (distance < 60f && Plan.Cross(heading, math.lerp(a.xz, b.xz, fraction) - at) * side > 0f) return true;
+                }
+            }
+            return false;
         }
 
         private static float EdgeDistance(float2[] polygon, float2 point)

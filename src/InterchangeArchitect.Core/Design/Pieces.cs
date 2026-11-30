@@ -124,6 +124,13 @@ namespace InterchangeArchitect.Core.Design
                     spans.Add(Out(from, -1f));
                     spans.Add(Out(to, 1f));
                 }
+                // Over a cutting the road's bridge ends where the deck is clear of the track or path below, its ends well up
+                // over the cutting's banks, so the whole piece is a bridge (a piece laid on the ground would drop into it).
+                foreach (var (from, to) in Levels.CuttingSpans(layout, strand, crossings))
+                {
+                    spans.Add(Out(from, -1f));
+                    spans.Add(Out(to, 1f));
+                }
                 // Where the plan changes from line to arc or turns the other way: one cubic follows one segment well, not two.
                 var bends = new List<float>();
                 {
@@ -203,6 +210,16 @@ namespace InterchangeArchitect.Core.Design
                 if (strand.SplitEnd > 0f) soft.Add(length - strand.SplitEnd);
                 for (int k = 1; k < count; k++)
                     if ((elevation[k] > 0.75f) != (elevation[k - 1] > 0.75f)) soft.Add(strand.Stations[k]);
+                // A tunnel's portals: the cutting ends there and the tunnel begins. The game builds the piece into the portal as its
+                // own cutting (GAME-FACTS 10), so that piece ends a portal piece in, and the rest are tunnel pieces.
+                if (strand.Tunnel != null)
+                    for (int k = 1; k < count; k++)
+                        if (strand.Tunnel[k] != strand.Tunnel[k - 1])
+                        {
+                            float portal = strand.Stations[strand.Tunnel[k] ? k : k - 1];
+                            soft.Add(portal);
+                            soft.Add(portal + (strand.Tunnel[k] ? 1f : -1f) * Modes.PortalPiece(strand.Class));
+                        }
                 Bends(strand, elevation, soft);
                 soft.Sort();
 
@@ -278,6 +295,8 @@ namespace InterchangeArchitect.Core.Design
                 {
                     if (other == strand.Id) continue;
                     var lower = layout.Strands[other];
+                    // A pillar stands on the ground over a tunnel.
+                    if (lower.Tunnel != null && lower.Tunnel[segment] && lower.Tunnel[segment + 1]) continue;
                     float2 a = lower.Points[segment], b = lower.Points[segment + 1];
                     float distance = Plan.DistanceToSegment(point, a, b, out float fraction);
                     float below = math.lerp(lower.Heights[segment], lower.Heights[segment + 1], fraction);
@@ -344,8 +363,12 @@ namespace InterchangeArchitect.Core.Design
             // height as a straight line, so a vertical curve shows as a joint at every piece end). The hard limits stay as rough.
             float Turn(float from, float to) => turned != null ? Along(strand, turned, to) - Along(strand, turned, from) : math.abs(strand.Path.TurnBetween(from, to));
             bool elevated = false;
+            // A tunnel's pieces as short as a bridge's: the game draws each straight between its ends under the ground too.
             for (int k = 0; k < strand.Points.Length; k++)
-                if (strand.Stations[k] >= a - 0.1f && strand.Stations[k] <= b + 0.1f && elevation[k] > 0.75f) elevated = true;
+                if (strand.Stations[k] >= a - 0.1f && strand.Stations[k] <= b + 0.1f && (elevation[k] > 0.75f || (strand.Tunnel != null && strand.Tunnel[k]))) elevated = true;
+            // An end in the air makes the whole piece a bridge (the build forces it), even over a fill between samples.
+            // (A little under the build's 0.75 m: an end's elevation is read off the graded ground at the joint, a hair off the samples.)
+            elevated |= Along(strand, elevation, a) > 0.5f || Along(strand, elevation, b) > 0.5f;
             float limit = (elevated ? Modes.LongestRaisedPiece(strand.Class) : Standards.MaximumGroundPiece) - 0.5f;
             bool Blocked(float station)
             {
@@ -463,6 +486,9 @@ namespace InterchangeArchitect.Core.Design
             return (p0 + t0 * alpha, p3 - t1 * beta);
         }
 
+        /// <summary>An end's elevation as the build sends it: up from 0, down only for a track or path clearly below the ground.</summary>
+        private static float Below(float elevation, LegClass kind) => elevation < -0.75f && Modes.Dips(kind) ? elevation : math.max(0f, elevation);
+
         private static PlannedPiece Piece(Layout layout, Strand strand, float s0, float s1, PlanJoint start, PlanJoint end, int startJoint, int endJoint, Site site, bool smooth = false)
         {
             float length = s1 - s0;
@@ -503,13 +529,22 @@ namespace InterchangeArchitect.Core.Design
                 Start = start.Position, End = end.Position, StartJoint = startJoint, EndJoint = endJoint, Length = length, Width = strand.Width,
                 StartControl = site.ToWorld(new float3(c0.x, math.lerp(y0, y1, 1f / 3f), c0.y)),
                 EndControl = site.ToWorld(new float3(c1.x, math.lerp(y0, y1, 2f / 3f), c1.y)),
-                StartElevation = math.max(0f, start.Elevation), EndElevation = math.max(0f, end.Elevation),
+                // Below the ground only a track's or path's tunnel and its portal: elsewhere a piece lies on its (lowered) ground.
+                StartElevation = Below(start.Elevation, strand.Class), EndElevation = Below(end.Elevation, strand.Class),
                 StartNode = start.Node, EndNode = end.Node, Class = strand.Class,
             };
             if (site.DivideWideArterials && strand.LaneChanges.Count > 0 && prefab == Layout.OneWayPrefab(lanes))
                 piece.Width = Standards.OneWayWidth(lanes);
             // The build forces every end over 0.75 m elevated (NetBuildSystem), so that is what makes a piece a bridge.
             piece.Elevated = math.max(piece.StartElevation, piece.EndElevation) > 0.75f;
+            int middle = math.clamp((int)math.round(mid / (strand.Stations[strand.Stations.Length - 1] / (strand.Stations.Length - 1))), 0, strand.Stations.Length - 1);
+            // A tunnel piece is under the ground all along, both ends at a tunnel's depth: a piece into a portal from the cutting
+            // before it is the game's own cutting (GAME-FACTS 10), and nothing over it gets a tunnel's exceptions.
+            bool tunnel = strand.Tunnel != null && math.max(piece.StartElevation, piece.EndElevation) <= -(Modes.TunnelDepth(strand.Class) - 0.5f);
+            for (int k = 0; tunnel && k < strand.Stations.Length; k++)
+                if (strand.Stations[k] >= s0 && strand.Stations[k] <= s1) tunnel = strand.Tunnel[k];
+            piece.Structure = tunnel ? Structure.Tunnel : piece.Elevated ? Structure.Bridge
+                : strand.Original != null && strand.Original[middle] - strand.Heights[middle] > 1f ? Structure.Cutting : Structure.Ground;
             piece.MergesWithEnd = MergesWithEnd(piece, start, end, site);
             return piece;
         }

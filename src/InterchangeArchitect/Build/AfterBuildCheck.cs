@@ -34,13 +34,16 @@ namespace InterchangeArchitect.Build
             public readonly List<string> Lines = new List<string>();
             public int Missing, AtGrade, LowCrossings, Crossings, Unreachable, Movements;
 
+            /// <summary>Planned tunnel pieces, and those the game didn't build as a tunnel.</summary>
+            public int Tunnels, NotTunnels;
+
             /// <summary>Pairs of ends of one kind (roads, paths, a kind of track) the build links, of all such pairs: a whole structure links them all.</summary>
             public int Pairs, PairsLinked;
 
             /// <summary>Separate pieces the build's own roads form (joined by shared nodes): one interchange is one.</summary>
             public int Structures;
             public float Lowest = float.PositiveInfinity;
-            public bool Passed => Missing == 0 && AtGrade == 0 && LowCrossings == 0 && Unreachable == 0;
+            public bool Passed => Missing == 0 && AtGrade == 0 && LowCrossings == 0 && Unreachable == 0 && NotTunnels == 0;
         }
 
         public static Result Run(EntityManager entities, PrefabSystem prefabs, InterchangePlan plan, OpenEnd[] ends, string[] endClasses, NetBuildReport report)
@@ -78,6 +81,7 @@ namespace InterchangeArchitect.Build
                 : $"{result.Missing} of {report.Pieces} planned pieces are missing.");
 
             Crossings(entities, edges, ours, result);
+            Tunnels(entities, edges, ours, plan, result);
             // A city road merged with our first piece runs on into the leg as before: its far node is the city's own.
             AtGrade(entities, edges, new HashSet<Entity>(report.Edges), plan, ends, result);
             Ways(entities, edges, plan, ends, endClasses, result);
@@ -102,6 +106,7 @@ namespace InterchangeArchitect.Build
                     Id = roads.Count, Line = line, StartNode = SiteSnapshot.Pack(ends.m_Start), EndNode = SiteSnapshot.Pack(ends.m_End), Ours = ours.Contains(edge),
                     Highway = entities.HasComponent<RoadData>(prefab) && (entities.GetComponentData<RoadData>(prefab).m_Flags & Game.Prefabs.RoadFlags.UseHighwayRules) != 0,
                     Track = entities.HasComponent<TrackData>(prefab), Path = entities.HasComponent<PathwayData>(prefab),
+                    Tunnel = (General(entities, edge) & CompositionFlags.General.Tunnel) != 0, Raised = (General(entities, edge) & CompositionFlags.General.Elevated) != 0,
                 });
             }
             var crossings = BuildChecks.Crossings(roads);
@@ -119,6 +124,48 @@ namespace InterchangeArchitect.Build
             else if (low.Count == 0)
                 result.Lines.Add(string.Format(CultureInfo.InvariantCulture, "{0}: every one clear, the lowest {1:0.0} m deck to deck.", BuildChecks.Words(crossings.Count, "crossing"), result.Lowest));
             else result.Lines.Add($"{BuildChecks.Words(low.Count, "crossing")} too low: {string.Join("; ", low)}.");
+        }
+
+        /// <summary>The game's own composition of an edge (Tunnel, Elevated...); none when it has no composition yet.</summary>
+        private static CompositionFlags.General General(EntityManager entities, Entity edge)
+        {
+            if (!entities.HasComponent<Composition>(edge)) return 0;
+            var composition = entities.GetComponentData<Composition>(edge).m_Edge;
+            return entities.HasComponent<NetCompositionData>(composition) ? entities.GetComponentData<NetCompositionData>(composition).m_Flags.m_General : 0;
+        }
+
+        /// <summary>
+        /// Every planned tunnel piece came out as one of the game's tunnels where it is deepest: the game picks the composition from
+        /// the ground it finds over the piece (GAME-FACTS 10), so a tunnel built as a cutting means the ground over it isn't
+        /// what the plan expects.
+        /// </summary>
+        private static void Tunnels(EntityManager entities, List<Entity> edges, HashSet<Entity> ours, InterchangePlan plan, Result result)
+        {
+            var wrong = new List<string>();
+            foreach (var piece in plan.Pieces)
+            {
+                if (piece.Structure != Structure.Tunnel) continue;
+                result.Tunnels++;
+                // Where the piece is deepest: the end further down, a little in from it (the other end may sit at a portal).
+                float3 at = BuildChecks.Bezier(piece.Start, piece.StartControl, piece.EndControl, piece.End, piece.StartElevation <= piece.EndElevation ? 0.25f : 0.75f);
+                Entity nearest = Entity.Null;
+                float best = 4f;
+                foreach (var edge in edges)
+                {
+                    if (!ours.Contains(edge)) continue;
+                    var curve = entities.GetComponentData<Curve>(edge).m_Bezier;
+                    float distance = MathUtils.Distance(curve.xz, at.xz, out float t);
+                    if (distance >= best || math.abs(MathUtils.Position(curve, t).y - at.y) > 3f) continue;
+                    best = distance;
+                    nearest = edge;
+                }
+                if (nearest != Entity.Null && (General(entities, nearest) & CompositionFlags.General.Tunnel) != 0) continue;
+                result.NotTunnels++;
+                if (wrong.Count < 6) wrong.Add(string.Format(CultureInfo.InvariantCulture, "({0:0}, {1:0})", at.x, at.z));
+            }
+            if (result.Tunnels == 0) return;
+            result.Lines.Add(result.NotTunnels == 0 ? $"{BuildChecks.Words(result.Tunnels, "tunnel piece")}, every one built as a tunnel."
+                : $"{result.NotTunnels} of {BuildChecks.Words(result.Tunnels, "tunnel piece")} not built as a tunnel: {string.Join(", ", wrong)}.");
         }
 
         /// <summary>

@@ -12,11 +12,11 @@ namespace InterchangeArchitect.Core.Design
     /// </summary>
     internal static class ServiceCollectors
     {
-        /// <summary>The designs with collector roads: the two-loop parclo, tight or spread (the service cloverleaf with them finds no room for its diagonals yet).</summary>
+        /// <summary>The designs with collector roads: the two-loop parclo and the service cloverleaf, tight or spread.</summary>
         public static void Enumerate(List<Design> designs)
         {
             foreach (bool spread in new[] { false, true })
-                foreach (var form in new[] { ServiceForm.Loop })
+                foreach (var form in new[] { ServiceForm.Loop, ServiceForm.Both })
                 {
                     var design = new Design { Kind = SiteKind.Service4, Spread = spread, Collectors = true };
                     for (int d = 0; d < 2; d++) { design.Off[d] = form; design.On[d] = form; }
@@ -38,11 +38,23 @@ namespace InterchangeArchitect.Core.Design
                 if (only >= 0 && d != only) continue;
                 var main = directions[d];
                 float at = directionAt[d];
+                bool both = design.Off[d] == ServiceForm.Both || design.On[d] == ServiceForm.Both;
                 float reach = near + 2f * standards.LoopRadius + standards.SpacingSame + standards.ExitLead;
+                // A service cloverleaf puts both a diagonal and a loop on each half of the collector road: it needs an extra
+                // exit-then-entry spacing and a loop's room beyond the parclo's collector road.
+                float fromMax = at - reach, toMin = at + reach;
+                if (both)
+                {
+                    reach += standards.SpacingExitEntry + 1.5f * standards.LoopRadius;
+                    // Its longer collector road may start and end nearer the area's edge than the reach (a piece's length off it).
+                    float margin = Standards.MinimumPiece(main.Width) + 8f;
+                    fromMax = math.max(margin, at - reach);
+                    toMin = math.min(main.Path.Length - margin, at + reach);
+                }
                 var spec = new RampSpec
                 {
                     Name = "a collector road", Form = RampForm.Collector, Role = Role.Collector, Radius = standards.ConnectorRadius * 2f,
-                    Start = Anchor.Exit(main.Id, 0f, at - reach), End = Anchor.Entry(main.Id, at + reach, main.Path.Length),
+                    Start = Anchor.Exit(main.Id, 0f, fromMax), End = Anchor.Entry(main.Id, toMin, main.Path.Length),
                 };
                 spec.Start.Parallel = spec.End.Parallel = true;
                 var placed = layout.Place(spec);

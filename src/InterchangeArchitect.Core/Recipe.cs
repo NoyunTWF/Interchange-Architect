@@ -9,11 +9,11 @@ namespace InterchangeArchitect.Core
     public enum RecipeKind { Three, Four, Service }
 
     /// <summary>
-    /// How one turn is served. Left turns between highways: a loop, a flyover through the middle (stack style) or a sweeping
-    /// flyover round it (turbine style); right turns are always direct ramps. A service interchange's exits and entries: a
-    /// diagonal ramp, a loop, or both (a diagonal for the right turn and a loop for the left).
+    /// How one turn is served. Left turns between highways: a loop, a flyover through the middle (stack style), a sweeping
+    /// flyover round it (turbine style), or a windmill blade; right turns are always direct ramps. A service interchange's
+    /// exits and entries: a diagonal ramp, a loop, or both (a diagonal for the right turn and a loop for the left).
     /// </summary>
-    public enum TurnForm { Loop, Flyover, Sweep, Diagonal, Both }
+    public enum TurnForm { Loop, Flyover, Sweep, Diagonal, Both, Windmill }
 
     /// <summary>
     /// A design as its parts, not its geometry: which kind of ramp each turn gets, collector roads, and the most levels. The
@@ -36,6 +36,9 @@ namespace InterchangeArchitect.Core
         /// <summary>Two highways crossing: every left turn leaves and joins with a right turn (the compact stack).</summary>
         public bool Shared;
 
+        /// <summary>Two highways crossing: carriageways swap sides round a hollow central square (the diverging windmill).</summary>
+        public bool Braided;
+
         /// <summary>A highway crossing a road: the ramps' junctions further out on the road.</summary>
         public bool Spread;
 
@@ -55,20 +58,27 @@ namespace InterchangeArchitect.Core
         public static readonly string[] Roundabouts = { "dumbbell", "dogbone", "two-bridge", "three-level", "diverging" };
 
         /// <summary>How many turns the player sets.</summary>
-        public int TurnCount => Kind == RecipeKind.Four ? 4 : Kind == RecipeKind.Three ? (Y ? 0 : 2) : SinglePoint || Roundabout.Length > 0 ? 0 : 4;
+        public int TurnCount => Kind == RecipeKind.Four ? (Braided ? 0 : 4) : Kind == RecipeKind.Three ? (Y ? 0 : 2) : SinglePoint || Roundabout.Length > 0 ? 0 : 4;
 
         /// <summary>The forms a turn of this kind may take.</summary>
-        public TurnForm[] Choices => Kind == RecipeKind.Service ? new[] { TurnForm.Diagonal, TurnForm.Loop, TurnForm.Both } : new[] { TurnForm.Loop, TurnForm.Flyover, TurnForm.Sweep };
+        public TurnForm[] Choices => Kind == RecipeKind.Service ? new[] { TurnForm.Diagonal, TurnForm.Loop, TurnForm.Both }
+            : Kind == RecipeKind.Four ? new[] { TurnForm.Loop, TurnForm.Flyover, TurnForm.Sweep, TurnForm.Windmill }
+            : new[] { TurnForm.Loop, TurnForm.Flyover, TurnForm.Sweep };
 
-        /// <summary>Collector roads can go with these turns: two highways crossing with two loops or more, or loops for every service ramp.</summary>
+        /// <summary>Collector roads can go with these turns: two highways crossing with two loops or more (no windmill blades), or all loops/both on a service site.</summary>
         public bool CollectorsFit
         {
             get
             {
-                int loops = 0;
-                foreach (var form in Turns) if (form == TurnForm.Loop) loops++;
-                if (Kind == RecipeKind.Four) return loops >= 2;
-                return Kind == RecipeKind.Service && TurnCount == 4 && loops == 4;
+                int loops = 0, boths = 0, windmills = 0;
+                foreach (var form in Turns)
+                {
+                    if (form == TurnForm.Loop) loops++;
+                    if (form == TurnForm.Both) boths++;
+                    if (form == TurnForm.Windmill) windmills++;
+                }
+                if (Kind == RecipeKind.Four) return !Braided && loops >= 2 && windmills == 0;
+                return Kind == RecipeKind.Service && TurnCount == 4 && (loops == 4 || boths == 4);
             }
         }
 
@@ -86,7 +96,7 @@ namespace InterchangeArchitect.Core
             if (turn < 0 || turn >= copy.Turns.Length || Array.IndexOf(Choices, form) < 0) return copy;
             copy.Turns[turn] = form;
             if (!copy.CollectorsFit) copy.Collectors = false;
-            if (copy.Shared && Array.Exists(copy.Turns, other => other != copy.Turns[0] || other == TurnForm.Loop)) copy.Shared = false;
+            if (copy.Shared && Array.Exists(copy.Turns, other => other != copy.Turns[0] || other == TurnForm.Loop || other == TurnForm.Windmill)) copy.Shared = false;
             return copy;
         }
 
@@ -99,17 +109,19 @@ namespace InterchangeArchitect.Core
                 case TurnForm.Flyover: return "Flyover";
                 case TurnForm.Sweep: return "Sweeping flyover";
                 case TurnForm.Diagonal: return "Diagonal";
+                case TurnForm.Windmill: return "Windmill ramp";
                 default: return "Diagonal and loop";
             }
         }
 
-        private static readonly string[] FormWords = { "loop", "flyover", "sweep", "diagonal", "both" };
+        private static readonly string[] FormWords = { "loop", "flyover", "sweep", "diagonal", "both", "windmill" };
 
         /// <summary>One line of words, e.g. "four loop flyover loop flyover collectors levels 3": what the saved designs file keeps.</summary>
         public string ToText()
         {
             var words = new List<string> { Kind == RecipeKind.Three ? "three" : Kind == RecipeKind.Four ? "four" : "service" };
             if (Kind == RecipeKind.Three && Y) words.Add("y");
+            if (Kind == RecipeKind.Four && Braided) words.Add("braided");
             if (Kind == RecipeKind.Service && SinglePoint) words.Add("single-point");
             if (Kind == RecipeKind.Service && Roundabout.Length > 0) words.Add(Roundabout);
             for (int index = 0; index < TurnCount && index < Turns.Length; index++) words.Add(FormWords[(int)Turns[index]]);
@@ -136,6 +148,7 @@ namespace InterchangeArchitect.Core
             }
             int at = 1;
             if (at < words.Length && recipe.Kind == RecipeKind.Three && words[at] == "y") { recipe.Y = true; at++; }
+            if (at < words.Length && recipe.Kind == RecipeKind.Four && words[at] == "braided") { recipe.Braided = true; at++; }
             if (at < words.Length && recipe.Kind == RecipeKind.Service && words[at] == "single-point") { recipe.SinglePoint = true; at++; }
             if (at < words.Length && recipe.Kind == RecipeKind.Service && Array.IndexOf(Roundabouts, words[at]) >= 0) recipe.Roundabout = words[at++];
             var turns = new TurnForm[recipe.TurnCount];
@@ -150,7 +163,7 @@ namespace InterchangeArchitect.Core
                 switch (words[at])
                 {
                     case "collectors": recipe.Collectors = true; break;
-                    case "shared": recipe.Shared = recipe.Kind == RecipeKind.Four; break;
+                    case "shared": recipe.Shared = recipe.Kind == RecipeKind.Four && !recipe.Braided; break;
                     case "spread": recipe.Spread = recipe.Kind == RecipeKind.Service; break;
                     case "fixed": recipe.Fixed = true; break;
                     case "levels":

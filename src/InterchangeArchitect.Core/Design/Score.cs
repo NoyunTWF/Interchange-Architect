@@ -97,7 +97,9 @@ namespace InterchangeArchitect.Core.Design
                     float price = strand.Role == Role.Crossroad && strand.Tier == 0 ? 8f * strand.Lanes
                         : Standards.PricePer8(lanes, strand.Bridge[k], rise) + 10f * Standards.UpkeepPer8(lanes, strand.Bridge[k]);
                     metrics[(int)Term.Cost] += price * step / 8f;
-                    if (strand.Bridge[k])
+                    // A tunnel is deck too, about twice a bridge's (GAME-FACTS 1: tunnel and elevated prices).
+                    if (strand.Tunnel != null && strand.Tunnel[k]) metrics[(int)Term.BridgeArea] += 2f * step * strand.Width;
+                    else if (strand.Bridge[k])
                     {
                         metrics[(int)Term.BridgeArea] += step * width;
                         run += step;
@@ -154,6 +156,10 @@ namespace InterchangeArchitect.Core.Design
                 float speed = Standards.SpeedKph(strand.Designed.MinimumRadius);
                 metrics[(int)Term.RampSpeed] += math.max(0f, 1f - speed / target);
                 if (strand.Role == Role.Loop) metrics[(int)Term.Safety] += system ? 1f : 0.4f;
+                // A windmill's blade crosses its highway on its tight turn: steep and hard to see ahead (RAA, catalogue 1a:
+                // "steep grades, sight problems"; windmills are rarely built now).
+                if (design != null && strand.Movement >= 0 && strand.Movement < design.Movements.Count && design.Movements[strand.Movement].Form == RampForm.Windmill)
+                    metrics[(int)Term.Safety] += 1.5f;
                 if (strand.Designed.MinimumRadius < 45f) metrics[(int)Term.Safety] += 0.5f;
                 bool startsAtTerminal = layout.Nodes[strand.StartNode].Kind == NodeKind.Terminal, endsAtTerminal = layout.Nodes[strand.EndNode].Kind == NodeKind.Terminal;
                 if (startsAtTerminal || endsAtTerminal) terminalRamps++;
@@ -161,6 +167,11 @@ namespace InterchangeArchitect.Core.Design
                 float edge = EdgeDistance(site, strand);
                 metrics[(int)Term.Room] += math.max(0f, (30f - edge) / 30f);
             }
+            // A braided design's inner turns leave and join from the fast lane, on the outside of their swapped carriageways:
+            // drivers look for exits on the slow side (Caltrans, CD 122), so each such exit and entry costs as a tight curve does.
+            if (design != null && design.Braided)
+                foreach (var movement in design.Movements)
+                    if (!movement.Through && movement.Turn > 0f) metrics[(int)Term.Safety] += 2f * 0.5f;
             if (site.Kind == SiteKind.Service4)
             {
                 // A terminal ramp that serves both turns makes one of them turn left across the crossroad's traffic.

@@ -33,9 +33,9 @@ export interface PanelPlace { x: number; y: number; }
 
 /** A way through from the road end on show, and the lanes the player gave it (0: the planner's choice). */
 export interface LaneWay { words: string; lanes: number; }
-/** A turn's form: loops and flyovers between highways, diagonals and loops on a service interchange. */
-export type TurnForm = "Loop" | "Flyover" | "Sweep" | "Diagonal" | "Both";
-const FORMS: readonly TurnForm[] = ["Loop", "Flyover", "Sweep", "Diagonal", "Both"];
+/** A turn's form: loops, flyovers and windmill blades between highways; diagonals and loops on a service interchange. */
+export type TurnForm = "Loop" | "Flyover" | "Sweep" | "Diagonal" | "Both" | "Windmill";
+const FORMS: readonly TurnForm[] = ["Loop", "Flyover", "Sweep", "Diagonal", "Both", "Windmill"];
 
 /** One entry of the design picker: a named family or a saved design, and whether it fits the site. */
 export interface DesignOption {
