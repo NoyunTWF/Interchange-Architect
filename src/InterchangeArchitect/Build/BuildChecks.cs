@@ -314,9 +314,10 @@ namespace InterchangeArchitect.Build
         }
 
         // A piece on the ground is laid on the ground the game finds, which can lie metres off the straight line between its
-        // pinned ends (3-6 m on the test sites' unshaped hill and valley, 30 November 2026): its height is matched this loosely,
-        // still short of the 7.5 m that keeps two roads apart, so a road over or under it is never taken for it.
-        private const float GroundUp = 7f;
+        // pinned ends (3-4 m on the test sites' unshaped hill and valley, 30 November 2026): its height is matched this loosely,
+        // still short of the 6.5 m a path keeps over a road (the closest two ways stack, GAME-FACTS 10), so nothing over or
+        // under it is taken for it.
+        private const float GroundUp = 6f;
         private const float GroundElevation = 1f;
 
         private static bool OnGround(PlannedPiece piece, float t) => math.lerp(piece.StartElevation, piece.EndElevation, t) < GroundElevation;
