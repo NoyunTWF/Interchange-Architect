@@ -104,7 +104,9 @@ namespace InterchangeArchitect.Tool
                 if (untouchable != null) { stretch.Stopped = untouchable; break; }
                 var old = Old(entities, edge);
                 // Leaves the area anywhere along it (a road bowing out of a concave area, or the node beyond outside): cut just
-                // inside where it first leaves, the rest built again from the node beyond.
+                // inside where it first leaves, the rest built again from the node beyond. The edge's own curve is checked, not
+                // only the node beyond: FirstExit walks the sampled curve and catches it leaving and coming back in between two
+                // samples, so an edge is taken up whole only when all of it lies inside the area, whatever its nodes.
                 var line = Line(old.Curve, old.StartNode == node);
                 float exit = SiteGeometry.FirstExit(boundary, line.Points);
                 if (exit >= 0f)

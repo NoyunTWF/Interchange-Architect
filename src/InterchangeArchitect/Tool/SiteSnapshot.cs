@@ -115,7 +115,6 @@ namespace InterchangeArchitect.Tool
             EndPrefabs = new Entity[ends.Count];
             EndClasses = new string[ends.Count];
             for (int index = 0; index < ends.Count; index++) { Ends[index] = ends[index].End; EndPrefabs[index] = ends[index].Prefab; EndClasses[index] = ends[index].Class; }
-            Fingerprint = fingerprint;
             CustomisedEnds = TrafficModCheck.CustomisedNodes(entities, Ends);
             var names = world.GetOrCreateSystemManaged<Game.UI.NameSystem>();
             string Name(Entity edge)
@@ -140,6 +139,11 @@ namespace InterchangeArchitect.Tool
                 stretches.Add(stretch);
             }
             Stretches = stretches.ToArray();
+            // The stretches too: zoning painted or a stop placed on one after the preview stops its walk earlier, and the plan's
+            // roads start from where it stopped.
+            foreach (var stretch in Stretches)
+                fingerprint += SiteGeometry.StretchPrint(stretch.End, stretch.Edges.Select(old => (old.Edge.Index, old.Edge.Version)), stretch.Back.Position);
+            Fingerprint = fingerprint;
             CustomisedStretchNodes = TrafficModCheck.CustomisedNodes(entities, stretches.SelectMany(stretch => stretch.Nodes()).Distinct());
 
             Terrain = Ground(ref heights, low - Margin, high + Margin);

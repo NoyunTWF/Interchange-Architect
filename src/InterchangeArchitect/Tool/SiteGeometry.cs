@@ -77,6 +77,18 @@ namespace InterchangeArchitect.Tool
             return fraction <= 1f;
         }
 
+        /// <summary>
+        /// A road's last stretch for the site's fingerprint: which end, the edges it takes up and where the road would start
+        /// instead (to 0.1 m). A sum over stretches, so their order doesn't matter.
+        /// </summary>
+        internal static long StretchPrint(int end, IEnumerable<(int Index, int Version)> edges, float3 start)
+        {
+            long print = 1000003L * (end + 1) + math.hash((int3)math.round(start * 10f));
+            int position = 0;
+            foreach (var (index, version) in edges) print += (long)math.hash(new int3(index, version, ++position)) * 31;
+            return print;
+        }
+
         internal static void Bounds(IReadOnlyList<float2> ring, out float2 low, out float2 high)
         {
             low = new float2(float.MaxValue);
