@@ -84,8 +84,9 @@ namespace InterchangeArchitect.Core.Design
                     metrics[(int)Term.Height] = math.max(metrics[(int)Term.Height], rise);
                     deviation += math.abs(rise);
                     samples++;
-                    // The land an interchange takes is what its ramps enclose; the through roads would be there anyway.
-                    bool ramp = strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Crossroad && strand.Role != Role.Split;
+                    // The land an interchange takes is what its ramps enclose; the through roads would be there anyway, and so
+                    // would a collector road's strip alongside them (it runs beside its main line, Grammar.CollectorApart).
+                    bool ramp = strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Crossroad && strand.Role != Role.Split && strand.Role != Role.Collector;
                     if (ramp && k % 3 == 0) hull.Add(strand.Points[k]);
                     if (k == 0) continue;
                     float step = strand.Stations[k] - strand.Stations[k - 1];
@@ -168,6 +169,10 @@ namespace InterchangeArchitect.Core.Design
                     }
             }
 
+            // At Realistic size a two-highway design is judged as a real one: weaving on the main lanes, at highway speed, counts
+            // double (taking it onto slower collector roads is what those are for), and every ramp nose on the main lanes beyond one
+            // exit and one entry per carriageway costs a Looks point (the target look: ramps leave and join collector roads).
+            float real = site.Kind == SiteKind.System4 ? math.saturate(standards.Size * 2f - 1f) : 0f;
             // Weaving: an entry followed by an exit on the same road, the shorter the worse (WSDOT Exh. 1360-3).
             float weave = new Standards(1f).SpacingWeave(system);
             foreach (var strand in layout.Strands)
@@ -180,12 +185,22 @@ namespace InterchangeArchitect.Core.Design
                         if (attachments[j].Kind == NodeKind.Diverge)
                         {
                             float gap = attachments[j].Station - attachments[i].Station;
-                            if (gap < weave) { metrics[(int)Term.Weaving] += 1f + (1f - gap / weave); metrics[(int)Term.Safety] += 0.5f * (1f - gap / weave); }
+                            float main = strand.Role == Role.Mainline ? 1f + real : 1f;
+                            if (gap < weave) { metrics[(int)Term.Weaving] += main * (1f + (1f - gap / weave)); metrics[(int)Term.Safety] += main * 0.5f * (1f - gap / weave); }
                             break;
                         }
                 }
             }
-            metrics[(int)Term.Looks] = Looks(layout, site) + Lopsided(site, design);
+            // Lopsided counts double at Realistic too: a real-scale crossing shows its balance (or lack of it) from far off.
+            metrics[(int)Term.Looks] = Looks(layout, site) + Lopsided(site, design) * (1f + real);
+            if (real > 0f)
+                foreach (var strand in layout.Strands)
+                {
+                    if (strand.Role != Role.Mainline) continue;
+                    int noses = 0;
+                    foreach (var attachment in strand.Attachments) if (attachment.Kind == NodeKind.Diverge || attachment.Kind == NodeKind.Merge) noses++;
+                    metrics[(int)Term.Looks] += real * math.max(0, noses - 2);
+                }
             metrics[(int)Term.Realism] = Realism(layout, site, design, metrics[(int)Term.Levels]);
             return metrics;
         }
