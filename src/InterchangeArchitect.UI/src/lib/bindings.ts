@@ -21,7 +21,7 @@ export function useToolState() {
 }
 
 export type Action = "toggleTool" | "close" | "clearArea" | "undo" | "build" | "removeLast" | "nextDesign";
-export type TextTrigger = "openLink" | "setPriority";
+export type TextTrigger = "openLink" | "setPriority" | "pickDesign" | "editDesign" | "saveDesign" | "deleteDesign";
 export type ToggleTrigger = "setPanelCollapsed" | "setShapeGround";
 export type NumberTrigger = "setSize";
 export type PlaceTrigger = "setPanelPlace";
