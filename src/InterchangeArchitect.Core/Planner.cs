@@ -339,6 +339,9 @@ namespace InterchangeArchitect.Core
 
         public bool Buildable => Pieces.Count > 0;
 
+        /// <summary>The design's ramps take the lanes the player gives a way through by hand (<see cref="PlanRequest.LaneChoices"/>).</summary>
+        public bool LanesByHand;
+
         /// <summary>The Size the plan was made at: below the one asked for when the area was too tight for it (−1: not planned).</summary>
         public float Size = -1f;
 

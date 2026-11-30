@@ -293,7 +293,8 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Builds a solved design in full: graded ground, the pieces, the label and the measured terms.</summary>
         internal static InterchangePlan Materialise(Site site, Result result, List<Movement> movements)
         {
-            var built = new InterchangePlan();
+            // Lanes by hand reach the ramps of the highway-to-highway designs (Grammar.RampLanes, FourLegSpec) and no others.
+            var built = new InterchangePlan { LanesByHand = site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4 };
             var layout = result.Layout;
             var ends = site.Request.Ends;
             var legOf = new int[ends.Length];
@@ -347,6 +348,7 @@ namespace InterchangeArchitect.Core.Design
             to.DesignKey = from.DesignKey;
             to.Label = from.Label;
             to.Description = from.Description;
+            to.LanesByHand = from.LanesByHand;
             to.Alternatives.AddRange(from.Alternatives);
             to.Recipe = from.Recipe;
             to.RecipeTurns.AddRange(from.RecipeTurns);

@@ -63,7 +63,8 @@ namespace InterchangeArchitect.Tool
 
         /// <summary>The road ends bringing traffic in that have two ways through or more: the ones with lanes to share out.</summary>
         private List<OpenEnd> Choosable() =>
-            ShownPlan == null || !ShownPlan.Buildable ? new List<OpenEnd>()
+            // Only a design whose ramps take the player's lanes offers them: a service interchange's or a network's ramps don't.
+            ShownPlan == null || !ShownPlan.Buildable || !ShownPlan.LanesByHand ? new List<OpenEnd>()
                 : (PlannedSnapshot?.Ends ?? new OpenEnd[0]).Where(end => end.LanesIn > 0 && Ways(end).Count >= 2).ToList();
 
         /// <summary>

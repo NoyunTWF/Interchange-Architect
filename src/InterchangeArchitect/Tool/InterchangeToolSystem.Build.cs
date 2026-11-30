@@ -281,21 +281,27 @@ namespace InterchangeArchitect.Tool
                 foreach (var line in roads.Allowed) Log("allowed: " + line);
                 if (!roads.Applied)
                 {
-                    // A junction taken up first comes back before the ground does.
-                    if (run.TakenUp != null)
+                    run.Report.Insert(0, "Nothing was built. " + Refusal(roads, Middle(run.Boundary)));
+                    // The ground goes back first; a junction taken up before the build comes back after it, on the old ground, as
+                    // Remove does (a road holds the ground under it at its own height).
+                    var taken = run.TakenUp;
+                    void Done()
                     {
-                        var taken = run.TakenUp;
-                        run.TakenUp = null;
+                        if (taken == null) { FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed."); return; }
                         State.Summary = "Putting the junction back...";
                         Touch();
                         World.GetOrCreateSystemManaged<RemoveBuildSystem>().Begin(new Entity[0], taken.Merged, back =>
                         {
                             Log("junction put back: " + back.Summary);
-                            AfterRoads(roads);
+                            if (back.Applied) { FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed."); return; }
+                            // Not back: a record of the junction's roads, so Remove last interchange can build them again.
+                            var record = new BuildRecord { Boundary = run.Boundary, EndsBefore = run.Snapshot.Ends, Label = "the junction's old roads", Picked = PickedEnds?.ToArray() };
+                            record.Merged.AddRange(taken.Merged);
+                            LastBuild = record;
+                            run.Report.Add("The junction's old roads aren't back yet. Press Remove last interchange to build them again.");
+                            FinishBuild(false, "Not built, and the junction's old roads aren't back yet: press Remove last interchange.");
                         });
-                        return;
                     }
-                    run.Report.Insert(0, "Nothing was built. " + Refusal(roads, Middle(run.Boundary)));
                     if (run.Undo != null)
                     {
                         State.Summary = "Putting the ground back...";
@@ -303,11 +309,11 @@ namespace InterchangeArchitect.Tool
                         World.GetOrCreateSystemManaged<TerrainBuildSystem>().Begin(run.Undo, ground =>
                         {
                             Log("ground put back: " + ground.Summary);
-                            FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
+                            Done();
                         });
                         return;
                     }
-                    FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
+                    Done();
                     return;
                 }
                 // The ends the design joined: where the rebuilt roads start, for those it rebuilt.
