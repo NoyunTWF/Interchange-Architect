@@ -135,6 +135,7 @@ namespace InterchangeArchitect.Core.Design
         {
             Request = request;
             Tight = request.Tight;
+            FrameChoice = request.Frame;
             Mirrored = request.LeftHandTraffic;
             Standards = new Standards(request.Size, request.Tight);
             var boundary = request.Boundary ?? new float2[0];

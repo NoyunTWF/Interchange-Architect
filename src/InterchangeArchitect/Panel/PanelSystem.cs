@@ -42,6 +42,15 @@ namespace InterchangeArchitect.Panel
                 Trigger("build", () => _tool.Build());
                 Trigger("removeLast", () => _tool.RemoveLast());
                 Trigger("nextDesign", () => _tool.NextDesign());
+                Trigger("growArea", () => _tool.GrowArea());
+                Trigger<bool>("setPicking", value => _tool.SetPicking(value));
+                Trigger<double>("stepLaneEnd", step => { if (!double.IsNaN(step)) _tool.StepLaneEnd(step < 0 ? -1 : 1); });
+                // The tool clamps the lanes to the road's own.
+                AddBinding(new TriggerBinding<double, double>(Group, "setWayLanes", (way, lanes) => Safe("setWayLanes", () =>
+                {
+                    if (double.IsNaN(way) || double.IsInfinity(way) || double.IsNaN(lanes) || double.IsInfinity(lanes)) return;
+                    _tool.SetWayLanes((int)Math.Round(Math.Max(-1, Math.Min(1000, way))), (int)Math.Round(Math.Max(0, Math.Min(100, lanes))));
+                })));
                 AddPickerTriggers();
                 // Plan settings: clamped here, saved, then the tool plans again with them.
                 Trigger<string>("setPriority", name =>
@@ -172,6 +181,20 @@ namespace InterchangeArchitect.Panel
             json.Append(",\"warning\":"); String(json, state.Warning);
             json.Append(",\"report\":"); Strings(json, state.Report);
             json.Append(",\"messages\":"); Strings(json, state.Messages);
+            json.Append(",\"picking\":").Append(state.Picking ? "true" : "false");
+            json.Append(",\"picked\":").Append(Integer(state.Picked));
+            json.Append(",\"roomMetres\":").Append(Number(state.RoomMetres));
+            json.Append(",\"roomLine\":"); String(json, state.RoomLine);
+            json.Append(",\"laneEnd\":"); String(json, state.LaneEnd);
+            json.Append(",\"laneEndLanes\":").Append(Integer(state.LaneEndLanes));
+            json.Append(",\"laneWays\":[");
+            for (int index = 0; index < (state.LaneWays?.Length ?? 0); index++)
+            {
+                if (index > 0) json.Append(',');
+                json.Append("{\"words\":"); String(json, state.LaneWays[index]);
+                json.Append(",\"lanes\":").Append(Integer(state.WayLanes != null && index < state.WayLanes.Length ? state.WayLanes[index] : 0)).Append('}');
+            }
+            json.Append(']');
             json.Append(",\"discord\":").Append(InterchangeSettings.DiscordAddress.Length > 0 ? "true" : "false");
             json.Append(",\"picker\":"); PickerJson(json, state.Picker);
             return json.Append(",\"settings\":").Append(settingsJson).Append('}').ToString();

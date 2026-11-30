@@ -10,8 +10,12 @@ import styles from "../Panel.module.css";
 /** What each row does, shown when the pointer rests on it. Keyed by the row's label. */
 export const TIPS: Record<string, string> = {
     "Open road ends": "Ends of roads in the area with nothing joined to them: where the interchange will connect. On the map, green ends bring traffic in, orange ends take it out, blue ends do both.",
-    "Area": "The size of the area you drew.",
+    "Area": "The size of the area the interchange may use: the one you drew, or the one the tool worked out round the roads you picked.",
     "Clear area": "Removes the area so you can draw a new one. Ctrl+Z brings it back.",
+    "Clear roads": "Lets go of every picked road so you can pick again. Ctrl+Z brings them back.",
+    "Draw an area instead": "Draw the area yourself: the design must fit inside it, and every open road end in it is joined. Good for grabbing many ends at once.",
+    "Pick roads instead": "Click the roads to join instead. The tool works out the area the design needs.",
+    "Make it bigger": "Makes the area bigger by that much on every side and designs the interchange again. The roads inside it are rebuilt as part of the interchange. Ctrl+Z goes back.",
     "Ramps": "How many ramps the shown design has: the roads that take traffic from one highway to another.",
     "Bridges": "How many bridges the shown design has. Bridges cost far more to build and keep than roads on the ground.",
     "Levels": "How many road levels stack up where the design crosses itself. Fewer levels means lower, cheaper bridges.",
@@ -29,7 +33,8 @@ export const TIPS: Record<string, string> = {
 /** The longer help under each section's and setting's (?) button. */
 export const HELP: Record<string, string> = {
     settings: "Each change here designs the interchange again for the same area. They are saved for next time.",
-    ends: "The tool reads every road end in the area that has nothing joined to it, and pairs one-way highways into roads. Draw the area round all the ends you want to join, with room between them for the ramps.",
+    lanes: "A road end's lanes, left to right as drivers see them. Give a way through its own lanes and the design splits the road there: the wide road ends and narrower roads carry on side by side. Auto leaves it to the planner. Lane balance still comes first, so a ramp may get fewer lanes than you ask for where the road it leaves would keep too few.",
+    ends: "The tool reads the road ends you picked, or every open end in the area you drew, and pairs one-way highways into roads. Picking works out the room the design needs by itself; a drawn area is a limit the design must fit inside.",
     design: "The planner tries many layouts and keeps the ones that pass every rule: clearance under bridges, grades, curves and every way through. The label is the nearest named type; the colours on the map show each level.",
     priority: "Every design that fits is scored. The priority decides what counts most in that score, so a different priority can pick a different design.",
     size: "Real interchanges have long ramps and merges. Compact shortens them so the interchange fits a city; Realistic keeps them as engineers would.",
@@ -50,7 +55,7 @@ export function ToolbarTip({ children }: { children: React.ReactElement }) {
     if (!ui.Tooltip) return children;
     return <ui.Tooltip direction="up" delayTime={250} tooltip={<div className={styles.tip}>
         <strong>Interchange Architect</strong>
-        <div>Draw an area over the open ends of the highways to join. The tool finds every open road end inside it.</div>
+        <div>Click the roads to join, or draw an area over their open ends. The tool designs the interchange and shows it before building.</div>
         <div className={styles.hotkey}>Ctrl+Shift+J</div>
     </div>}>{children}</ui.Tooltip>;
 }

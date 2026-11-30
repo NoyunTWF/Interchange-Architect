@@ -38,6 +38,23 @@ namespace InterchangeArchitect.Tool
 
         public string Warning = "";
 
+        /// <summary>The player starts by clicking the roads to join (the default); false while drawing an area instead.</summary>
+        public bool Picking = true;
+
+        /// <summary>Open road ends picked.</summary>
+        public int Picked;
+
+        /// <summary>How much further out the area should reach for more turns to fit, metres; 0 while unknown or no step helps.</summary>
+        public float RoomMetres;
+
+        /// <summary>That in words: "Every turn fits with the area about 120 m further out."</summary>
+        public string RoomLine = "";
+
+        /// <summary>Lanes by hand: the road end on show ("From the west"; empty when none), its lanes in, its ways through ("Left to the north") and the lanes the player gave each (0: the planner's choice).</summary>
+        public string LaneEnd = "";
+        public int LaneEndLanes;
+        public string[] LaneWays = new string[0];
+        public int[] WayLanes = new int[0];
         /// <summary>The design picker's list, pick and advice.</summary>
         public PickerState Picker = new PickerState();
 

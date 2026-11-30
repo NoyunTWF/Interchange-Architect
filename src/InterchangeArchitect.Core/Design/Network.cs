@@ -1800,6 +1800,11 @@ namespace InterchangeArchitect.Core.Design
             return served;
         }
 
+        /// <summary>A left-out line no room would serve: the movements no class allows, said by <see cref="LeftOut"/>.</summary>
+        internal static bool ByRule(string line) =>
+            line.StartsWith("Left out: paths to highways.", StringComparison.Ordinal) || line.StartsWith("Left out: paths onto the ring", StringComparison.Ordinal)
+            || line.StartsWith("Left out: tracks to roads.", StringComparison.Ordinal) || line.StartsWith("Left out: U-turns", StringComparison.Ordinal);
+
         /// <summary>
         /// What the plan chose not to serve, in plain words: the movements no class allows (paths onto highways, tracks onto
         /// roads, U-turns), slip roads that didn't fit, legs left unconnected and pairs of joined ends that can't reach each other.

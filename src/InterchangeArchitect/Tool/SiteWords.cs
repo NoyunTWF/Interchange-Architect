@@ -108,6 +108,15 @@ namespace InterchangeArchitect.Tool
 
         private static string Degrees(float angle) => string.Format(CultureInfo.InvariantCulture, "{0:0}°", angle);
 
+        /// <summary>Where a point lies from the middle, in words: "north-east".</summary>
+        internal static string Compass(float2 point, float2 middle)
+        {
+            float2 offset = point - middle;
+            float angle = math.degrees(math.atan2(offset.y, offset.x));
+            string[] names = { "east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east" };
+            return names[(int)math.floor(((angle % 360f + 360f + 22.5f) % 360f) / 45f) % 8];
+        }
+
         private static string Count(int count, string thing) =>
             count.ToString(CultureInfo.InvariantCulture) + " " + thing + (count == 1 ? "" : "s");
     }

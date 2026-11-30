@@ -11,6 +11,7 @@ using Game.Input;
 using Game.Prefabs;
 using Game.Tools;
 using InterchangeArchitect.Core;
+using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine.InputSystem;
@@ -29,7 +30,7 @@ namespace InterchangeArchitect.Tool
         // A big stack or a trumpet with long ramps still fits in well under this.
         private const float LargestSide = 3000f;
         private readonly List<float2> corners = new List<float2>();
-        private readonly List<(float2[] Corners, bool Closed)> history = new List<(float2[], bool)>();
+        private readonly List<(float2[] Corners, bool Closed, float3[] Picked, float Margin, bool Picking)> history = new List<(float2[], bool, float3[], float, bool)>();
         private readonly RightClickGesture rightClick = new RightClickGesture();
         private bool areaClosed;
         private int dragging = -1;
@@ -50,6 +51,24 @@ namespace InterchangeArchitect.Tool
         private readonly List<InterchangePlan> designs = new List<InterchangePlan>();
         private int designIndex;
         private string plannedSignature;
+
+        // Picking (the default way to start): the open ends the player clicked, by place, and the area round them that the tool
+        // works out itself, grown when the design needs more room.
+        private const float PickMargin = 60f;
+        // A click on open ground picks up every open end this near.
+        private const float PickRadius = 500f;
+        // A divided highway's other carriageway ends this near, heading the same way: picked with it.
+        private const float PartnerReach = 60f;
+        private static readonly float[] PickSteps = { 60f, 120f, 200f, 320f, 480f };
+        private readonly List<float3> picked = new List<float3>();
+        private float pickMargin = PickMargin;
+        private bool autoGrown;
+
+        // How much more room every turn needs, found on a worker after the plan is on show.
+        private Task<(float Metres, string Line)> roomTask;
+        private CancellationTokenSource roomCancel;
+        private int roomVersion;
+        private bool roomOnOpen;
 
         public ToolState State { get; } = new ToolState();
         public override string toolID => "Interchange Architect";
@@ -105,7 +124,8 @@ namespace InterchangeArchitect.Tool
                 RefreshStage();
                 // The Options page saves without telling the tool, so a plan made under other settings is planned again.
                 bool stale = Plan != null && plannedSignature != (Mod.Settings?.PlanSignature() ?? "");
-                if (replanOnOpen || stale) { replanOnOpen = false; Replan(); }
+                if (replanOnOpen || stale) { replanOnOpen = false; roomOnOpen = false; Replan(); }
+                else if (roomOnOpen) { roomOnOpen = false; StartRoom(Plan, PlannedRequest); }
             }
             catch (Exception exception) { Fail(exception, "The interchange tool could not open."); }
         }
@@ -144,9 +164,13 @@ namespace InterchangeArchitect.Tool
         {
             if (State.Stage == ToolStage.Building) return;
             State.Report = new string[0];
-            if (corners.Count > 0) Remember();
+            if (corners.Count > 0 || picked.Count > 0) Remember();
             ResetPick();
             corners.Clear();
+            picked.Clear();
+            pickMargin = PickMargin;
+            laneChoices.Clear();
+            laneEnd = null;
             areaClosed = false;
             dragging = -1;
             Replan();
@@ -154,7 +178,7 @@ namespace InterchangeArchitect.Tool
 
         public void CloseArea()
         {
-            if (areaClosed || State.Stage == ToolStage.Building) return;
+            if (areaClosed || State.Stage == ToolStage.Building || State.Picking) return;
             if (corners.Count < 3) { Message("Place at least three corners first."); return; }
             if (SiteGeometry.CrossesItself(corners, true)) { Message("The outline crosses itself. Move a corner first."); return; }
             Remember();
@@ -170,6 +194,11 @@ namespace InterchangeArchitect.Tool
             corners.Clear();
             corners.AddRange(last.Corners);
             areaClosed = last.Closed;
+            picked.Clear();
+            picked.AddRange(last.Picked);
+            pickMargin = last.Margin;
+            // Picked ends belong to picking: back in the mode they were saved in, or a drawn area would join every end in it.
+            State.Picking = last.Picking;
             dragging = -1;
             Replan();
         }
@@ -207,6 +236,12 @@ namespace InterchangeArchitect.Tool
                     planTask = null;
                     replanOnOpen = true;
                 }
+                if (roomTask != null && !roomTask.IsCompleted)
+                {
+                    roomCancel?.Cancel();
+                    roomTask = null;
+                    roomOnOpen = true;
+                }
                 // The invisible build tool briefly owns the tool slot while a build stage applies.
                 if (State.Stage != ToolStage.Building) State.Stage = ToolStage.Closed;
                 Touch();
@@ -220,7 +255,9 @@ namespace InterchangeArchitect.Tool
             try
             {
                 base.InitializeRaycast();
-                m_ToolRaycastSystem.typeMask = TypeMask.Terrain;
+                // Picking clicks roads as well as the ground.
+                m_ToolRaycastSystem.typeMask = State.Picking ? TypeMask.Terrain | TypeMask.Net : TypeMask.Terrain;
+                m_ToolRaycastSystem.netLayerMask = Game.Net.Layer.Road;
             }
             catch (Exception exception) { LogUpdateError(exception, "Interchange Architect: setting up the terrain raycast failed"); }
         }
@@ -232,6 +269,7 @@ namespace InterchangeArchitect.Tool
             {
                 applyMode = ApplyMode.None;
                 AdoptFinishedPlan();
+                AdoptRoom();
                 WatchBuild();
                 if (!IsActive || State.Stage == ToolStage.Building) return inputDependencies;
                 var input = InputManager.instance;
@@ -251,7 +289,8 @@ namespace InterchangeArchitect.Tool
             var keyboard = Keyboard.current;
             bool overWorld = input.controlOverWorld;
             float3? hit = null;
-            if (overWorld && GetRaycastResult(out _, out RaycastHit raycast) && math.all(math.isfinite(raycast.m_HitPosition))) hit = raycast.m_HitPosition;
+            var hitEntity = Entity.Null;
+            if (overWorld && GetRaycastResult(out hitEntity, out RaycastHit raycast) && math.all(math.isfinite(raycast.m_HitPosition))) hit = raycast.m_HitPosition;
             Cursor = hit;
 
             // Picking reach grows with the camera's distance, so corners stay grabbable when zoomed out.
@@ -260,12 +299,12 @@ namespace InterchangeArchitect.Tool
             if (hit.HasValue && camera != null)
                 reach = math.clamp(math.distance((float3)camera.transform.position, hit.Value) * 0.03f, 4f, 80f);
             Reach = reach;
-            float2? snapped = hit.HasValue ? Snap(hit.Value.xz, reach) : (float2?)null;
+            float2? snapped = hit.HasValue && !State.Picking ? Snap(hit.Value.xz, reach) : (float2?)null;
             // The preview reads these directly and the panel shows neither, so no Touch (a full panel state rebuild).
             Snapped = snapped;
             float2 point = snapped ?? (hit.HasValue ? hit.Value.xz : float2.zero);
             int hovered = -1;
-            if (hit.HasValue && dragging < 0)
+            if (hit.HasValue && dragging < 0 && !State.Picking)
             {
                 float best = reach;
                 for (int index = 0; index < corners.Count; index++)
@@ -288,10 +327,16 @@ namespace InterchangeArchitect.Tool
             if (escape)
             {
                 if (dragging >= 0) { RestoreDrag(); return; }
-                if (corners.Count > 0) ClearArea(); else Close();
+                if (corners.Count > 0 || picked.Count > 0) ClearArea(); else Close();
                 return;
             }
             if (control && keyboard.zKey.wasPressedThisFrame) { Undo(); return; }
+            if (State.Picking)
+            {
+                if (rightClicked && hit.HasValue) { Unpick(hit.Value); return; }
+                if (hit.HasValue && overWorld && (Pressed(applyAction) || (mouse != null && mouse.leftButton.wasPressedThisFrame))) Pick(hitEntity, hit.Value);
+                return;
+            }
             if (keyboard != null && (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame)) { CloseArea(); return; }
             if (rightClicked && dragging < 0) { RemoveCorner(hovered); return; }
 
@@ -361,7 +406,7 @@ namespace InterchangeArchitect.Tool
             bool moved = math.distance(corners[corner], dragStart) > 0.5f;
             // A corner grown from an edge was remembered when it was inserted, so it replans even if it did not move.
             bool inserted = beforeDrag == null;
-            if (!inserted && moved) history.Add((beforeDrag, areaClosed));
+            if (!inserted && moved) history.Add((beforeDrag, areaClosed, picked.ToArray(), pickMargin, State.Picking));
             beforeDrag = null;
             if (moved || inserted) Replan();
         }
@@ -393,7 +438,7 @@ namespace InterchangeArchitect.Tool
 
         private void Remember()
         {
-            history.Add((corners.ToArray(), areaClosed));
+            history.Add((corners.ToArray(), areaClosed, picked.ToArray(), pickMargin, State.Picking));
             if (history.Count > 64) history.RemoveAt(0);
         }
 
@@ -403,6 +448,11 @@ namespace InterchangeArchitect.Tool
             planCancel?.Cancel();
             planCancel = null;
             planTask = null;
+            roomCancel?.Cancel();
+            roomCancel = null;
+            roomTask = null;
+            roomOnOpen = false;
+            State.Picked = picked.Count;
             Plan = null;
             PlannedRequest = null;
             designs.Clear();
@@ -433,7 +483,7 @@ namespace InterchangeArchitect.Tool
             if (!IsActive) { replanOnOpen = true; Touch(); return; }
             var boundary = corners.ToArray();
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            var snapshot = SiteSnapshot.Capture(EntityManager, World, boundary);
+            var snapshot = SiteSnapshot.Capture(EntityManager, World, boundary, PickedEnds);
             double captureMilliseconds = clock.Elapsed.TotalMilliseconds;
             Snapshot = snapshot;
             State.OpenEnds = snapshot.Ends.Length;
@@ -447,6 +497,7 @@ namespace InterchangeArchitect.Tool
                 Priority = settings?.Priority ?? Priority.Balanced,
                 Size = math.saturate(settings?.Size ?? 0.5f),
                 ShapeGround = settings?.ShapeGround ?? true,
+                LaneChoices = Choices(snapshot.Ends),
             };
             ApplyPick(request);
             var cancel = new CancellationTokenSource();
@@ -507,13 +558,14 @@ namespace InterchangeArchitect.Tool
                 foreach (var alternative in plan.Alternatives) if (alternative != null && alternative.Buildable) designs.Add(alternative);
             }
             State.Summary = plan.SummaryLine;
-            // The planner's own lines on movements it chose not to serve go with its messages.
-            State.Messages = plan.Messages.Concat(plan.LeftOut).Distinct().ToArray();
+            // The planner's own lines on movements it chose not to serve go with its messages, in plain words; the detail is logged.
+            State.Messages = Core.Plain.Lines(plan.Messages.Concat(plan.LeftOut)).ToArray();
             if (State.Stage != ToolStage.Building) State.Stage = plan.Buildable ? ToolStage.Planned : ToolStage.Drawing;
             if (!IsActive && State.Stage != ToolStage.Building) State.Stage = ToolStage.Closed;
             ShowDesign();
+            StartRoom(plan, taskRequest);
             Log(Invariant($"plan in {plan.Milliseconds:0.0} ms: {plan.Movements.Count} movements, {plan.Pieces.Count} pieces, {designs.Count} designs ({plan.DesignsTried} tried, {plan.DesignsPassed} passed); {plan.SummaryLine} {plan.Reason}"));
-            foreach (var message in plan.Messages) Log(message);
+            foreach (var message in plan.Messages.Concat(plan.LeftOut).Distinct()) Log(message);
         }
 
         private void RefreshStage()
@@ -530,9 +582,9 @@ namespace InterchangeArchitect.Tool
             if (State.Stage == ToolStage.Drawing && Plan == null)
             {
                 State.Summary = "";
-                State.Messages = corners.Count == 0
-                    ? new[] { "Draw an area over the open ends of the roads to join: click corners, then click the first corner to close it." }
-                    : new string[0];
+                State.Messages = corners.Count > 0 ? new string[0] : State.Picking
+                    ? new[] { "Click the roads to join, or click once near the gap to pick up every open end there. Click a road again to leave it out." }
+                    : new[] { "Draw an area over the open ends of the roads to join: click corners, then click the first corner to close it." };
             }
             Touch();
         }
@@ -547,6 +599,12 @@ namespace InterchangeArchitect.Tool
             State.Label = State.Reason = State.Description = "";
             State.Design = State.Designs = State.Ramps = State.Bridges = State.Levels = 0;
             State.CanBuild = false;
+            State.RoomMetres = 0f;
+            State.RoomLine = "";
+            State.LaneEnd = "";
+            State.LaneEndLanes = 0;
+            State.LaneWays = new string[0];
+            State.WayLanes = new int[0];
         }
 
         /// <summary>The design on show, into the panel's state.</summary>
@@ -564,7 +622,7 @@ namespace InterchangeArchitect.Tool
                 // An alternative can leave out other ends or ramps than the best: its own text, not the best's.
                 State.Summary = shown.SummaryLine;
                 var rebuilds = LastStretch.Words(LastStretch.TakenUp(shown, PlannedSnapshot));
-                State.Messages = rebuilds.Concat(shown.Messages).Concat(shown.LeftOut).Distinct().ToArray();
+                State.Messages = Core.Plain.Lines(rebuilds.Concat(shown.Messages).Concat(shown.LeftOut)).ToArray();
                 State.Warning = Warning(PlannedSnapshot, shown.Rebuilt);
                 var (ramps, bridges, levels) = InterchangeArchitect.Build.BuildChecks.Count(shown);
                 State.Ramps = ramps;
@@ -573,6 +631,7 @@ namespace InterchangeArchitect.Tool
             }
             else State.Ramps = State.Bridges = State.Levels = 0;
             State.CanBuild = buildable && State.Stage == ToolStage.Planned;
+            ShowLanes();
             ShowPicker();
         }
 
@@ -586,6 +645,13 @@ namespace InterchangeArchitect.Tool
                 replanOnOpen = false;
                 corners.Clear();
                 history.Clear();
+                picked.Clear();
+                laneChoices.Clear();
+                laneEnd = null;
+                pickMargin = PickMargin;
+                roomCancel?.Cancel();
+                roomTask = null;
+                roomOnOpen = false;
                 areaClosed = false;
                 dragging = -1;
                 Plan = null;

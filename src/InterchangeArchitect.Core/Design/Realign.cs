@@ -19,6 +19,9 @@ namespace InterchangeArchitect.Core.Design
         /// on a clean frame: they stay exactly as drawn.</summary>
         private const float CleanMetres = 2f, CleanDegrees = 2f;
 
+        /// <summary>How many of the best-scoring frames the search keeps while it looks.</summary>
+        private const int TopKept = 24;
+
         /// <summary>Approaches swing a leg by at most this much onto the frame.</summary>
         private const float MostSwingDegrees = 40f;
 
@@ -30,6 +33,16 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>Tests' window into the frame chosen.</summary>
         internal static System.Action<string> Note;
+
+        /// <summary>
+        /// The frames the planner may try, best first: frames scoring alike are near ties, and which design fits can turn on them,
+        /// so a site whose ends move by a few centimetres must not be planned on one frame only (06:24:36 planned a full cloverleaf
+        /// or left two turns out on its rounded ends).
+        /// </summary>
+        internal const int MostFrames = 3;
+
+        /// <summary>Which of the best frames to lay out on (0: the best), and how many different ones the search found.</summary>
+        public int FrameChoice, FrameCount = 1;
 
         private enum FitKind { None, Along, Arc, Reverse }
 
@@ -89,7 +102,9 @@ namespace InterchangeArchitect.Core.Design
                 middle = math.lerp(a, b, math.saturate(math.dot(middle - a, b - a) / math.max(1f, math.lengthsq(b - a))));
             }
 
-            float design = Standards.MainlineRadius, least = Standards.MinimumRadius(Role.Mainline) * 0.5f;
+            // The least keeps 20 m in hand: the rules measure the carriageways' cubic pieces, which found 131 m on a 150 m arc (his
+            // 06:24:36 drawn at 50 ha), against the main line's least of 140 m.
+            float design = Standards.MainlineRadius, least = Standards.MinimumRadius(Role.Mainline) * 0.5f + 20f;
             // Room a leg needs before the crossing for a ramp off and a ramp on (a guess from the compact cloverleaf's leads
             // and loops); short of it, every metre counts far more than how the approaches bend.
             float need = math.lerp(200f, 420f, Standards.Size);
@@ -99,10 +114,8 @@ namespace InterchangeArchitect.Core.Design
             int count = Legs.Count;
             var outward = new float2[count];
             var fits = new Fit[count];
-            var bestOutward = new float2[count];
-            var bestFits = new Fit[count];
-            float bestScore = float.MinValue;
-            float2 bestCentre = Centre;
+            // The best few frames, best first: copies only when one makes the list.
+            var top = new List<(float Score, float2 Centre, Fit[] Fits, float2[] Outward)>();
             int combinations = 1;
             for (int i = 0; i < routes.Count + free.Count; i++) combinations *= angles.Count;
 
@@ -135,16 +148,34 @@ namespace InterchangeArchitect.Core.Design
                         }
                         if (!ok) continue;
                         float score = FrameScore(fits, outward, design, need);
-                        if (score > bestScore)
-                        {
-                            bestScore = score;
-                            bestCentre = centre;
-                            System.Array.Copy(fits, bestFits, count);
-                            System.Array.Copy(outward, bestOutward, count);
-                        }
+                        if (top.Count == TopKept && score <= top[TopKept - 1].Score) continue;
+                        int at = 0;
+                        while (at < top.Count && top[at].Score >= score) at++;
+                        top.Insert(at, (score, centre, (Fit[])fits.Clone(), (float2[])outward.Clone()));
+                        if (top.Count > TopKept) top.RemoveAt(TopKept);
                     }
                 }
-            if (bestScore == float.MinValue) { Note?.Invoke("frame: none fits"); return; }
+            if (top.Count == 0) { Note?.Invoke("frame: none fits"); return; }
+            // Different frames, not neighbours of one: the crossing moved or a highway turned.
+            var frames = new List<(float Score, float2 Centre, Fit[] Fits, float2[] Outward)>();
+            foreach (var candidate in top)
+            {
+                bool different = true;
+                foreach (var frame in frames)
+                {
+                    float turned = 0f;
+                    for (int i = 0; i < count; i++) turned = math.max(turned, math.abs(Plan.Turn(frame.Outward[i], candidate.Outward[i])));
+                    if (math.distance(frame.Centre, candidate.Centre) < spread * 0.1f && math.degrees(turned) < 4f) { different = false; break; }
+                }
+                if (different) frames.Add(candidate);
+                if (frames.Count == MostFrames) break;
+            }
+            FrameCount = frames.Count;
+            var chosen = frames[math.min(FrameChoice, frames.Count - 1)];
+            float bestScore = chosen.Score;
+            float2 bestCentre = chosen.Centre;
+            var bestFits = chosen.Fits;
+            var bestOutward = chosen.Outward;
             Note?.Invoke($"frame centre {bestCentre} score {bestScore:0} rooms {string.Join(", ", System.Array.ConvertAll(bestFits, f => f.Room.ToString("0")))} bends {string.Join(", ", System.Array.ConvertAll(bestFits, f => f.Bend.ToString("0")))} radii {string.Join(", ", System.Array.ConvertAll(bestFits, f => f.Radius.ToString("0")))}");
             Centre = bestCentre;
             // Each direction of a highway runs on one line through the crossing: its two carriageways' offsets meet half way.
