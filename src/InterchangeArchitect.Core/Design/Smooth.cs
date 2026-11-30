@@ -6,18 +6,19 @@ namespace InterchangeArchitect.Core.Design
 {
     /// <summary>
     /// The smooth pass on a design's plan, between the layout and the levels, so the levels, the score and the rules all see
-    /// the smoothed roads (the way "smooth" works in the game's road tools, done here before anything is built):
+    /// the smoothed roads (the way "smooth" works in the game's road tools, done here before anything is built). Its other
+    /// halves are in Levels (crests rounded over the decks, the city road's grade carried on, a fork's branches level along
+    /// their taper) and Pieces (even pieces on curves, finer ones on raised vertical curves, a split cut where it has parted).
     /// - Transition spirals: wherever a road's curvature jumps (a straight into a loop, one arc into a tighter one) it now
-    ///   changes steadily over a spiral, by easing the curvature with a moving average. That never tightens a curve (an
-    ///   average is never more than the sharpest value it averages) and keeps the total turn; small wiggles shorter than
-    ///   the spiral average out too.
-    /// - Each smoothed stretch then ends exactly where and how it ended before: three gentle changes of curvature along the
-    ///   curves (none on the straights) are solved for, a few Gauss-Newton steps, so nodes, attachments and every station
-    ///   along the road stay where they were. A stretch that can't be put back within millimetres stays as it was.
-    /// - Leads (where a ramp parts from or joins the road beside it), a two-way road's split and the stretch round every
-    ///   attachment are left exactly as laid: the game's split rules were measured on those shapes.
-    /// - Where the game will merge the first piece into the city's road (same prefab carrying straight on, GAME-FACTS 9),
-    ///   that piece is held straight on the road's own line, so the merged edge stays one straight road with no jog.
+    ///   changes steadily over a spiral, by easing the curvature with a moving average. An average is never sharper than the
+    ///   values it averages and keeps the total turn; small wiggles shorter than the spiral average out too.
+    /// - Each smoothed stretch then ends exactly where and how it ended before, the way a spiral is set out: the straights
+    ///   either side of a curve lengthen or shorten while the curve keeps its radius (a few Gauss-Newton steps; gentle changes
+    ///   of curvature only where a stretch has no straight to work with). Everything along the road past a stretch moves
+    ///   with it, so nodes and attachments stay where they are on the plan.
+    /// - Left as laid: leads (where a ramp parts from or joins the road beside it), a two-way road's split, the stretch round
+    ///   every attachment, the first piece the game merges into the city's road (GAME-FACTS 9), and any road whose smoothed
+    ///   line would come closer to a road beside it, curve under the rules' least radius, or move more than 2.5 m.
     /// </summary>
     internal static class Smooth
     {
@@ -27,7 +28,10 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>A spiral is half as long as the tightest radius in its stretch, within these.</summary>
         private const float ShortestSpiral = 20f, LongestSpiral = 60f;
 
-        /// <summary>The first piece from an open end that the game merges into the city's road: this long and straight.</summary>
+        /// <summary>
+        /// The first piece from an open end: this long, at the city road's own grade (Levels), left as laid in plan and cut there
+        /// (Pieces), because the game merges it into the city's road when it carries the same prefab on (GAME-FACTS 9).
+        /// </summary>
         public const float CityPiece = 40f;
 
         /// <summary>Room kept untouched round each node part-way along a road and past each lead.</summary>
@@ -42,7 +46,10 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Tests' window into stretches left as they were, and why.</summary>
         internal static System.Action<string> Note;
 
-        /// <summary>Tests' switch to leave parts of the pass out, by name ("plan", "shoulders", "city", "joins", "cuts", "lead"), to see what each does.</summary>
+        /// <summary>
+        /// Tests' switch to leave parts of the pass out, by name ("plan", "shoulders", "city", "joins", "cuts", "splitcut",
+        /// "citycut", "vertical", "fit"), to see what each does.
+        /// </summary>
         internal static string Without = "";
 
         internal static bool On(string part) => Without.IndexOf(part, System.StringComparison.Ordinal) < 0;
@@ -106,7 +113,7 @@ namespace InterchangeArchitect.Core.Design
             var fixedZones = new List<(float From, float To)>();
             foreach (var (from, to) in Levels.NoCutZones(layout, strand, new List<Crossing>())) fixedZones.Add((from - LeadMargin, to + LeadMargin));
             foreach (var attachment in strand.Attachments) fixedZones.Add((attachment.Station - AttachmentRoom, attachment.Station + AttachmentRoom));
-            // The piece the game merges into the city's road stays as laid (the frame's approach starts with it straight).
+            // The piece the game merges into the city's road stays as laid: it carries the city road straight on.
             if (Merges(layout, strand, true)) fixedZones.Add((0f, CityPiece));
             if (Merges(layout, strand, false)) fixedZones.Add((length - CityPiece, length));
             fixedZones.Sort((x, y) => x.From.CompareTo(y.From));
