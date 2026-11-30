@@ -180,7 +180,8 @@ namespace InterchangeArchitect.Core.Design
                         float station = first ? Smooth.CityPiece : length - Smooth.CityPiece;
                         // Only where the road runs straight on there: a cut inside a bend would crowd out the one where it starts.
                         if (math.abs(strand.Path.TurnBetween(first ? 0f : station, first ? station : length)) > math.radians(1f)) continue;
-                        bool clear = !InZone(station, true);
+                        // Optional, like the split's: never over a road below or where a pillar can't stand.
+                        bool clear = !InZone(station, true) && !InZone(station);
                         foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
                         if (clear) hard.Add(station);
                     }
