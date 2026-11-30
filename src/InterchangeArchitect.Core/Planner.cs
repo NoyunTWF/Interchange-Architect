@@ -108,6 +108,21 @@ namespace InterchangeArchitect.Core
         /// <summary>Breaks exact ties between designs; the same request and seed always give the same plan.</summary>
         public uint Seed;
 
+        /// <summary>The design picker: empty plans the best design (Auto); a family's name (as the plan's <see cref="InterchangePlan.Fits"/> list them) plans only that family.</summary>
+        public string Family = "";
+
+        /// <summary>A recipe to plan exactly (a saved design, or one changed in the editor); null for none. Wins over <see cref="Family"/>.</summary>
+        public Recipe Recipe;
+
+        /// <summary>The saved design <see cref="Recipe"/> came from, for the plan's words; empty for an unsaved one.</summary>
+        public string RecipeName = "";
+
+        /// <summary>The player's saved designs, so the plan can say which of them fit here.</summary>
+        public SavedDesign[] Saved = new SavedDesign[0];
+
+        /// <summary>What every try of one planning run found for the picker (copies of the request share it).</summary>
+        internal Design.Picker.Survey Survey;
+
         /// <summary>The planner's last try on a tight site: the tightest curves, short tapers and closer nose spacing the rules allow.</summary>
         internal bool Tight;
 
@@ -262,6 +277,24 @@ namespace InterchangeArchitect.Core
         /// <summary>The next-best designs, best first, each a whole plan (for Next design).</summary>
         public readonly List<InterchangePlan> Alternatives = new List<InterchangePlan>();
 
+        /// <summary>The design picker's list: every named family, then the saved designs, each with whether it fits here and why not.</summary>
+        public readonly List<DesignFit> Fits = new List<DesignFit>();
+
+        /// <summary>The picked design can't be built here: why, in plain words (empty otherwise).</summary>
+        public string PickFailed = "";
+
+        /// <summary>Families to try instead: ones that fit when the pick doesn't, or a roomier one when it would look cramped.</summary>
+        public readonly List<string> Others = new List<string>();
+
+        /// <summary>The picked design would look cramped here: why and what to do (empty when it looks fine, and under Auto).</summary>
+        public string Cramped = "";
+
+        /// <summary>The design as a recipe, to save or change; null for a network.</summary>
+        public Recipe Recipe;
+
+        /// <summary>The recipe's turns in words for this site, e.g. "From the west to the north", one per <see cref="Recipe.Turns"/>.</summary>
+        public readonly List<string> RecipeTurns = new List<string>();
+
         public bool Buildable => Pieces.Count > 0;
 
         /// <summary>The Size the plan was made at: below the one asked for when the area was too tight for it (−1: not planned).</summary>
@@ -301,6 +334,7 @@ namespace InterchangeArchitect.Core
         public static InterchangePlan Plan(PlanRequest request, CancellationToken cancel)
         {
             var clock = Stopwatch.StartNew();
+            Design.Picker.Start(request);
             var plan = PlanAt(request, cancel);
             // No room as the roads are: first with their last stretches inside the area rebuilt (a proper interchange at the
             // Size asked), then at the Compact lengths with the tightest curves, tapers and nose spacing the rules allow (and a
@@ -315,6 +349,7 @@ namespace InterchangeArchitect.Core
                 // Nothing fits even rebuilt: say why, measured to where the roads could start.
                 if (!plan.Buildable && rebuilt != null) plan = rebuilt;
             }
+            Design.Picker.Finish(request, plan);
             plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
             return plan;
         }
