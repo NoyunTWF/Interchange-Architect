@@ -109,7 +109,7 @@ namespace InterchangeArchitect.Core
                 case TurnForm.Flyover: return "Flyover";
                 case TurnForm.Sweep: return "Sweeping flyover";
                 case TurnForm.Diagonal: return "Diagonal";
-                case TurnForm.Windmill: return "Windmill blade";
+                case TurnForm.Windmill: return "Windmill ramp";
                 default: return "Diagonal and loop";
             }
         }

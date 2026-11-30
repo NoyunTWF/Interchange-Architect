@@ -177,14 +177,14 @@ test("the picker's list, advice and editor are read, typed and clamped", async (
         turns: [{ label: "From the west to the north", form: "Loop" }, { label: "From the north to the east", form: "Sweep" },
             { label: "From the east to the south", form: "Windmill" }],
         choices: [{ form: "Loop", label: "Loop" }, { form: "Flyover", label: "Flyover" }, { form: "Sweep", label: "Sweeping flyover" },
-            { form: "Windmill", label: "Windmill blade" }],
+            { form: "Windmill", label: "Windmill ramp" }],
     } }).picker;
     assert.equal(good.pick, "family:Turbine");
     assert.equal(good.options.length, 2);
     assert.deepEqual(good.options[1], { name: "Mine", group: "Custom", also: "", saved: true, applies: true, fits: true, squeezed: true, reason: "" });
     assert.deepEqual(good.others, ["Trumpet A", "Trumpet B"]);
     assert.deepEqual(good.turns.map(turn => turn.form), ["Loop", "Sweep", "Windmill"]);
-    assert.equal(good.choices[3].label, "Windmill blade");
+    assert.equal(good.choices[3].label, "Windmill ramp");
     assert.equal(good.choices[2].label, "Sweeping flyover");
     assert.equal(good.levels, 3);
 
