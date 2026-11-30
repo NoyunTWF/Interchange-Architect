@@ -284,6 +284,7 @@ namespace InterchangeArchitect.Core.Design
                     Network.Compass(site, site.Legs[turn.From]), Network.Compass(site, site.Legs[turn.To]), why));
             }
             built.Messages.AddRange(built.LeftOut);
+            Levels.RoundCrests(layout, result.Crossings);
             Ground ground = site.Request.ShapeGround ? Ground.Build(layout) : null;
             Pieces.Emit(layout, result.Crossings, ground, built);
             var metrics = (float[])result.Metrics.Clone();

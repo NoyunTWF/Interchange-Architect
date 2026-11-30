@@ -1606,6 +1606,7 @@ namespace InterchangeArchitect.Core.Design
             var layout = attempt.Layout;
             var request = site.Request;
             var built = new InterchangePlan();
+            Levels.RoundCrests(layout, attempt.Crossings);
             Ground ground = request.ShapeGround ? Ground.Build(layout) : null;
             Pieces.Emit(layout, attempt.Crossings, ground, built);
             if (ground != null)

@@ -213,22 +213,28 @@ namespace InterchangeArchitect.Core.Design
             }
             if (best == null) { failure = lastFailure; return false; }
             Orient(layout, crossings, best);
-            // Smoothed, the crests over the decks are rounded last, on the arrangement and grades the search chose, road by road,
-            // each kept only where every road still fits: rounding one road's crest can lift another over it, and a steeper
-            // grade is worse than a corner.
-            HashSet<int> rounded = null;
-            if (!layout.Site.Request.Rough && Smooth.On("shoulders"))
-            {
-                rounded = new HashSet<int>();
-                foreach (var strand in strands)
-                {
-                    if (!crossings.Exists(crossing => crossing.Over == strand.Id)) continue;
-                    rounded.Add(strand.Id);
-                    if (!Profiles(layout, crossings, rounded, out _)) rounded.Remove(strand.Id);
-                }
-            }
-            Profiles(layout, crossings, rounded, out _);
+            Profiles(layout, crossings, null, out _);
             return true;
+        }
+
+        /// <summary>
+        /// Smoothed, the crests over the decks are rounded on a chosen design, on the arrangement and grades its search settled,
+        /// road by road, each kept only where every road still fits (rounding one road's crest can lift another over it, and a
+        /// steeper grade is worse than a corner). After the score: a rounded crest is how the design is drawn, not which design.
+        /// </summary>
+        public static void RoundCrests(Layout layout, List<Crossing> crossings)
+        {
+            if (layout.Site.Request.Rough || !Smooth.On("shoulders")) return;
+            var rounded = new HashSet<int>();
+            foreach (var strand in layout.Strands)
+            {
+                if (!crossings.Exists(crossing => crossing.Over == strand.Id)) continue;
+                rounded.Add(strand.Id);
+                if (!Profiles(layout, crossings, rounded, out _)) rounded.Remove(strand.Id);
+            }
+            if (rounded.Count == 0) return;
+            Profiles(layout, crossings, rounded, out _);
+            MarkBridges(layout, crossings);
         }
 
         /// <summary>Applies a choice: decision false puts the higher corridor id over (ramps over trunks over main lines).</summary>
