@@ -2117,6 +2117,8 @@ namespace InterchangeArchitect.Core.Design
             built.Label = attempt.CoreLabel != null ? attempt.CoreLabel + " network" : "Street network";
             if (attempt.CoreLabel == "Highway") built.Label = attempt.Diamonds > 0 ? (attempt.Diamonds == 1 ? "Diamond interchange" : "Diamond interchanges") : "Highway with links";
             if (attempt.CoreLabel == null && streets == 0 && paths == 0 && tracks > 0) built.Label = "Track links";
+            // Highways that only carry on into each other (two ends meeting end to end) have no street in them.
+            if (attempt.CoreLabel == null && streets == 0 && paths == 0 && tracks == 0 && highways > 0) built.Label = highways == 1 ? "Highway link" : "Highway links";
             built.Description = (attempt.CoreDescription != null ? attempt.CoreDescription + "; " : "") + network;
             built.DesignKey = "Network " + attempt.CoreKey;
             if (attempt.Hub)

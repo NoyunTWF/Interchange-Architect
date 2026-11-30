@@ -228,7 +228,7 @@ namespace InterchangeArchitect.Build
         {
             private const float Bucket = 16f;
             private const float Step = 2f;
-            private readonly Dictionary<long, List<(float3 Point, int Piece)>> points = new Dictionary<long, List<(float3, int)>>();
+            private readonly Dictionary<long, List<(float3 Point, int Piece, bool Ground)>> points = new Dictionary<long, List<(float3, int, bool)>>();
             public readonly float Across, Up;
 
             public PlanCoverage(IReadOnlyList<PlannedPiece> pieces, float across = 2.5f, float up = 3f)
@@ -242,10 +242,11 @@ namespace InterchangeArchitect.Build
                     int steps = math.max(2, (int)math.ceil(length / Step));
                     for (int step = 0; step <= steps; step++)
                     {
-                        var point = Bezier(piece.Start, piece.StartControl, piece.EndControl, piece.End, step / (float)steps);
+                        float t = step / (float)steps;
+                        var point = Bezier(piece.Start, piece.StartControl, piece.EndControl, piece.End, t);
                         long key = Key(point.xz);
-                        if (!points.TryGetValue(key, out var list)) points[key] = list = new List<(float3, int)>();
-                        list.Add((point, index));
+                        if (!points.TryGetValue(key, out var list)) points[key] = list = new List<(float3, int, bool)>();
+                        list.Add((point, index, OnGround(piece, t)));
                     }
                 }
             }
@@ -260,11 +261,11 @@ namespace InterchangeArchitect.Build
                     for (int z = -1; z <= 1; z++)
                     {
                         if (!points.TryGetValue(Key(cell + new int2(x, z)), out var list)) continue;
-                        foreach (var (planned, piece) in list)
+                        foreach (var (planned, piece, ground) in list)
                         {
                             float distance = math.distance(planned.xz, point.xz);
                             // Half a step of slack: the samples are 2 m apart along the piece.
-                            if (distance > Across + Step * 0.5f || math.abs(planned.y - point.y) > Up || distance >= bestDistance) continue;
+                            if (distance > Across + Step * 0.5f || math.abs(planned.y - point.y) > (ground ? math.max(Up, GroundUp) : Up) || distance >= bestDistance) continue;
                             bestDistance = distance;
                             best = piece;
                         }
@@ -304,12 +305,22 @@ namespace InterchangeArchitect.Build
             for (int step = 1; step < steps; step++)
             {
                 one[0] = Bezier(piece.Start, piece.StartControl, piece.EndControl, piece.End, step / (float)steps);
+                float up = OnGround(piece, step / (float)steps) ? math.max(reach, GroundUp) : reach;
                 bool on = false;
-                foreach (var line in near) if (OnLine(one, line, reach)) { on = true; break; }
+                foreach (var line in near) if (OnLine(one, line, reach, up)) { on = true; break; }
                 if (!on) return false;
             }
             return true;
         }
+
+        // A piece on the ground is laid on the ground the game finds, which can lie metres off the straight line between its
+        // pinned ends (3-4 m on the test sites' unshaped hill and valley, 30 November 2026): its height is matched this loosely,
+        // still short of the 6.5 m a path keeps over a road (the closest two ways stack, GAME-FACTS 10), so nothing over or
+        // under it is taken for it.
+        private const float GroundUp = 6f;
+        private const float GroundElevation = 1f;
+
+        private static bool OnGround(PlannedPiece piece, float t) => math.lerp(piece.StartElevation, piece.EndElevation, t) < GroundElevation;
 
         public enum Kind { Ours, Merged, City }
 
@@ -318,8 +329,9 @@ namespace InterchangeArchitect.Build
         /// (it splits and rebuilds round joins); some of it, a city road the game merged with one of our pieces.
         /// </summary>
         /// <summary>Every point of one line lies within <paramref name="reach"/> (across, and up) of another line's polyline.</summary>
-        public static bool OnLine(IReadOnlyList<float3> points, IReadOnlyList<float3> line, float reach)
+        public static bool OnLine(IReadOnlyList<float3> points, IReadOnlyList<float3> line, float reach, float up = -1f)
         {
+            if (up < 0f) up = reach;
             if (points.Count == 0 || line.Count < 2) return false;
             foreach (var point in points)
             {
@@ -330,7 +342,7 @@ namespace InterchangeArchitect.Build
                     float2 ab = b.xz - a.xz;
                     float t = math.lengthsq(ab) > 1e-6f ? math.saturate(math.dot(point.xz - a.xz, ab) / math.lengthsq(ab)) : 0f;
                     float3 nearest = math.lerp(a, b, t);
-                    near = math.distance(nearest.xz, point.xz) <= reach && math.abs(nearest.y - point.y) <= reach;
+                    near = math.distance(nearest.xz, point.xz) <= reach && math.abs(nearest.y - point.y) <= up;
                 }
                 if (!near) return false;
             }
