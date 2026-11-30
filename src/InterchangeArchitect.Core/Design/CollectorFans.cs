@@ -290,12 +290,15 @@ namespace InterchangeArchitect.Core.Design
             float end = inbound ? main.Length - reserve : main.Length - road.SplitEnd - 35f;
             float offset = road.HalfWidth + 0.5f * Standards.OneWayWidth(1) + 10f;
             float2 Parallel(float station) => main.PointAt(station) - Plan.Left(Plan.Direction(main.AngleAt(station))) * offset;
+            // On a road leaving the interchange the collector brings back the highway's last lane, so it merges into all of its lanes:
+            // into four lanes or more the game needs 15° (GameRules.MergeIntoFourDegrees), so the collector comes in a degree steeper.
+            float merge = !inbound && road.Lanes >= 4 ? GameRules.MergeIntoFourDegrees + 1f : 14f;
             foreach (float taper in new[] { 110f, 140f, 170f, 200f })
             {
                 float first = start + taper, last = end - taper;
                 if (last < first + 65f) continue;
                 var exit = Path.Biarc(main.PointAt(start), main.AngleAt(start) - math.radians(14f), Parallel(first), main.AngleAt(first));
-                var entry = Path.Biarc(Parallel(last), main.AngleAt(last), main.PointAt(end), main.AngleAt(end) + math.radians(14f));
+                var entry = Path.Biarc(Parallel(last), main.AngleAt(last), main.PointAt(end), main.AngleAt(end) + math.radians(merge));
                 if (exit == null || entry == null || math.min(exit.MinimumRadius, entry.MinimumRadius) < 155f) continue;
                 var path = Path.From(exit.StartPoint, exit.StartAngle).Then(exit);
                 float at = 0f;
