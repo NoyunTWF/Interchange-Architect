@@ -1,6 +1,7 @@
 // Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -158,6 +159,22 @@ namespace InterchangeArchitect.Core.Design
             }
             if (best != null)
                 for (int i = 0; i < spare.Count && best.Alternatives.Count < Alternatives; i++) best.Alternatives.Add(spare[i]);
+            if (best != null && site.Kind == SiteKind.System4 && request.Size >= 0.75f && !labels.Any(name => name.Contains("with collector roads")))
+            {
+                // The real-scale look of two highways crossing (loops and flyovers fanning off collector roads beside each)
+                // takes more land and bridges than the cheapest design: Next design always offers the best one that passes.
+                int tried = 0;
+                foreach (var result in solved)
+                {
+                    int loops = result.Design.Movements.Count(movement => movement.Form == RampForm.Loop);
+                    if (!result.Design.Collectors || loops == 0 || loops == 4) continue;
+                    if (tried++ >= 6) break;
+                    var built = Materialise(site, result, plan.Movements);
+                    if (Rules.Check(request, built).Count > 0) continue;
+                    best.Alternatives.Add(built);
+                    break;
+                }
+            }
             if (best != null) best.Alternatives.Sort((a, b) => a.Score.CompareTo(b.Score));
             return best;
         }
