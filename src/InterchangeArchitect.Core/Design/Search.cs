@@ -54,6 +54,7 @@ namespace InterchangeArchitect.Core.Design
                     var opened = Materialise(site, result, movements, out _, false);
                     var openedFound = Rules.Check(request, opened);
                     if (openedFound.Count < found.Count) { built = opened; found = openedFound; }
+                    else Levels.MarkBridges(result.Layout, result.Crossings);
                 }
                 result.Broken = found;
                 result.Built = built;

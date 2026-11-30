@@ -295,7 +295,7 @@ namespace InterchangeArchitect.Core.Design
         {
             if (!layout.Site.Legs.Exists(leg => leg.OneWay)) return true;
             var nodes = layout.Nodes;
-            bool Missing(int node) => nodes[node].Kind == NodeKind.OpenEnd && nodes[node].End <= -2;
+            bool Missing(int node) => nodes[node].Kind == NodeKind.OpenEnd && nodes[node].End <= Carriageway.MissingEnd;
             var gone = new HashSet<int>();
             foreach (var node in nodes) if (Missing(node.Id)) gone.Add(node.Id);
             // A stem's fork or join that one ramp alone uses (the other way was to or from the missing half): the ramp and the trunk

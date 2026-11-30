@@ -53,9 +53,12 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>
         /// The half a one-way road doesn't have: laid out where a divided highway's other carriageway would be, so every design
         /// keeps its shape, and its roads taken out again once the ramps are placed (Grammar.DropMissingHalves). Its end is
-        /// −2 − the real end's index: no open end, and no two the same.
+        /// <see cref="MissingEnd"/> − the real end's index: no open end, no two the same, and clear of the collector stack's
+        /// temporary ports (−2 to −9).
         /// </summary>
-        public bool Missing => End <= -2;
+        public bool Missing => End <= MissingEnd;
+
+        public const int MissingEnd = -1000;
 
         /// <summary>
         /// How wide a road that keeps this carriageway's own prefab is built: as measured, since a Road Builder highway can be
@@ -338,7 +341,7 @@ namespace InterchangeArchitect.Core.Design
             bool inbound = end.LanesIn > 0;
             var real = Carriage(index, inbound);
             var missing = Carriage(index, !inbound);
-            missing.End = -2 - index;
+            missing.End = Carriageway.MissingEnd - index;
             missing.Lanes = real.Lanes;
             missing.GameNode = 0;
             float2 heading = math.normalizesafe(Canonical(end.Direction.xz), new float2(1f, 0f));

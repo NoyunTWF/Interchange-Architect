@@ -17,7 +17,8 @@ which way it points, how high it sits, how many lanes come in and go out. It the
 ends with engineering rules and a score, shows it as a preview, and builds it with the game's own roads when you press
 **Build**.
 
-- Any angle, on hills, for left- or right-hand traffic
+- Any angle, on hills, for left- or right-hand traffic, with highways that don't line up
+- One-way highways that only leave or only arrive, joined as roads of their own
 - Railways and paths woven through: tracks keep their own line and pass under highways in tunnels and cuttings, paths cross
   ramps on footbridges or through underpasses, bus and bike lanes carry on
 - Streets too: where only streets meet, a street flyover, an underpass in a cutting or a two-level roundabout, built of
