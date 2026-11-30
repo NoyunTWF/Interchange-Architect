@@ -147,15 +147,18 @@ namespace InterchangeArchitect.Core.Design
         internal static int WideRoadCount(PlanRequest request)
         {
             if (request?.Ends == null || request.Ends.Length < 4 || request.Ends.Length > 16) return 0;
-            int lanes = 0, highways = 0, twoWay = 0;
+            int lanes = 0, highways = 0, twoWay = 0, counted = 0;
             foreach (var end in request.Ends)
             {
                 if (end == null || Modes.FamilyOf(Modes.Of(end)) != Family.Motor) return 0;
+                // Streets kept two-way are joined by links as before, not fed by fans: the site is as big as its highways alone.
+                if (request.KeepArterialsTwoWay && Modes.IsStreet(Modes.Of(end))) continue;
+                counted++;
                 lanes += end.LanesIn + end.LanesOut;
                 if (!end.OneWay) twoWay++;
                 if (end.Highway && end.OneWay) highways++;
             }
-            int roads = twoWay + (request.Ends.Length - twoWay + 1) / 2;
+            int roads = twoWay + (counted - twoWay + 1) / 2;
             return roads <= 8 && lanes >= 30 && highways >= 6 ? roads : 0;
         }
 
