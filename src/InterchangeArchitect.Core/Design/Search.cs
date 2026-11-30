@@ -168,6 +168,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 plan.SummaryLine = ends + ": no design fits.";
                 plan.Messages.Add(Short(site) ?? Explain(results, refused));
+                if (Steep(site) is string steep) plan.Messages.Add(steep);
                 return;
             }
             Copy(best, plan);
@@ -507,6 +508,23 @@ namespace InterchangeArchitect.Core.Design
         private const float FourWayRoom = 300f, ThreeWayRoom = 250f;
 
         /// <summary>A highway that ends too near the middle for any design of its site, named, with what to change.</summary>
+        /// <summary>
+        /// A highway running into the area at over 5 %: the game joins a road carried straight on from it with its last edge, so
+        /// its first stretch takes no ramp (GameRules.SteepMerge, Layout.SteepRoom). Null when no end is that steep.
+        /// </summary>
+        private static string Steep(Site site)
+        {
+            foreach (var end in site.Request.Ends)
+            {
+                if (end == null || !end.Highway || !GameRules.SteepMerge(end)) continue;
+                float grade = math.abs(end.Direction.y) / math.length(end.Direction.xz) * 100f;
+                return string.Format(CultureInfo.InvariantCulture,
+                    "The highway ending at ({0:0}, {1:0}) runs in at a {2:0} % grade: the game joins a road carried straight on from it with its last stretch, so no ramp can leave or join it for its first {3:0} m. Draw the area further along that highway, or make its last stretch flatter.",
+                    end.Position.x, end.Position.z, grade, math.min(GameRules.MergeFreePiece(end), GameRules.LongestEdge));
+            }
+            return null;
+        }
+
         private static string Short(Site site)
         {
             if (site.Kind != SiteKind.System4 && site.Kind != SiteKind.System3) return null;
