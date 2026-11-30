@@ -119,11 +119,11 @@ namespace InterchangeArchitect.Core.Design
                 {
                     float travelled = 0f;
                     var segments = strand.Path.Segments;
-                    // Smoothed, a spiral's curvature steps by a small share of the road's sharpest at each of its short arcs: only a
-                    // real jump (a road the pass left as laid) needs a break.
+                    // A spiral's curvature steps by a small share of the road's sharpest at each of its short arcs: on a road the
+                    // pass eased only a real jump (in a lead it kept as laid) needs a break; a road left as laid breaks at every one.
                     float sharpest = 0f;
                     foreach (var segment in segments) sharpest = math.max(sharpest, math.abs(segment.Curvature));
-                    float jump = smooth ? math.max(1e-5f, 0.3f * sharpest) : 1e-5f;
+                    float jump = smooth && strand.Laid != null ? math.max(1e-5f, 0.3f * sharpest) : 1e-5f;
                     for (int s = 0; s + 1 < segments.Count; s++)
                     {
                         travelled += segments[s].Length;

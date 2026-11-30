@@ -737,9 +737,15 @@ namespace InterchangeArchitect.Core.Design
             float length = strand.Path.Length, split = start ? strand.SplitStart : strand.SplitEnd;
             if (split <= 0f) return float.NaN;
             int node = start ? strand.StartNode : strand.EndNode;
+            // The other half splits at the same node, whichever way it runs (a two-way end's halves run opposite ways).
             Strand other = null;
+            bool otherStarts = false;
             foreach (var candidate in layout.Strands)
-                if (candidate.Id != strand.Id && (start ? candidate.SplitStart : candidate.SplitEnd) > 0f && (start ? candidate.StartNode : candidate.EndNode) == node) other = candidate;
+            {
+                if (candidate.Id == strand.Id) continue;
+                if (candidate.SplitStart > 0f && candidate.StartNode == node) { other = candidate; otherStarts = true; }
+                else if (candidate.SplitEnd > 0f && candidate.EndNode == node) { other = candidate; otherStarts = false; }
+            }
             if (other == null) return float.NaN;
             // The bend turns into the other where the heading stops moving away from the road's own line.
             float first = start ? strand.Path.AngleAt(0.01f) : strand.Path.AngleAt(length - 0.01f), inflection = float.NaN, widest = 0f;
@@ -753,8 +759,7 @@ namespace InterchangeArchitect.Core.Design
             for (float along = inflection; along < split - room; along += 1f)
             {
                 float2 here = strand.Path.PointAt(start ? along : length - along);
-                float otherLength = other.Path.Length;
-                float2 there = other.Path.PointAt(start ? along : otherLength - along);
+                float2 there = other.Path.PointAt(otherStarts ? along : other.Path.Length - along);
                 if (along > room && math.distance(here, there) >= strand.HalfWidth + other.HalfWidth + 1f) return start ? along : length - along;
             }
             return float.NaN;
