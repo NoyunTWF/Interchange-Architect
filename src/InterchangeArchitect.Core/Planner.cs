@@ -146,6 +146,15 @@ namespace InterchangeArchitect.Core
         /// <summary>Which of the best few frames a skewed site is laid out on (0: the best).</summary>
         internal int Frame;
 
+        internal LargeSiteSearch LargeSearch;
+
+        internal PlanRequest WithLargeSearch(LargeSiteSearch search)
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.LargeSearch = search;
+            return copy;
+        }
+
         /// <summary>The same request laid out on another of its best frames.</summary>
         internal PlanRequest OnFrame(int frame)
         {
@@ -155,11 +164,13 @@ namespace InterchangeArchitect.Core
         }
 
         /// <summary>The same request with every road that can start further back starting there; null when none can.</summary>
-        internal PlanRequest Back()
+        internal PlanRequest Back(bool highwaysOnly = false)
         {
-            if (Ends == null || !System.Array.Exists(Ends, end => end.Back != null)) return null;
+            bool Rebuild(OpenEnd end) => end?.Back != null && (!highwaysOnly || Modes.Of(end) == LegClass.Highway);
+            if (Ends == null || !System.Array.Exists(Ends, Rebuild)) return null;
+            if (highwaysOnly && !System.Array.Exists(Ends, end => end?.Back != null && !Rebuild(end))) return null;
             var copy = (PlanRequest)MemberwiseClone();
-            copy.Ends = System.Array.ConvertAll(Ends, end => end.Back ?? end);
+            copy.Ends = System.Array.ConvertAll(Ends, end => Rebuild(end) ? end.Back : end);
             copy.Rebuilt = true;
             return copy;
         }
@@ -376,10 +387,57 @@ namespace InterchangeArchitect.Core
         }
     }
 
+    /// <summary>All frame and size retries share one deadline. Keep complete, checked candidates on the planning thread
+    /// so a timeout while trying a harder connection can still return usable roads.</summary>
+    internal sealed class LargeSiteSearch
+    {
+        public readonly CancellationToken Cancellation;
+        public InterchangePlan Best;
+        public LargeSiteSearch(CancellationToken cancellation) { Cancellation = cancellation; }
+
+        public void Remember(InterchangePlan plan)
+        {
+            if (plan.Buildable) Best = Best == null ? plan : Planner.Keep(Best, plan);
+        }
+    }
+
     /// <summary>Designs the interchange for a site. Pure and deterministic: the same request always gives the same plan.</summary>
     public static class Planner
     {
         public static InterchangePlan Plan(PlanRequest request, CancellationToken cancel)
+        {
+            // Twenty separate open ends enter the best-effort network search. Its retries must share the same time limit.
+            if ((request?.Ends?.Length ?? 0) < 20) return PlanSite(request, cancel);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            deadline.CancelAfter(System.TimeSpan.FromSeconds(45));
+            var search = new LargeSiteSearch(deadline.Token);
+            var limited = request.WithLargeSearch(search);
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                var plan = PlanSite(limited, deadline.Token);
+                var best = search.Best == null ? plan : Keep(plan, search.Best);
+                if (best != plan)
+                {
+                    best.Milliseconds = plan.Milliseconds;
+                    best.Fits.AddRange(plan.Fits);
+                }
+                return best;
+            }
+            catch (System.OperationCanceledException) when (deadline.IsCancellationRequested && !cancel.IsCancellationRequested)
+            {
+                var plan = search.Best ?? new InterchangePlan { SiteLine = Count(request.Ends.Length, "open end"), SummaryLine = "No design found in time." };
+                if (search.Best == null)
+                    for (int end = 0; end < request.Ends.Length; end++)
+                        plan.Unconnected.Add(new UnconnectedEnd { End = end, Reason = "no connection passed the checks before the search ended" });
+                plan.Messages.Add("Planning reached the 45-second limit for this many road ends. Draw a smaller area to try the remaining connections.");
+                Design.Picker.Finish(limited, plan);
+                plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
+                return plan;
+            }
+        }
+
+        private static InterchangePlan PlanSite(PlanRequest request, CancellationToken cancel)
         {
             var clock = Stopwatch.StartNew();
             Design.Picker.Start(request);
@@ -405,6 +463,13 @@ namespace InterchangeArchitect.Core
                 if (rebuilt != null) plan = Keep(plan, rebuilt);
                 if (Shortfall(plan) > 0) plan = Keep(plan, Tight(PlanAt(request.At(0f, true), cancel), request.Size));
                 if (Shortfall(plan) > 0 && back != null) plan = Keep(plan, Tight(PlanAt(back.At(0f, true), cancel), request.Size));
+                // Moving street ends back with the highways can leave their junction out of reach. Keep the streets
+                // at the player's ends while the highways use their longer approaches.
+                if (plan.Unconnected.Count > 0 && !System.Array.Exists(request.Ends, end => end?.AtJunction == true))
+                {
+                    var highways = request.Back(highwaysOnly: true);
+                    if (highways != null) plan = Keep(plan, Tight(PlanAt(highways.At(0f, true), cancel), request.Size));
+                }
                 // Nothing fits even rebuilt: say why, measured to where the roads could start.
                 if (!plan.Buildable && rebuilt != null) plan = rebuilt;
             }
@@ -413,7 +478,7 @@ namespace InterchangeArchitect.Core
             return plan;
         }
 
-        private static InterchangePlan Keep(InterchangePlan best, InterchangePlan other) => Shortfall(other) < Shortfall(best) ? other : best;
+        internal static InterchangePlan Keep(InterchangePlan best, InterchangePlan other) => Shortfall(other) < Shortfall(best) ? other : best;
 
         private static InterchangePlan Tight(InterchangePlan plan, float size)
         {
@@ -468,6 +533,7 @@ namespace InterchangeArchitect.Core
                 plan.Movements.AddRange(Core.Movements.Between(ends));
                 Search.Run(request, plan, cancel);
             }
+            request?.LargeSearch?.Remember(plan);
             foreach (var alternative in plan.Alternatives) { alternative.Size = plan.Size; alternative.Tight = plan.Tight; alternative.Rebuilt = plan.Rebuilt; }
             return plan;
         }
