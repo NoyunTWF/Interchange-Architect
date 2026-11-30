@@ -335,7 +335,7 @@ namespace InterchangeArchitect.Core.Design
                 var batch = new List<Search.Result>();
                 foreach (var (_, results) in open)
                     if (round < results.Count && !batch.Contains(results[round])) batch.Add(results[round]);
-                System.Threading.Tasks.Parallel.For(0, batch.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel },
+                site.ForCandidates(batch.Count, cancel,
                     index => Search.Checked(site, request, batch[index], movements, out _));
                 cancel.ThrowIfCancellationRequested();
                 var next = new List<(DesignFit Fit, List<Search.Result> Results)>();

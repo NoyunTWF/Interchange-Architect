@@ -795,7 +795,7 @@ namespace InterchangeArchitect.Core.Design
                             // a flyover's quadrant keeps a hugging one.
                             if ((form == RampForm.Loop || !wide) && parts.Bases[wide ? 1 : 0].Failure == null) keys.Add((index, form, wide));
             var solved = new Layout[keys.Count];
-            System.Threading.Tasks.Parallel.For(0, keys.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
+            site.ForCandidates(keys.Count, cancel, i =>
             {
                 var (index, form, wide) = keys[i];
                 var layout = new Layout(site);
@@ -1176,7 +1176,7 @@ namespace InterchangeArchitect.Core.Design
                             keys.Add((d, off, on, spread));
             var solved = new Layout[keys.Count];
             int baseNodes = 0;
-            System.Threading.Tasks.Parallel.For(0, keys.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, index =>
+            site.ForCandidates(keys.Count, cancel, index =>
             {
                 var (d, off, on, spread) = keys[index];
                 var design = new Design { Kind = SiteKind.Service4, Spread = spread };

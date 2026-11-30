@@ -878,6 +878,8 @@ namespace InterchangeArchitect.Core.Design
             bool loop = spec.Form == RampForm.Loop;
             var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
             var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
+            // The curve search compares every start/end pose pair, including the pairs that yield no viable curve.
+            Site.Request.LargeSearch?.Spend(1L + (long)starts.Count * ends.Count / LargeSiteSearch.BlockSize);
             if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
             float minimum = float.IsNaN(spec.LeastRadius) ? Standards.MinimumRadius(spec.Role) : spec.LeastRadius;
             // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit).
@@ -1137,7 +1139,7 @@ namespace InterchangeArchitect.Core.Design
         public string Clear(Path path, float halfWidth, int startNode, int startHost, float startLead, int endNode, int endHost, float endLead, out int crossings,
             float climbStart = 0f, float climbEnd = 0f, bool turningRamp = false)
         {
-            Site.Request.LargeSearch?.Cancellation.ThrowIfCancellationRequested();
+            Site.Request.LargeSearch?.Spend(1L + (long)(path.Length / (LargeSiteSearch.BlockSize * Step)));
             crossings = 0;
             rampCrossings = 0;
             loopCrossings = 0;

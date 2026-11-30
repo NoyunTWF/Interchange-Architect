@@ -198,7 +198,7 @@ namespace InterchangeArchitect.Core.Design
             string lastFailure = "the ramps can't climb over each other within their grades";
             void Try(bool[] choice)
             {
-                layout.Site.Request.LargeSearch?.Cancellation.ThrowIfCancellationRequested();
+                layout.Site.Request.LargeSearch?.Spend();
                 Orient(layout, crossings, choice);
                 if (!Profiles(layout, crossings, null, out string why)) { lastFailure = why ?? lastFailure; return; }
                 float cost = VerticalCost(layout, crossings, weights);
@@ -539,6 +539,8 @@ namespace InterchangeArchitect.Core.Design
         {
             change = 0f;
             int count = strand.Points.Length;
+            // Longer roads and denser crossing sets require more samples for each profile attempt.
+            layout.Site.Request.LargeSearch?.Spend((1L + count / LargeSiteSearch.BlockSize) * (1L + crossings.Count / 16));
             var stations = strand.Stations;
             float grade = strand.Grade;
             var lower = new float[count];

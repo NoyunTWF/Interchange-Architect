@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using Unity.Mathematics;
 
 namespace InterchangeArchitect.Core.Design
@@ -155,6 +157,23 @@ namespace InterchangeArchitect.Core.Design
             }
             int roads = twoWay + (request.Ends.Length - twoWay + 1) / 2;
             return roads <= 8 && lanes >= 30 && highways >= 6 ? roads : 0;
+        }
+
+        // Spend the shared allowance in index order so scheduling cannot change the last candidate reached.
+        internal void ForCandidates(int count, CancellationToken cancel, Action<int> evaluate)
+        {
+            if (Request.LargeSearch == null)
+            {
+                Parallel.For(0, count, new ParallelOptions { CancellationToken = cancel }, evaluate);
+                return;
+            }
+            for (int index = 0; index < count; index++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Request.LargeSearch.Spend();
+                evaluate(index);
+            }
+            cancel.ThrowIfCancellationRequested();
         }
 
         public Site(PlanRequest request, bool considerArterials = false)
