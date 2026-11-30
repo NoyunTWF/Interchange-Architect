@@ -166,11 +166,21 @@ namespace InterchangeArchitect.Core.Design
         /// The best design that passes every rule built in full; then the next ones, each a different kind where there are
         /// enough kinds (Next design should show something new), filled up with the next best of any kind.
         /// </summary>
+        /// <summary>A two-highway design with collector roads and both loops and flyovers (the cloverstack family).</summary>
+        private static bool CollectorHybrid(Design design)
+        {
+            if (!design.Collectors) return false;
+            int loops = design.Movements.Count(movement => movement.Form == RampForm.Loop);
+            return loops > 0 && loops < 4;
+        }
+
         private static InterchangePlan Choose(Site site, PlanRequest request, InterchangePlan plan, List<Result> solved, List<string> refused, CancellationToken cancel)
         {
             InterchangePlan best = null;
             var spare = new List<InterchangePlan>();
             var labels = new HashSet<string>();
+            // The chosen plans that are loop-and-flyover hybrids with collector roads (the real-scale look, below).
+            var hybrids = new HashSet<InterchangePlan>();
             int looked = 0;
             string gameRefused = null;
             foreach (var result in solved)
@@ -181,6 +191,7 @@ namespace InterchangeArchitect.Core.Design
                 if (best != null && labels.Contains(label) && spare.Count >= Alternatives) continue;
                 var built = Checked(site, request, result, plan.Movements, out var broken);
                 if (broken.Count > 0) { refused.Add(result.Design.Key + ": " + broken[0]); if (best == null) gameRefused ??= broken.Find(GameRefusal.Said); continue; }
+                if (CollectorHybrid(result.Design)) hybrids.Add(built);
                 if (best != null) looked++;
                 if (best == null) best = built;
                 else if (labels.Contains(label)) spare.Add(built);
@@ -189,18 +200,19 @@ namespace InterchangeArchitect.Core.Design
             }
             if (best != null)
                 for (int i = 0; i < spare.Count && best.Alternatives.Count < Alternatives; i++) best.Alternatives.Add(spare[i]);
-            if (best != null && site.Kind == SiteKind.System4 && request.Size >= 0.75f && !labels.Any(name => name.Contains("with collector roads")))
+            if (best != null && site.Kind == SiteKind.System4 && request.Size >= 0.75f && !Picker.Picking(request)
+                && !hybrids.Contains(best) && !best.Alternatives.Exists(hybrids.Contains))
             {
                 // The real-scale look of two highways crossing (loops and flyovers fanning off collector roads beside each)
-                // takes more land and bridges than the cheapest design: Next design always offers the best one that passes.
-                int tried = 0;
+                // takes more land and bridges than the cheapest design: Next design always offers the best one that passes
+                // (not while the player has picked a family: then Next design keeps to it). Every hybrid is looked at in turn
+                // until one passes; each is built and checked once (Checked), and a newer request cancels the search.
                 foreach (var result in solved)
                 {
-                    int loops = result.Design.Movements.Count(movement => movement.Form == RampForm.Loop);
-                    if (!result.Design.Collectors || loops == 0 || loops == 4) continue;
-                    if (tried++ >= 12) break;
-                    var built = Materialise(site, result, plan.Movements);
-                    if (Rules.Check(request, built).Count > 0) continue;
+                    cancel.ThrowIfCancellationRequested();
+                    if (!CollectorHybrid(result.Design)) continue;
+                    var built = Checked(site, request, result, plan.Movements, out var broken);
+                    if (broken.Count > 0) continue;
                     best.Alternatives.Add(built);
                     break;
                 }
