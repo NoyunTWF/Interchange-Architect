@@ -102,7 +102,9 @@ namespace InterchangeArchitect.Core.Design
                 middle = math.lerp(a, b, math.saturate(math.dot(middle - a, b - a) / math.max(1f, math.lengthsq(b - a))));
             }
 
-            float design = Standards.MainlineRadius, least = Standards.MinimumRadius(Role.Mainline) * 0.5f;
+            // The least keeps 20 m in hand: the rules measure the carriageways' cubic pieces, which found 131 m on a 150 m arc (his
+            // 06:24:36 drawn at 50 ha), against the main line's least of 140 m.
+            float design = Standards.MainlineRadius, least = Standards.MinimumRadius(Role.Mainline) * 0.5f + 20f;
             // Room a leg needs before the crossing for a ramp off and a ramp on (a guess from the compact cloverleaf's leads
             // and loops); short of it, every metre counts far more than how the approaches bend.
             float need = math.lerp(200f, 420f, Standards.Size);
