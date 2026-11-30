@@ -20,6 +20,8 @@ ends with engineering rules and a score, shows it as a preview, and builds it wi
 - Any angle, on hills, for left- or right-hand traffic
 - Railways and paths woven through: tracks keep their own line and pass under highways in tunnels and cuttings, paths cross
   ramps on footbridges or through underpasses, bus and bike lanes carry on
+- Streets too: where only streets meet, a street flyover, an underpass in a cutting or a two-level roundabout, built of
+  ordinary streets that keep their bus and bike lanes and pavements
 - Curves that ease in and out like real ramps, with no kinks where the pieces meet
 - Your own Road Builder roads kept as they are
 - No other mods needed, Anarchy included
@@ -62,7 +64,8 @@ yourself, or change a design and save it as your own.
 
 **Design type** at the top of the Design section is Auto by default: the planner picks the best design for the site. Open
 it to choose one yourself from every named design (trumpet, directional T, diamond, parclo, single-point, diverging
-diamond, dumbbell, cloverleaf, cloverstack, turbine, stack, pretzel and more), with a search box. The ones that fit come
+diamond, dumbbell, cloverleaf, cloverstack, turbine, stack, pretzel, street flyover, two-level roundabout and more), with a
+search box. The ones that fit come
 first; the others are greyed with a short reason. Pick one and the planner designs exactly that type for your site. If it
 can't be built there, the panel says why and offers the ones that fit with one click; if it would look cramped, it says
 so and you can still build it. **Change this design** sets each turn to a loop or a flyover, collector roads, and the most

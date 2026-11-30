@@ -93,7 +93,8 @@ namespace InterchangeArchitect.Core.Design
                     // The game's price: bridges by their height, ground by lanes; upkeep counted ten times (guess).
                     int lanes = strand.LanesAt(strand.Stations[k]);
                     float width = strand.WidthFollowsLanes ? Standards.OneWayWidth(lanes) : strand.Width;
-                    float price = strand.Role == Role.Crossroad ? 8f * strand.Lanes
+                    // A street interchange's own streets go over and under each other, so they are priced as built.
+                    float price = strand.Role == Role.Crossroad && strand.Tier == 0 ? 8f * strand.Lanes
                         : Standards.PricePer8(lanes, strand.Bridge[k], rise) + 10f * Standards.UpkeepPer8(lanes, strand.Bridge[k]);
                     metrics[(int)Term.Cost] += price * step / 8f;
                     // A tunnel is deck too, about twice a bridge's (GAME-FACTS 1: tunnel and elevated prices).
@@ -172,6 +173,15 @@ namespace InterchangeArchitect.Core.Design
                         if (design.Off[d] != ServiceForm.Both) metrics[(int)Term.Conflicts] += 1f;
                         if (design.On[d] != ServiceForm.Both) metrics[(int)Term.Conflicts] += 1f;
                     }
+            }
+
+            if (site.Kind == SiteKind.Street3 || site.Kind == SiteKind.Street4)
+            {
+                // Every junction on a two-way street has turns across its traffic; a roundabout's junctions only yield and weave.
+                foreach (var node in layout.Nodes)
+                    if ((node.Kind == NodeKind.Terminal || node.Kind == NodeKind.Junction) && node.Host >= 0 && layout.Strands[node.Host].Role == Role.Crossroad)
+                        metrics[(int)Term.Conflicts] += 1f;
+                foreach (var strand in layout.Strands) if (strand.Role == Role.Ring) metrics[(int)Term.Conflicts] += 1f;
             }
 
             // At Realistic size a two-highway design is judged as a real one: weaving on the main lanes, at highway speed, counts
