@@ -82,8 +82,9 @@ namespace InterchangeArchitect.Build
 
             Crossings(entities, edges, ours, result);
             Tunnels(entities, edges, ours, plan, result);
-            // A city road merged with our first piece runs on into the leg as before: its far node is the city's own.
-            AtGrade(entities, edges, new HashSet<Entity>(report.Edges), plan, ends, result);
+            // A city road merged with our first piece runs on into the leg as before: its far node is the city's own, so only our
+            // own edges' nodes are looked at; where the game cut a merged edge in two, the merged half isn't a road met at grade.
+            AtGrade(entities, edges, new HashSet<Entity>(report.Edges), ours, plan, ends, result);
             Ways(entities, edges, plan, ends, endClasses, result);
             Structures(entities, ours, result);
             foreach (var gone in report.CityRoadsGone) result.Lines.Add("A city road changed: " + gone + ".");
@@ -172,7 +173,7 @@ namespace InterchangeArchitect.Build
         /// A junction the plan didn't ask for: a node where three or more roads meet, or where one of ours meets a city road,
         /// with no planned joint there.
         /// </summary>
-        private static void AtGrade(EntityManager entities, List<Entity> edges, HashSet<Entity> ours, InterchangePlan plan, OpenEnd[] ends, Result result)
+        private static void AtGrade(EntityManager entities, List<Entity> edges, HashSet<Entity> ours, HashSet<Entity> oursOrMerged, InterchangePlan plan, OpenEnd[] ends, Result result)
         {
             var nodes = new HashSet<Entity>();
             foreach (var edge in edges)
@@ -191,7 +192,7 @@ namespace InterchangeArchitect.Build
                 {
                     if (entities.HasComponent<Deleted>(connected.m_Edge)) continue;
                     count++;
-                    if (!ours.Contains(connected.m_Edge)) city++;
+                    if (!oursOrMerged.Contains(connected.m_Edge)) city++;
                 }
                 if (count < 3 && city == 0) continue;
                 float3 at = entities.GetComponentData<Node>(node).m_Position;
