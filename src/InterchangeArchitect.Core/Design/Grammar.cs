@@ -359,12 +359,23 @@ namespace InterchangeArchitect.Core.Design
             return true;
         }
 
-        /// <summary>The lanes a design's ramp takes: the rule's (Lanes.Connector), or one where a first build found no lane balance for two.</summary>
+        /// <summary>
+        /// The lanes a design's ramp takes: the player's where they chose (no more than either road has), else the rule's
+        /// (Lanes.Connector); one where a first build found no lane balance for two.
+        /// </summary>
         private static int RampLanes(Layout layout, Design design, DesignMovement movement)
         {
             if (layout.Narrow != null && layout.Narrow.Contains(design.Movements.IndexOf(movement))) return 1;
             var legs = layout.Site.Legs;
-            return Lanes.Connector(legs[movement.From].In.Lanes, legs[movement.To].Out.Lanes, movement.Form, false);
+            return Chosen(layout, legs[movement.From], legs[movement.To])
+                ?? Lanes.Connector(legs[movement.From].In.Lanes, legs[movement.To].Out.Lanes, movement.Form, false);
+        }
+
+        /// <summary>The player's lanes for the way from one leg to another, kept within both roads' lanes; null when they chose none.</summary>
+        private static int? Chosen(Layout layout, Leg from, Leg to)
+        {
+            int chosen = layout.Site.Request.ChosenLanes(from.In.End, to.Out.End);
+            return chosen > 0 ? math.clamp(chosen, 1, math.max(1, math.min(from.In.Lanes, to.Out.Lanes))) : (int?)null;
         }
 
         /// <summary>The lanes of the ramps leaving a leg's fork (or joining its merge).</summary>
@@ -741,7 +752,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 Form = movement.Form, Movement = design.Movements.IndexOf(movement), Name = Name(layout.Site, movement),
                 Lanes = layout.Narrow != null && layout.Narrow.Contains(design.Movements.IndexOf(movement)) ? 1
-                    : Lanes.Connector(from.Lanes, to.Lanes, movement.Form, right),
+                    : Chosen(layout, layout.Site.Legs[movement.From], layout.Site.Legs[movement.To]) ?? Lanes.Connector(from.Lanes, to.Lanes, movement.Form, right),
             };
             // Wrapped round a loop, a right turn leaves and joins further out (cloverleaf outer connectors).
             if (right && wide) near += WrapExtra(standards);

@@ -59,6 +59,7 @@ namespace InterchangeArchitect.Core.Design
         {
             var site = new Site(request);
             site.ReadLegs();
+            plan.Frames = site.FrameCount;
             bool picking = Picker.Picking(request);
             if (Network.Needed(request, site))
             {
@@ -123,6 +124,9 @@ namespace InterchangeArchitect.Core.Design
                 int highwayLegs = 0;
                 foreach (var leg in site.Legs) if (leg.Highway) highwayLegs++;
                 bool joins = highwayLegs < 3 || (network.Metrics.TryGetValue("interchange", out float joined) && joined > 0f);
+                // Three or four highways meeting: a network that leaves one of them unconnected isn't their interchange; saying
+                // how much room the real one needs is more use (06:27:12 got a half cloverleaf with a highway left out).
+                if ((site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4) && network.Unconnected.Count > 0) joins = false;
                 if (network.Buildable && joins)
                 {
                     plan.Movements.Clear();
@@ -289,7 +293,8 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Builds a solved design in full: graded ground, the pieces, the label and the measured terms.</summary>
         internal static InterchangePlan Materialise(Site site, Result result, List<Movement> movements)
         {
-            var built = new InterchangePlan();
+            // Lanes by hand reach the ramps of the highway-to-highway designs (Grammar.RampLanes, FourLegSpec) and no others.
+            var built = new InterchangePlan { LanesByHand = site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4 };
             var layout = result.Layout;
             var ends = site.Request.Ends;
             var legOf = new int[ends.Length];
@@ -343,6 +348,7 @@ namespace InterchangeArchitect.Core.Design
             to.DesignKey = from.DesignKey;
             to.Label = from.Label;
             to.Description = from.Description;
+            to.LanesByHand = from.LanesByHand;
             to.Alternatives.AddRange(from.Alternatives);
             to.Recipe = from.Recipe;
             to.RecipeTurns.AddRange(from.RecipeTurns);

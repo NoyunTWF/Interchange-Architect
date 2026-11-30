@@ -184,7 +184,7 @@ namespace InterchangeArchitect.Build
             _prefabOf.Clear();
             try
             {
-                if (_order.Pieces.Count == 0) { Finish("nothing to build"); return; }
+                if (_order.Pieces.Count == 0 && _order.Stretches.Count == 0) { Finish("nothing to build"); return; }
                 var prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
                 foreach (var piece in _order.Pieces)
                 {

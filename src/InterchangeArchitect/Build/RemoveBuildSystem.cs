@@ -68,10 +68,10 @@ namespace InterchangeArchitect.Build
             _cursor = 0;
             _emittedFrame = _applyFrame = -1;
             // Nothing to remove is done already.
-            _applied = _targets.Count == 0;
+            _applied = _targets.Count == 0 && _rebuilds.Count == 0;
             try
             {
-                if (_targets.Count == 0) { Finish("nothing to remove"); return; }
+                if (_targets.Count == 0 && _rebuilds.Count == 0) { Finish("nothing to remove"); return; }
                 _tool.Activate();
                 _activationFrame = UnityEngine.Time.frameCount;
             }

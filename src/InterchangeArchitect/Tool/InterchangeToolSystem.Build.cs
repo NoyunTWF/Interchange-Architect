@@ -32,6 +32,10 @@ namespace InterchangeArchitect.Tool
             public readonly List<string> Report = new List<string>();
             public bool Removing;
             public NetBuildOrder Order;
+
+            /// <summary>A junction's roads, taken up in an Apply of their own before the ground is shaped; null otherwise.</summary>
+            public NetBuildReport TakenUp;
+            public LastStretch[] TakenUpStretches = new LastStretch[0];
             public string RoadBuilderStyle = "";
         }
 
@@ -40,6 +44,9 @@ namespace InterchangeArchitect.Tool
         {
             public float2[] Boundary;
             public OpenEnd[] EndsBefore;
+
+            /// <summary>The ends picked for the build, by place; null when the area was drawn.</summary>
+            public float3[] Picked;
             public readonly List<Entity> Edges = new List<Entity>();
             public readonly List<Entity> Nodes = new List<Entity>();
             public readonly List<MergedEnd> Merged = new List<MergedEnd>();
@@ -76,7 +83,7 @@ namespace InterchangeArchitect.Tool
                     return;
                 }
                 // Roads can change while the plan is on show; the build joins them by id, so it must be the same site.
-                var fresh = SiteSnapshot.Capture(EntityManager, World, corners.ToArray());
+                var fresh = SiteSnapshot.Capture(EntityManager, World, corners.ToArray(), PickedEnds);
                 if (PlannedSnapshot == null || fresh.Fingerprint != PlannedSnapshot.Fingerprint)
                 {
                     Replan();
@@ -97,13 +104,64 @@ namespace InterchangeArchitect.Tool
                 var terrain = World.GetOrCreateSystemManaged<TerrainBuildSystem>();
                 // The ground as it is now wherever the plan changes it or a road of it lies on the ground: what Remove puts back.
                 run.Undo = Footprint(plan, raster).Undo(terrain.LiveGround());
-                if (raster == null) { AfterGround(null); return; }
-                LogGround(raster, raster.Undo(terrain.LiveGround()));
-                State.Summary = "Shaping the ground...";
-                Touch();
-                terrain.Begin(raster, AfterGround);
+                // A junction's roads run through the middle of the ground the design shapes, and a road holds the ground under it
+                // level (the junction site was 8.5 m off its fill under them): they go first, in an Apply of their own.
+                var junction = fresh.Ends.Any(end => end.AtJunction) ? LastStretch.TakenUp(plan, fresh) : new LastStretch[0];
+                if (junction.Length > 0)
+                {
+                    run.TakenUpStretches = junction;
+                    State.Summary = "Taking up the junction...";
+                    Touch();
+                    World.GetOrCreateSystemManaged<NetBuildSystem>().Begin(new NetBuildOrder { Stretches = junction }, taken => AfterTakingUp(taken, raster));
+                    return;
+                }
+                ShapeGround(raster);
             }
             catch (Exception exception) { BuildFailed(exception, "The build could not start. Nothing was changed."); }
+        }
+
+        private void ShapeGround(TerraformRaster raster)
+        {
+            if (raster == null) { AfterGround(null); return; }
+            var terrain = World.GetOrCreateSystemManaged<TerrainBuildSystem>();
+            LogGround(raster, raster.Undo(terrain.LiveGround()));
+            State.Summary = "Shaping the ground...";
+            Touch();
+            terrain.Begin(raster, AfterGround);
+        }
+
+        /// <summary>The junction's roads are up: the design's pieces join the parts left outside where they were cut, then the ground.</summary>
+        private void AfterTakingUp(NetBuildReport taken, TerraformRaster raster)
+        {
+            try
+            {
+                if (run == null || State.Stage != ToolStage.Building) return;
+                Log("junction taken up: " + taken.Summary);
+                if (!taken.Applied)
+                {
+                    run.TakenUpStretches = new LastStretch[0];
+                    run.Report.Insert(0, "Nothing was built. " + (taken.Refused > 0 ? "The game refused to take up the junction: " + taken.Refusals + "." : "It stopped: " + taken.Summary));
+                    FinishBuild(false, "Not built: the junction could not be taken up. Nothing changed.");
+                    return;
+                }
+                run.TakenUp = taken;
+                var nodes = taken.Merged.SelectMany(merged => merged.Edges).Where(edge => EntityManager.Exists(edge) && EntityManager.HasComponent<Game.Net.Edge>(edge))
+                    .SelectMany(edge => new[] { EntityManager.GetComponentData<Game.Net.Edge>(edge).m_Start, EntityManager.GetComponentData<Game.Net.Edge>(edge).m_End }).Distinct().ToList();
+                foreach (var stretch in run.TakenUpStretches.Where(stretch => stretch.Kept.HasValue))
+                {
+                    float3 cut = stretch.CutPoint;
+                    var node = nodes.FirstOrDefault(candidate => EntityManager.HasComponent<Game.Net.Node>(candidate)
+                        && math.distance(EntityManager.GetComponentData<Game.Net.Node>(candidate).m_Position.xz, cut.xz) < 1.5f);
+                    if (node == Entity.Null) continue;
+                    foreach (var piece in run.Plan.Pieces)
+                    {
+                        if (math.distance(piece.Start.xz, cut.xz) < 1.5f) piece.StartNode = SiteSnapshot.Pack(node);
+                        if (math.distance(piece.End.xz, cut.xz) < 1.5f) piece.EndNode = SiteSnapshot.Pack(node);
+                    }
+                }
+                ShapeGround(raster);
+            }
+            catch (Exception exception) { BuildFailed(exception, "The junction was taken up, but the build could not go on. Remove last interchange can't put it back; the log has the details."); }
         }
 
         private static TerraformRaster Footprint(InterchangePlan plan, TerraformRaster ground)
@@ -166,7 +224,7 @@ namespace InterchangeArchitect.Tool
                 Touch();
                 var order = new NetBuildOrder { Pieces = run.Plan.Pieces, Joints = run.Plan.Joints };
                 // A design made with roads' last stretches rebuilt takes up, in the same Apply, those it rebuilds and no others.
-                order.Stretches = LastStretch.TakenUp(run.Plan, run.Snapshot);
+                order.Stretches = run.TakenUp != null ? new LastStretch[0] : LastStretch.TakenUp(run.Plan, run.Snapshot);
                 // The legs' own prefabs by entity: Road Builder renames a road when the player edits it.
                 for (int index = 0; index < run.Snapshot.Ends.Length; index++)
                     if (run.Snapshot.Ends[index].Prefab.Length > 0) order.Prefabs[run.Snapshot.Ends[index].Prefab] = run.Snapshot.EndPrefabs[index];
@@ -224,6 +282,26 @@ namespace InterchangeArchitect.Tool
                 if (!roads.Applied)
                 {
                     run.Report.Insert(0, "Nothing was built. " + Refusal(roads, Middle(run.Boundary)));
+                    // The ground goes back first; a junction taken up before the build comes back after it, on the old ground, as
+                    // Remove does (a road holds the ground under it at its own height).
+                    var taken = run.TakenUp;
+                    void Done()
+                    {
+                        if (taken == null) { FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed."); return; }
+                        State.Summary = "Putting the junction back...";
+                        Touch();
+                        World.GetOrCreateSystemManaged<RemoveBuildSystem>().Begin(new Entity[0], taken.Merged, back =>
+                        {
+                            Log("junction put back: " + back.Summary);
+                            if (back.Applied) { FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed."); return; }
+                            // Not back: a record of the junction's roads, so Remove last interchange can build them again.
+                            var record = new BuildRecord { Boundary = run.Boundary, EndsBefore = run.Snapshot.Ends, Label = "the junction's old roads", Picked = PickedEnds?.ToArray() };
+                            record.Merged.AddRange(taken.Merged);
+                            LastBuild = record;
+                            run.Report.Add("The junction's old roads aren't back yet. Press Remove last interchange to build them again.");
+                            FinishBuild(false, "Not built, and the junction's old roads aren't back yet: press Remove last interchange.");
+                        });
+                    }
                     if (run.Undo != null)
                     {
                         State.Summary = "Putting the ground back...";
@@ -231,11 +309,11 @@ namespace InterchangeArchitect.Tool
                         World.GetOrCreateSystemManaged<TerrainBuildSystem>().Begin(run.Undo, ground =>
                         {
                             Log("ground put back: " + ground.Summary);
-                            FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
+                            Done();
                         });
                         return;
                     }
-                    FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
+                    Done();
                     return;
                 }
                 // The ends the design joined: where the rebuilt roads start, for those it rebuilt.
@@ -248,13 +326,24 @@ namespace InterchangeArchitect.Tool
                 var record = new BuildRecord
                 {
                     Boundary = run.Boundary, EndsBefore = run.Snapshot.Ends, Undo = run.Undo, Label = run.Plan.Label, Checks = checks,
+                    Picked = PickedEnds?.ToArray(),
                 };
                 record.Edges.AddRange(roads.Edges);
                 record.Nodes.AddRange(roads.Nodes);
-                record.Merged.AddRange(roads.Merged);
+                if (run.TakenUp == null) record.Merged.AddRange(roads.Merged);
+                else
+                {
+                    // The junction's old roads go back whole on undo; a piece of ours the game merged with a part left outside the
+                    // cut is ours to take away first.
+                    record.Merged.AddRange(run.TakenUp.Merged);
+                    var cuts = run.TakenUpStretches.Where(stretch => stretch.Kept.HasValue).Select(stretch => stretch.CutPoint).ToList();
+                    foreach (var merged in roads.Merged)
+                        if (cuts.Any(cut => math.distance(cut.xz, merged.OldCurve.a.xz) < 1.5f || math.distance(cut.xz, merged.OldCurve.d.xz) < 1.5f)) record.Edges.AddRange(merged.Edges);
+                        else record.Merged.Add(merged);
+                }
                 LastBuild = record;
                 run.Report.Insert(0, summary);
-                run.Report.AddRange(LastStretch.Words(run.Order.Stretches).Take(1));
+                run.Report.AddRange(LastStretch.Words(run.TakenUp != null ? run.TakenUpStretches : run.Order.Stretches).Take(1));
                 run.Report.AddRange(checks.Lines);
                 if (run.GroundLine.Length > 0) run.Report.Add(run.GroundLine);
                 if (run.RoadBuilderStyle.Length > 0)
@@ -324,7 +413,10 @@ namespace InterchangeArchitect.Tool
                 Touch();
                 var targets = record.Edges.Concat(record.Nodes).Where(entity => EntityManager.Exists(entity)).ToList();
                 Log(Invariant($"removing the last interchange: {record.Edges.Count} edges, {record.Nodes.Count} nodes, {record.Merged.Count} city road ends to build back"));
-                World.GetOrCreateSystemManaged<RemoveBuildSystem>().Begin(targets, record.Merged, AfterRemovingRoads);
+                // Ours and the city edges merged with ours go first; the ground goes back; then the city's roads are built again on
+                // it, so a road's level bed doesn't hold the ground off its old shape.
+                targets.AddRange(record.Merged.SelectMany(merged => merged.Edges).Where(entity => EntityManager.Exists(entity)));
+                World.GetOrCreateSystemManaged<RemoveBuildSystem>().Begin(targets, null, AfterRemovingRoads);
             }
             catch (Exception exception) { BuildFailed(exception, "The interchange could not be removed. The log has the details."); }
         }
@@ -357,14 +449,13 @@ namespace InterchangeArchitect.Tool
         }
 
         /// <summary>
-        /// After a removal the game applied only in part: the record keeps what still stands. Merged city ends were built back in
-        /// that Apply, so only their merged edges still standing stay, to be removed without building back a second time.
+        /// After a removal the game applied only in part: the record keeps what still stands. The city's roads are built back
+        /// only after the ground, so every merged record stays, with just its edges still standing to remove.
         /// </summary>
         private void KeepStanding(BuildRecord record)
         {
             bool Standing(Entity entity) => EntityManager.Exists(entity) && !EntityManager.HasComponent<Game.Common.Deleted>(entity);
-            record.Edges.AddRange(record.Merged.SelectMany(merged => merged.Edges));
-            record.Merged.Clear();
+            foreach (var merged in record.Merged) merged.Edges.RemoveAll(entity => !Standing(entity));
             record.Edges.RemoveAll(entity => !Standing(entity));
             record.Nodes.RemoveAll(entity => !Standing(entity));
         }
@@ -380,8 +471,35 @@ namespace InterchangeArchitect.Tool
                     Log("ground put back: " + ground.Summary);
                     run.Report.Add(ground.Reached ? "The ground is back as it was." : Invariant($"The ground is back, at worst {ground.WorstError:0.0} m off."));
                 }
+                if (record.Merged.Count == 0) { AfterBuildingBack(null); return; }
+                State.Progress = 0.8f;
+                State.Summary = "Building your roads back...";
+                Touch();
+                World.GetOrCreateSystemManaged<RemoveBuildSystem>().Begin(new Entity[0], record.Merged, AfterBuildingBack);
+            }
+            catch (Exception exception) { BuildFailed(exception, "The interchange was removed, but putting your roads back failed. The log has the details."); }
+        }
+
+        private void AfterBuildingBack(RemoveBuildReport rebuilt)
+        {
+            try
+            {
+                if (run == null || !run.Removing) return;
+                var record = LastBuild;
+                if (rebuilt != null)
+                {
+                    Log("roads built back: " + rebuilt.Summary);
+                    // The interchange is gone but the old roads aren't back: the record stays, so Remove can build them again.
+                    if (!rebuilt.Applied)
+                    {
+                        run.Report.Add("Your old roads aren't back yet. Press Remove last interchange again to build them.");
+                        FinishBuild(false, "Not finished: your old roads aren't back yet.");
+                        return;
+                    }
+                }
                 // The open ends the build joined should all be there again, as they were.
-                var now = SiteSnapshot.Capture(EntityManager, World, record.Boundary);
+                // With the picked ends again: a junction the interchange replaced is back when its roads read as its arms.
+                var now = SiteSnapshot.Capture(EntityManager, World, record.Boundary, record.Picked);
                 int back = 0;
                 foreach (var before in record.EndsBefore)
                     if (now.Ends.Any(end => math.distance(end.Position.xz, before.Position.xz) < 1f && end.Prefab == before.Prefab

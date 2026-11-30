@@ -31,6 +31,8 @@ export interface Settings {
 
 export interface PanelPlace { x: number; y: number; }
 
+/** A way through from the road end on show, and the lanes the player gave it (0: the planner's choice). */
+export interface LaneWay { words: string; lanes: number; }
 /** A turn's form: loops and flyovers between highways, diagonals and loops on a service interchange. */
 export type TurnForm = "Loop" | "Flyover" | "Sweep" | "Diagonal" | "Both";
 const FORMS: readonly TurnForm[] = ["Loop", "Flyover", "Sweep", "Diagonal", "Both"];
@@ -109,6 +111,18 @@ export interface ToolState {
     messages: string[];
     /** A Discord link is set, so its buttons show. */
     discord: boolean;
+    /** The player clicks the roads to join (the default); false while drawing an area instead. */
+    picking: boolean;
+    /** Open road ends picked. */
+    picked: number;
+    /** How much further out the area should reach for more turns to fit, metres; 0 hides Make it bigger. */
+    roomMetres: number;
+    /** That in words: "Every turn fits with the area about 120 m further out." */
+    roomLine: string;
+    /** Lanes by hand: the road end on show ("From the west"; empty hides the section), its lanes in, and its ways through, left turns first. */
+    laneEnd: string;
+    laneEndLanes: number;
+    laneWays: LaneWay[];
     settings: Settings;
     picker: PickerState;
 }
@@ -184,6 +198,14 @@ export function readState(raw: unknown): ToolState {
         warning: text(state.warning),
         messages: texts(state.messages),
         discord: flag(state.discord, false),
+        picking: flag(state.picking, true),
+        picked: whole(state.picked, 0, 0, 10000),
+        roomMetres: number(state.roomMetres, 0, 0, 10000),
+        roomLine: text(state.roomLine),
+        laneEnd: text(state.laneEnd),
+        laneEndLanes: whole(state.laneEndLanes, 0, 0, 100),
+        laneWays: (Array.isArray(state.laneWays) ? state.laneWays : []).slice(0, 100).map(object)
+            .map(way => ({ words: text(way.words), lanes: whole(way.lanes, 0, 0, 100) })).filter(way => way.words.length > 0),
         picker: readPicker(state.picker),
         settings: {
             panelX: number(settings.panelX, -1, -1, 1),
@@ -199,6 +221,7 @@ export function readState(raw: unknown): ToolState {
 export function statusLine(state: ToolState): string {
     switch (state.stage) {
         case "Drawing":
+            if (state.picking) return state.picked === 0 ? "Click the roads to join" : state.summary || "Roads picked";
             if (state.areaClosed) return state.summary || "Area drawn";
             return state.corners === 0 ? "Draw the area" : "Click the first corner to close the area";
         case "Planning": return "Designing the interchange...";
@@ -213,9 +236,21 @@ export function statusLine(state: ToolState): string {
 /** The small print under the status: what the mouse and keys do right now. */
 export function hintLine(state: ToolState): string {
     if (state.stage === "Building") return "Wait until the build is done";
+    if (state.picking) return "Click a road to add it or leave it out · Click near the gap for every end there · Esc to clear";
     if (state.corners === 0) return "Click to place corners · Esc to close";
     if (!state.areaClosed) return "Click to add a corner · Right-click to remove one · Esc to clear";
     return "Drag a corner or an edge to reshape · Ctrl+Z to undo · Esc to clear";
+}
+
+/**
+ * The road end's lanes left to right, each the index of the way that takes it or -1 for the planner's choice: the ways with
+ * lanes given take them in order (left turns on the left), the rest stay the planner's.
+ */
+export function laneStrips(lanes: number, ways: LaneWay[]): number[] {
+    const strips: number[] = [];
+    ways.forEach((way, index) => { for (let lane = 0; lane < way.lanes && strips.length < lanes; lane++) strips.push(index); });
+    while (strips.length < lanes) strips.push(-1);
+    return strips;
 }
 
 /** "12.4 ha", for the area chip. */

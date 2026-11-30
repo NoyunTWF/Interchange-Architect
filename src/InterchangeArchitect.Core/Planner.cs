@@ -108,6 +108,20 @@ namespace InterchangeArchitect.Core
         /// <summary>Breaks exact ties between designs; the same request and seed always give the same plan.</summary>
         public uint Seed;
 
+        /// <summary>
+        /// Lanes the player gave a way through by hand: the ramp from one end to another carries that many where the rules allow
+        /// (lane balance still wins); every other way gets the rules' own.
+        /// </summary>
+        public LaneChoice[] LaneChoices = new LaneChoice[0];
+
+        /// <summary>The lanes the player chose from one end to another (indices into <see cref="Ends"/>); 0 when none.</summary>
+        internal int ChosenLanes(int from, int to)
+        {
+            if (LaneChoices == null) return 0;
+            foreach (var choice in LaneChoices) if (choice != null && choice.From == from && choice.To == to) return choice.Lanes;
+            return 0;
+        }
+
         /// <summary>The design picker: empty plans the best design (Auto); a family's name (as the plan's <see cref="InterchangePlan.Fits"/> list them) plans only that family.</summary>
         public string Family = "";
 
@@ -129,6 +143,17 @@ namespace InterchangeArchitect.Core
         /// <summary>Each road that can start further back starts there (<see cref="OpenEnd.Back"/>): its last stretch is rebuilt.</summary>
         internal bool Rebuilt;
 
+        /// <summary>Which of the best few frames a skewed site is laid out on (0: the best).</summary>
+        internal int Frame;
+
+        /// <summary>The same request laid out on another of its best frames.</summary>
+        internal PlanRequest OnFrame(int frame)
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Frame = frame;
+            return copy;
+        }
+
         /// <summary>The same request with every road that can start further back starting there; null when none can.</summary>
         internal PlanRequest Back()
         {
@@ -136,6 +161,14 @@ namespace InterchangeArchitect.Core
             var copy = (PlanRequest)MemberwiseClone();
             copy.Ends = System.Array.ConvertAll(Ends, end => end.Back ?? end);
             copy.Rebuilt = true;
+            return copy;
+        }
+
+        /// <summary>The same request inside another area.</summary>
+        internal PlanRequest WithBoundary(float2[] boundary)
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Boundary = boundary;
             return copy;
         }
 
@@ -147,6 +180,15 @@ namespace InterchangeArchitect.Core
             copy.Tight = tight;
             return copy;
         }
+    }
+
+    /// <summary>The lanes the player gave the way from one open end to another.</summary>
+    public sealed class LaneChoice
+    {
+        /// <summary>The end traffic arrives at and the end it leaves by, as indices into the request's ends.</summary>
+        public int From, To;
+
+        public int Lanes;
     }
 
     /// <summary>Junction: an at-grade crossing or T of streets or paths, every road through it breaking there.</summary>
@@ -297,6 +339,9 @@ namespace InterchangeArchitect.Core
 
         public bool Buildable => Pieces.Count > 0;
 
+        /// <summary>The design's ramps take the lanes the player gives a way through by hand (<see cref="PlanRequest.LaneChoices"/>).</summary>
+        public bool LanesByHand;
+
         /// <summary>The Size the plan was made at: below the one asked for when the area was too tight for it (−1: not planned).</summary>
         public float Size = -1f;
 
@@ -308,6 +353,9 @@ namespace InterchangeArchitect.Core
         /// last stretches inside the area and the interchange rebuilds them.
         /// </summary>
         public bool Rebuilt;
+
+        /// <summary>How many different frames the site's search found (1 when it is on a clean frame already).</summary>
+        internal int Frames = 1;
 
         /// <summary>
         /// Which of these ends the plan builds from their <see cref="OpenEnd.Back"/>, by index: a rebuilt plan's pieces reach that
@@ -335,6 +383,17 @@ namespace InterchangeArchitect.Core
         {
             var clock = Stopwatch.StartNew();
             Design.Picker.Start(request);
+            // A junction being replaced: its roads all end on its one node, so they start only from where they could.
+            if (request?.Ends != null && System.Array.Exists(request.Ends, end => end.AtJunction))
+            {
+                if (System.Array.Exists(request.Ends, end => end.AtJunction && end.Back == null))
+                {
+                    var refused = new InterchangePlan { SiteLine = Design.SiteLine.Describe(request), SummaryLine = "The junction can't be rebuilt." };
+                    refused.Messages.Add("One of the roads at this junction can't be taken up (a building, zoning, a stop or another road along it), so the junction can't become an interchange.");
+                    return refused;
+                }
+                request = request.Back();
+            }
             var plan = PlanAt(request, cancel);
             // No room as the roads are: first with their last stretches inside the area rebuilt (a proper interchange at the
             // Size asked), then at the Compact lengths with the tightest curves, tapers and nose spacing the rules allow (and a
@@ -367,7 +426,7 @@ namespace InterchangeArchitect.Core
         }
 
         /// <summary>How far a plan falls short of joining every end at one interchange: 0 when it does.</summary>
-        private static int Shortfall(InterchangePlan plan)
+        internal static int Shortfall(InterchangePlan plan)
         {
             if (!plan.Buildable) return 1000;
             bool ring = plan.DesignKey.StartsWith("Hub", System.StringComparison.Ordinal) && plan.Label.Contains("otary");
@@ -377,7 +436,22 @@ namespace InterchangeArchitect.Core
             return 10 * plan.Unconnected.Count + (ring ? 50 : 0) + (none ? 100 : 0) + 2 * plan.LeftOut.Count;
         }
 
+        /// <summary>
+        /// The plan on the site's best frame, and while it still falls short, on the next best: a few centimetres' difference in
+        /// the ends, or a bigger area, can reorder frames that score alike, and the plan must not turn on that.
+        /// </summary>
         private static InterchangePlan PlanAt(PlanRequest request, CancellationToken cancel)
+        {
+            var plan = PlanOnFrame(request, cancel);
+            for (int frame = 1; frame < plan.Frames && frame < Design.Site.MostFrames && Shortfall(plan) > 0; frame++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                plan = Keep(plan, PlanOnFrame(request.OnFrame(frame), cancel));
+            }
+            return plan;
+        }
+
+        private static InterchangePlan PlanOnFrame(PlanRequest request, CancellationToken cancel)
         {
             var plan = new InterchangePlan();
             if (request != null) { plan.Size = request.Size; plan.Tight = request.Tight; plan.Rebuilt = request.Rebuilt; }

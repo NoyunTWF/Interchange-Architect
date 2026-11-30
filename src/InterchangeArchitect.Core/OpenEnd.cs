@@ -60,5 +60,13 @@ namespace InterchangeArchitect.Core
         /// and rebuild it as part of the interchange; null when it can't. Planned with only when the ends as they are have no room.
         /// </summary>
         public OpenEnd Back;
+
+        /// <summary>
+        /// One road of an existing at-grade junction the interchange replaces: its end is the junction itself, so it is planned
+        /// only from <see cref="Back"/>, its last stretch and the junction taken up.
+        /// </summary>
+        public bool AtJunction;
+
+        internal OpenEnd Copy() => (OpenEnd)MemberwiseClone();
     }
 }
