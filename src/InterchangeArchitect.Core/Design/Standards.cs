@@ -51,10 +51,10 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>The steepest the planner goes where the land leaves no choice: 90% of the game's limit, as the test runner's sites.</summary>
         public const float SteepestGrade = 0.18f;
 
-        /// <summary>The most road levels one design may stack at its busiest point (fewer under Low profile).</summary>
+        /// <summary>A reference stack for comparing designs. The game checks each deck against its own elevation range.</summary>
         public const int MostLevels = 5;
 
-        public static int MostLevelsFor(Priority priority) => priority == Priority.LowProfile ? 3 : MostLevels;
+        public static int PreferredLevelsFor(Priority priority) => priority == Priority.LowProfile ? 3 : MostLevels;
 
         /// <summary>A pillar's centre must be at least half the lower road's width + 2 m from its middle (8 m from a 12 m road; 7.5 m refused).</summary>
         public static float PillarClear(float lowerHalfWidth) => lowerHalfWidth + 2.5f;

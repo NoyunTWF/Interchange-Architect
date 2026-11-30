@@ -20,6 +20,8 @@ namespace InterchangeArchitect.Core.Design
         public float StationA, StationB;
         public float Sine;
         public int Decision = -1;
+        /// <summary>The upper deck of an approach braid whose fork and merge are built at different heights.</summary>
+        public bool? DesignedOrder;
 
         /// <summary>An existing road the plan may only pass over.</summary>
         public SiteObstacle Fixed;
@@ -33,7 +35,7 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>Half the length along the upper road whose deck lies over the lower road's whole width (GAME-FACTS 2), plus 0.5 m.</summary>
         public float HalfSpan(Strand over, float underHalfWidth) =>
-            (underHalfWidth + 0.5f) / Sine + (over.HalfWidth + 0.5f) * math.sqrt(math.max(0f, 1f - Sine * Sine)) / Sine;
+            (underHalfWidth + 0.5f) / Sine + (0.5f * over.WidthAt(over.Id == A ? StationA : StationB) + 0.5f) * math.sqrt(math.max(0f, 1f - Sine * Sine)) / Sine;
 
         /// <summary>Half the length along the upper road where no node may stand: its pillar would be on the road below (GAME-FACTS 5).</summary>
         public float PillarSpan(float underHalfWidth, float overWidth = 0f) =>
@@ -45,7 +47,7 @@ namespace InterchangeArchitect.Core.Design
         /// the crossing ends at its edges, both ends at full height, so the straight line the game draws between them clears
         /// the road too (GAME-FACTS 3).
         /// </summary>
-        public float Span(Strand over, float underHalfWidth) => math.max(HalfSpan(over, underHalfWidth), PillarSpan(underHalfWidth, over.Width));
+        public float Span(Strand over, float underHalfWidth) => math.max(HalfSpan(over, underHalfWidth), PillarSpan(underHalfWidth, over.WidthAt(OverStation)));
 
         /// <summary>
         /// The road below is a track or path that drops under the one above, which keeps its own height: a track under a highway
@@ -176,7 +178,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 // Afresh each time: what is settled depends on the under-crossing mode, which a network changes between solves.
                 crossing.Decision = -1;
-                if (crossing.Fixed != null || Settled(strands[crossing.A], strands[crossing.B], layout.Under, out _)) continue;
+                if (crossing.Fixed != null || crossing.DesignedOrder.HasValue || Settled(strands[crossing.A], strands[crossing.B], layout.Under, out _)) continue;
                 int p = strands[crossing.A].Corridor, q = strands[crossing.B].Corridor;
                 long key = ((long)math.min(p, q) << 32) | (uint)math.max(p, q);
                 if (!decisions.TryGetValue(key, out int decision)) decisions[key] = decision = decisions.Count;
@@ -332,6 +334,7 @@ namespace InterchangeArchitect.Core.Design
             foreach (var crossing in crossings)
             {
                 if (crossing.Fixed != null) continue;
+                if (crossing.DesignedOrder.HasValue) { crossing.AOver = crossing.DesignedOrder.Value; continue; }
                 if (Settled(layout.Strands[crossing.A], layout.Strands[crossing.B], layout.Under, out bool aOver)) { crossing.AOver = aOver; continue; }
                 int p = layout.Strands[crossing.A].Corridor, q = layout.Strands[crossing.B].Corridor;
                 bool flip = choice[crossing.Decision];
@@ -341,7 +344,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         public static float UnderHalfWidth(Layout layout, Crossing crossing) =>
-            crossing.Fixed != null ? crossing.Fixed.HalfWidth : layout.Strands[crossing.Under].HalfWidth;
+            crossing.Fixed != null ? crossing.Fixed.HalfWidth : layout.Strands[crossing.Under].WidthAt(crossing.UnderStation) * 0.5f;
 
         /// <summary>Solves every profile, owners before the roads pinned to them, until nothing moves.</summary>
         private static bool Profiles(Layout layout, List<Crossing> crossings, HashSet<int> polished, out string failure)
@@ -421,10 +424,10 @@ namespace InterchangeArchitect.Core.Design
             if (dips && !crossing.Shares(layout)) return float.MinValue;
             var over = layout.Strands[crossing.Over];
             if (crossing.Fixed != null)
-                return crossing.FixedHeight + Modes.Gap(over.Class, crossing.Fixed.Kind == ObstacleKind.Rail ? LegClass.Train : LegClass.Local) + PlanningMargin;
+                return crossing.FixedHeight + Modes.Gap(over.Class, crossing.Fixed.Kind == ObstacleKind.Rail ? LegClass.Train : LegClass.Local) + PlanningMargin + layout.ExtraDeckGap;
             // The lower road may climb under the deck: its highest point beneath it counts.
             var under = layout.Strands[crossing.Under];
-            float reach = crossing.HalfSpan(under, over.HalfWidth) + 1f;
+            float reach = crossing.HalfSpan(under, over.WidthAt(crossing.OverStation) * 0.5f) + 1f;
             float highest = float.MinValue;
             for (float offset = -reach; offset <= reach; offset += 2f)
                 highest = math.max(highest, HeightAt(under, crossing.UnderStation + offset));
@@ -435,10 +438,10 @@ namespace InterchangeArchitect.Core.Design
                 // from 2 m up stand on pillars, GAME-FACTS 6), however deep the track is: the game lays a lower one on the ground.
                 float overReach = crossing.HalfSpan(over, under.HalfWidth) + 1f, ground = float.MinValue;
                 for (float offset = -overReach; offset <= overReach; offset += 2f) ground = math.max(ground, GroundAt(over, crossing.OverStation + offset));
-                return math.max(highest + Modes.Gap(over.Class, under.Class) + DipMargin, ground + BridgeFloor);
+                return math.max(highest + Modes.Gap(over.Class, under.Class) + DipMargin + layout.ExtraDeckGap, ground + BridgeFloor);
             }
             // A roundabout's deck curves and breaks at its junctions, often next to the span: twice the margin.
-            return highest + Modes.Gap(over.Class, under.Class) + (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin;
+            return highest + Modes.Gap(over.Class, under.Class) + (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin + layout.ExtraDeckGap;
         }
 
         /// <summary>
@@ -454,7 +457,7 @@ namespace InterchangeArchitect.Core.Design
             float reach = crossing.HalfSpan(under, over.HalfWidth) + 1f, overReach = crossing.HalfSpan(over, under.HalfWidth) + 1f;
             float lowest = HeightAt(over, crossing.OverStation + overReach);
             for (float offset = -overReach; offset < overReach; offset += 2f) lowest = math.min(lowest, HeightAt(over, crossing.OverStation + offset));
-            float ceiling = lowest - Modes.Gap(over.Class, under.Class) - DipMargin;
+            float ceiling = lowest - Modes.Gap(over.Class, under.Class) - DipMargin - layout.ExtraDeckGap;
             from = crossing.UnderStation - reach;
             to = crossing.UnderStation + reach;
             bool tunnel = tunnels && layout.Under == UnderMode.Tunnel && Modes.Tunnels(under.Class)
@@ -593,8 +596,17 @@ namespace InterchangeArchitect.Core.Design
                     if (!starts && !ends) continue;
                     foreach (var (from, to, required) in HeldStretches(layout, other, crossings, true))
                     {
-                        if (!(starts && from <= 0.01f) && !(ends && to >= other.Path.Length - 0.01f)) continue;
-                        for (int k = 0; k < count; k++) lower[k] = math.max(lower[k], required - grade * math.abs(stations[k] - attachment.Station));
+                        float atNode = required;
+                        if (!(starts && from <= 0.01f) && !(ends && to >= other.Path.Length - 0.01f))
+                        {
+                            // The collector can start climbing before the flyover leaves. Keep enough height at the nose
+                            // for the crossing to fit at the ramp's grade after the two roads have parted.
+                            if (!layout.GradeCollectorApproaches) continue;
+                            float run = starts ? from - other.LeadStart : float.MaxValue;
+                            if (ends) run = math.min(run, other.Path.Length - to - other.LeadEnd);
+                            atNode -= other.Grade * math.max(0f, run - Layout.Step);
+                        }
+                        for (int k = 0; k < count; k++) lower[k] = math.max(lower[k], atNode - grade * math.abs(stations[k] - attachment.Station));
                     }
                 }
             // A junction another road hosts holds this one at its height there, the grade either way.
@@ -862,7 +874,7 @@ namespace InterchangeArchitect.Core.Design
             float length = strand.Path.Length;
             // Past a lead's end by the road's own node offset too: the node there takes that much road with it, and the two
             // roads must have parted before it (GameShapes).
-            float offset = pieces ? GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 1f : 0f;
+            float offset = pieces || layout.GradeCollectorApproaches ? GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 1f : 0f;
             foreach (var other in layout.Strands)
             {
                 var start = layout.Nodes[other.StartNode];
@@ -939,7 +951,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Which samples are bridge: over a crossing's footprint, or too high over the ground for a fill.</summary>
-        public static void MarkBridges(Layout layout, List<Crossing> crossings)
+        public static void MarkBridges(Layout layout, List<Crossing> crossings, bool openBanks = false)
         {
             foreach (var strand in layout.Strands)
             {
@@ -957,8 +969,13 @@ namespace InterchangeArchitect.Core.Design
             }
             foreach (var over in layout.Strands)
                 foreach (var (from, to, _) in HeldStretches(layout, over, crossings, false))
+                {
+                    // A wide approach's bank must stop short of the bridge ends too. Grading right up to both nodes can
+                    // put the whole crossing on the ground when the game lays the piece between them.
+                    float setback = openBanks ? over.HalfWidth + Standards.Shoulder + Layout.Step : 0f;
                     for (int k = 0; k < over.Points.Length; k++)
-                        if (over.Stations[k] >= from && over.Stations[k] <= to) over.Bridge[k] = true;
+                        if (over.Stations[k] >= from - setback && over.Stations[k] <= to + setback) over.Bridge[k] = true;
+                }
             // A road over a cutting bridges it from rim to rim: the ground under it is the cutting's and its banks'.
             foreach (var crossing in crossings)
             {

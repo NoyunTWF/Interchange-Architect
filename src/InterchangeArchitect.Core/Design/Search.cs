@@ -58,7 +58,7 @@ namespace InterchangeArchitect.Core.Design
 
         public static void Run(PlanRequest request, InterchangePlan plan, CancellationToken cancel)
         {
-            var site = new Site(request);
+            var site = new Site(request, considerArterials: true);
             site.ReadLegs();
             plan.Frames = site.FrameCount;
             bool picking = Picker.Picking(request);
@@ -287,11 +287,9 @@ namespace InterchangeArchitect.Core.Design
                 result.Crossings = crossings;
                 result.LeftOut.AddRange(layout.LeftOut);
                 result.Metrics = Score.Measure(layout, crossings, design);
-                // Never more levels than the cap (fewer under Low profile).
-                int most = Standards.MostLevelsFor(site.Request.Priority);
-                if (result.Metrics[(int)Term.Levels] > most) { result.Failure = "it would stack " + (int)result.Metrics[(int)Term.Levels] + " levels (the most is " + most + ")"; return result; }
                 result.Metrics[(int)Term.Safety] += steeper;
-                result.Score = Score.Total(result.Metrics, weights) + LeftOutCost * result.LeftOut.Count;
+                result.Score = Score.Total(result.Metrics, weights) + LeftOutCost * result.LeftOut.Count
+                    + weights[Term.Levels] * math.max(0f, result.Metrics[(int)Term.Levels] - Standards.PreferredLevelsFor(site.Request.Priority));
             }
             catch (Exception exception) when (!(exception is OperationCanceledException))
             {

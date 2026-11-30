@@ -163,6 +163,39 @@ namespace InterchangeArchitect.Core.Design
             return path;
         }
 
+        // Two tangent circular arcs join the poses without the diagonal common tangent of a circle-straight-circle alignment.
+        public static Path Biarc(float2 from, float fromAngle, float2 to, float toAngle, float ratio = 1f)
+        {
+            if (!(ratio > 0f) || !math.isfinite(ratio)) return null;
+            var chord = to - from;
+            var first = Plan.Direction(fromAngle);
+            var last = Plan.Direction(toAngle);
+            float squared = math.lengthsq(chord);
+            float along = math.dot(chord, first + ratio * last);
+            float denominator = along + math.sqrt(along * along + 2f * ratio * math.max(0f, 1f - math.dot(first, last)) * squared);
+            if (squared < 0.01f || denominator < 0.001f) return null;
+            // The tangent lengths are in the requested ratio. Their two tangent points determine the shared arc heading.
+            float distance = squared / denominator;
+            var middle = (ratio * (from + distance * first) + to - ratio * distance * last) / (1f + ratio);
+            var path = From(from, fromAngle);
+            bool Append(float2 delta, float2 tangent, bool reverse)
+            {
+                float length = math.length(delta);
+                if (length < 0.01f) return false;
+                float cross = Plan.Cross(tangent, delta);
+                float sweep = 2f * math.atan2(cross, math.dot(tangent, delta));
+                if (math.abs(sweep) >= math.PI) return false;
+                if (math.abs(cross) < 0.00001f * length) path.Line(length);
+                else
+                {
+                    float curvature = 2f * cross / (length * length);
+                    path.Arc(reverse ? -curvature : curvature, sweep / curvature);
+                }
+                return true;
+            }
+            return Append(middle - from, first, false) && Append(middle - to, -last, true) ? path : null;
+        }
+
         /// <summary>The signed turn from one heading to another going the way a circle of this signed radius turns.</summary>
         private static float Sweep(float from, float to, float radius)
         {
