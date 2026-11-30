@@ -21,6 +21,12 @@ namespace InterchangeArchitect.Core
         /// <summary>The road edge that ends here, packed the same way.</summary>
         public long Edge;
 
+        /// <summary>
+        /// That edge's length; 0 when unknown. A piece carrying the road straight on with its prefab merges with it into one edge
+        /// unless the two together pass the game's longest edge (GameRules.SteepMerge).
+        /// </summary>
+        public float EdgeLength;
+
         public float3 Position;
 
         /// <summary>Unit vector out of the road into the gap: the way a car driving up to the end is heading.</summary>

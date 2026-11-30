@@ -50,6 +50,9 @@ namespace InterchangeArchitect.Core.Design
     ///   1.25 m or more up was refused (1.4 m; 0.9 and 1.1 m built). Two roads merging straight into four lanes or more need 15°
     ///   (3 + 1 -> 4 lanes: 10° and 12° refused, 15-22° built; the line lies between 12° and 15°). A two-way street parting
     ///   into two one-way highways needs 18° (a 'Medium Road' into two 2-lane ones: 13.6° and 16° refused, 18-30° built).
+    /// - A highway's end carried straight on with its own prefab merges with the city's last edge into one (GAME-FACTS 9),
+    ///   and up a grade over 5 % the game refuses that edge (6-10 % refused, 5 % and level built) unless the two together pass
+    ///   200 m, the game's longest edge, when it doesn't merge them (a 120 m edge and a 100 m piece built on 10 %).
     /// - Street junctions: every edge meeting a junction with a street needs half the street's width, 12 m at most, before its
     ///   next node (a ramp's 8 m edge into a 'Medium Road' junction folded on the ground and 8 m up, 12 m built). The game
     ///   makes such an edge itself where a piece leaves a raised junction and comes down onto its fill: it cuts the piece
@@ -81,6 +84,7 @@ namespace InterchangeArchitect.Core.Design
         public const float StraightWedgeDegrees = 11f, CurvingWedgeDegrees = 1.25f, WedgeDegrees = 12f, PartingDegrees = 40f, StraightOnDegrees = 1.8f;
         public const float PartingMargin = 0.75f;
         public const float MergeIntoFourDegrees = 15f, StreetSplitDegrees = 18f, JunctionRoom = 12f;
+        public const float SteepMergeGrade = 0.055f, LongestEdge = 200f, MergeMargin = 5f;
         public const float WedgeRaisedEnd = 1.25f;
         public const float SplitHeight = 2f, BridgeHeight = 4f, CutReach = 6f, CapReach = 9.5f, RaisedJoint = 7f;
         public const float JoinedBelow = 3.6f, TaperGap = 1f, NodeArea = 4f;
@@ -106,6 +110,7 @@ namespace InterchangeArchitect.Core.Design
             for (int i = 0; i < pieces.Count; i++) tracks[i] = Sample(pieces[i]);
 
             StreetEnds(pieces, found);
+            SteepMerges(request, plan, found);
             Wedges(request, plan, tracks, found);
             JunctionEdges(request, plan, tracks, found);
             Clearances(pieces, tracks, found);
@@ -182,6 +187,43 @@ namespace InterchangeArchitect.Core.Design
                 if (!piece.MergesWithEnd || Highway(piece) || Modes.FamilyOf(piece.Class) != Family.Motor || piece.Length >= StreetEndPiece) continue;
                 found.Add(new GameRefusal(GameError.InvalidShape, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
                     "a {0:0} m street piece carries the city's street on where it ends; the game merges it into the street and folds it (keep it {1:0} m or more)", piece.Length, StreetEndPiece)));
+            }
+        }
+
+        // ── a highway's end carried on up a slope ──
+
+        /// <summary>
+        /// The city's road climbs or falls into its open end more steeply than the game takes a merged edge: a 3-lane highway end
+        /// carried straight on by a 40 m piece of its own prefab was refused (InvalidShape on the edge the game merged them into) at
+        /// 6, 7, 8, 9 and 10 %, a 2-lane one at 8 and 10 %, and built at 5 % and on the level (runs 20261130-135947 and -143918,
+        /// token "slopemerge"; cross-72-slope10's legs up its 10 % slope were refused so in every game run).
+        /// </summary>
+        internal static bool SteepMerge(OpenEnd end)
+        {
+            float run = math.length(end.Direction.xz);
+            return run > 1e-4f && math.abs(end.Direction.y) / run > SteepMergeGrade;
+        }
+
+        /// <summary>
+        /// How long a piece carrying such an end on must be for the game not to merge the two: past its longest edge together (a
+        /// 120 m edge and a 100 m piece on 10 % were left two edges and built), the whole of it when the end's edge isn't known.
+        /// </summary>
+        internal static float MergeFreePiece(OpenEnd end) => LongestEdge + MergeMargin - math.max(0f, end.EdgeLength);
+
+        private static void SteepMerges(PlanRequest request, InterchangePlan plan, List<GameRefusal> found)
+        {
+            var ends = request?.Ends ?? new OpenEnd[0];
+            for (int i = 0; i < plan.Pieces.Count; i++)
+            {
+                var piece = plan.Pieces[i];
+                if (!piece.MergesWithEnd || !Highway(piece)) continue;
+                int start = plan.Joints[piece.StartJoint].End, end = plan.Joints[piece.EndJoint].End;
+                int index = start >= 0 && start < ends.Length ? start : end >= 0 && end < ends.Length ? end : -1;
+                if (index < 0 || !SteepMerge(ends[index]) || piece.Length >= MergeFreePiece(ends[index])) continue;
+                float run = math.length(ends[index].Direction.xz);
+                found.Add(new GameRefusal(GameError.InvalidShape, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
+                    "the highway is too steep here for the game to carry it on: up a {0:0} % grade it joins a {1:0} m piece and the city's road into one edge and refuses it over 5 % (the piece needs {2:0} m)",
+                    math.abs(ends[index].Direction.y) / run * 100f, piece.Length, MergeFreePiece(ends[index]))));
             }
         }
 

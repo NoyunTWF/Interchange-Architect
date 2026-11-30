@@ -94,6 +94,14 @@ namespace InterchangeArchitect.Core.Design
                 if (Modes.IsStreet(strand.Class))
                     foreach (var (station, node) in new[] { (0f, strand.StartNode), (length, strand.EndNode) })
                         if (layout.Nodes[node].Kind == NodeKind.OpenEnd) rooms[station] = math.max(rooms[station], math.min(StreetEndPiece, length));
+                // A highway's end carried straight on up a grade over 5 %: the game refuses the one edge it merges the two into, unless
+                // this first piece is long enough that the two together pass its longest edge (GameRules.SteepMerge).
+                foreach (var (station, start) in new[] { (0f, true), (length, false) })
+                {
+                    var node = layout.Nodes[start ? strand.StartNode : strand.EndNode];
+                    if (!Smooth.Merges(layout, strand, start) || !site.Request.Ends[node.End].Highway || !GameRules.SteepMerge(site.Request.Ends[node.End])) continue;
+                    rooms[station] = math.max(rooms[station], math.min(GameRules.MergeFreePiece(site.Request.Ends[node.End]), length));
+                }
                 foreach (var attachment in strand.Attachments) Room(attachment.Station, attachment.Node);
                 float RoomAt(float station) => rooms.TryGetValue(station, out float room) ? room : minimum;
                 // Two sets of no-break zones: the hard ones (leads, splits, over a road below) bind every cut; the soft ones also
@@ -194,6 +202,9 @@ namespace InterchangeArchitect.Core.Design
                     foreach (bool first in new[] { true, false })
                     {
                         if (!Smooth.Merges(layout, strand, first) || length < 3f * Smooth.CityPiece) continue;
+                        // Up a steep end the first piece must be long instead (the room above).
+                        var cityEnd = site.Request.Ends[layout.Nodes[first ? strand.StartNode : strand.EndNode].End];
+                        if (cityEnd.Highway && GameRules.SteepMerge(cityEnd)) continue;
                         float station = first ? Smooth.CityPiece : length - Smooth.CityPiece;
                         // Only where the road runs straight on there: a cut inside a bend would crowd out the one where it starts.
                         if (math.abs(strand.Path.TurnBetween(first ? 0f : station, first ? station : length)) > math.radians(1f)) continue;

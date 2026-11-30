@@ -253,6 +253,9 @@ namespace InterchangeArchitect.Tool
                 // Joined at the node it starts from; a cut start joins the rebuilt outside part by sharing its end point.
                 Node = stretch.Kept.HasValue ? 0L : SiteSnapshot.Pack(stretch.Outer),
                 Edge = SiteSnapshot.Pack(outermost.Edge),
+                // The outside part built again is the city edge a piece carrying the road on would merge with; past the stretch's
+                // own start node, the edge beyond isn't known here.
+                EdgeLength = stretch.Kept.HasValue ? MathUtils.Length(stretch.Kept.Value) : 0f,
                 Position = position,
                 Direction = math.normalizesafe(new float3(direction.x, 0f, direction.z), end.Direction),
                 Elevation = elevation,
