@@ -50,6 +50,15 @@ one from a list.
 7. **Remove last interchange** takes away exactly what the build made, puts your road ends and any stretch it rebuilt back
    as they were, and puts the ground back.
 
+**Design type** at the top of the Design section is Auto by default: the planner picks the best design for the site. Open
+it to choose one yourself from every named design (trumpet, directional T, diamond, parclo, single-point, diverging
+diamond, dumbbell, cloverleaf, cloverstack, turbine, stack, pretzel and more), with a search box. The ones that fit come
+first; the others are greyed with a short reason. Pick one and the planner designs exactly that type for your site. If it
+can't be built there, the panel says why and offers the ones that fit with one click; if it would look cramped, it says
+so and you can still build it. **Change this design** sets each turn to a loop or a flyover, collector roads, and the most
+levels, and **Save** keeps it under a name in the Custom part of the list. Saved designs keep their parts, not their shape,
+so they fit any site of the same kind in any city. A new area starts on Auto again.
+
 If your highways are Road Builder roads and Road Builder is installed, the ramps are made in the same style. If you use the
 Traffic mod, the panel warns you when building would reset lane connections you set on those road ends or on a stretch it
 rebuilds.

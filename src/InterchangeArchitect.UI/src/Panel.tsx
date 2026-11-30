@@ -230,8 +230,9 @@ function InterchangePanel() {
     // The tool lists its summary among the messages too; showing it twice reads as noise.
     const messages = state.messages.filter(message => message !== state.summary && message !== statusLine(state) && message !== state.warning
         && message !== state.picker.failed);
-    // The picker stays while the area is planned again (a pick or a change starts a new plan) and when a pick can't be built.
-    const picking = state.areaClosed && state.picker.options.length > 0;
+    // The picker stays while the area is planned again (a pick or a change starts a new plan) and when a pick can't be built;
+    // once built, its ends are joined and the list is spent.
+    const picking = state.areaClosed && state.picker.options.length > 0 && state.stage !== "Built";
 
     return <div className={styles.dock}>
         <div className={styles.wrap} ref={place.dock}>

@@ -7,7 +7,7 @@ export const optionId = (option: DesignOption) => (option.saved ? "saved:" : "fa
 
 /** What the picker's button says for the pick. */
 export function pickLabel(picker: PickerState): string {
-    if (picker.pick === "") return "Auto";
+    if (picker.pick === "") return "Auto: best for this site";
     if (picker.pick === "edit") return "Changed design";
     const colon = picker.pick.indexOf(":");
     return colon >= 0 ? picker.pick.slice(colon + 1) : picker.pick;
@@ -35,6 +35,14 @@ export const canPick = (option: DesignOption) => option.applies;
 export function noteOf(option: DesignOption): string {
     if (option.fits) return option.squeezed ? "Fits only squeezed: it would look cramped" : "";
     return option.reason;
+}
+
+/** An entry's hover text: why it doesn't fit and that picking it still tries the planner's harder options, or what it plans. */
+export function tipOf(option: DesignOption): string {
+    if (!option.applies) return option.reason;
+    if (!option.fits) return `${option.reason}. Pick it to try anyway: the planner then also tries rebuilding the roads' last stretches and the tightest ramps the rules allow.`;
+    if (option.squeezed) return `${noteOf(option)}. Draw a bigger area for a roomier one.`;
+    return option.saved ? "Your saved design. It fits itself to this site." : `Plans a ${option.name.toLowerCase()} here.`;
 }
 
 /** Whether "Auto" is listed for this search. */

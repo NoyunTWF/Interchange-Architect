@@ -52,10 +52,19 @@ test("entries: ids, which can be picked, and the note under each", async () => {
     assert.equal(noteOf(OPTIONS[0]), "");
     assert.equal(noteOf(OPTIONS[1]), "Fits only squeezed: it would look cramped");
     assert.equal(noteOf(OPTIONS[2]), "Here its ramps come out as a turbine instead");
-    assert.equal(pickLabel({ pick: "" }), "Auto");
+    assert.equal(pickLabel({ pick: "" }), "Auto: best for this site");
     assert.equal(pickLabel({ pick: "family:Parclo A2" }), "Parclo A2");
     assert.equal(pickLabel({ pick: "saved:My: odd name" }), "My: odd name");
     assert.equal(pickLabel({ pick: "edit" }), "Changed design");
+});
+
+test("an entry's hover text says why, and that a pick that doesn't fit is still tried", async () => {
+    const { tipOf } = await pickerModule();
+    assert.equal(tipOf(OPTIONS[0]), "Plans a cloverleaf here.");
+    assert.equal(tipOf(OPTIONS[1]), "Fits only squeezed: it would look cramped. Draw a bigger area for a roomier one.");
+    assert.match(tipOf(OPTIONS[2]), /^Here its ramps come out as a turbine instead\. Pick it to try anyway/);
+    assert.equal(tipOf(OPTIONS[4]), "Needs three roads meeting, two of them highways");
+    assert.equal(tipOf(OPTIONS[6]), "Your saved design. It fits itself to this site.");
 });
 
 test("the editor steps round its choices and says each change as the tool takes it", async () => {

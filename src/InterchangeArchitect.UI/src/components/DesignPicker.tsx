@@ -4,10 +4,10 @@
 // that changes the design on show and saves it. Self-contained: the panel places DesignPicker and DesignChanges.
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { act } from "../lib/bindings";
-import { DesignOption, PickerState } from "../lib/state";
+import { PickerState } from "../lib/state";
 import {
     autoMatches, bands, canPick, collectorsChange, levelChoices, levelsChange, levelsLabel, nextDesignName, noteOf, optionId, pickLabel,
-    step, turnChange,
+    step, tipOf, turnChange,
 } from "../lib/picker";
 import { Tip } from "../lib/tips";
 import { vanilla } from "../lib/vanilla";
@@ -79,7 +79,6 @@ export function DesignPicker({ picker, disabled }: { picker: PickerState; disabl
     const choose = (id: string) => { close(); if (id !== picker.pick) act("pickDesign", id); };
     const groups = bands(picker.options, query);
     const TextInput = vanilla.TextInput;
-    const tipFor = (option: DesignOption) => noteOf(option) || (option.saved ? "Your saved design. It fits itself to this site." : `Plans a ${option.name.toLowerCase()} here.`);
 
     return <>
         <Tip label="Design type" text={TIPS.picker}><div className={panel.row}>
@@ -99,7 +98,7 @@ export function DesignPicker({ picker, disabled }: { picker: PickerState; disabl
                     <div className={styles.groupTitle}>{group.title}</div>
                     {group.options.map(option => {
                         const entry = <Entry name={option.name} note={noteOf(option)} selected={picker.pick === optionId(option)}
-                            short={!option.fits} disabled={!canPick(option)} tip={tipFor(option)} onSelect={() => choose(optionId(option))} />;
+                            short={!option.fits} disabled={!canPick(option)} tip={tipOf(option)} onSelect={() => choose(optionId(option))} />;
                         return option.saved ? <div key={optionId(option)} className={styles.entryRow}>
                             <div className={styles.entryRowMain}>{entry}</div>
                             <Tip label={`Delete ${option.name}`} text={TIPS.delete}><div>
