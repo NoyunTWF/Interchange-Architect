@@ -487,24 +487,98 @@ namespace InterchangeArchitect.Core.Design
             return PlaceAll(layout, specs);
         }
 
-        /// <summary>Places ramps right turns first, then loops, then flyovers: flyovers find their way round what is already there.</summary>
-        private static bool PlaceAll(Layout layout, List<RampSpec> specs)
+        /// <summary>
+        /// Places ramps right turns first, then loops, then flyovers: flyovers find their way round what is already there. With
+        /// collector roads (<paramref name="fan"/>) the loops go first, then the flyovers, then the right turns, each in its place
+        /// along the collector road's fan (<see cref="FanRank"/>).
+        /// </summary>
+        private static bool PlaceAll(Layout layout, List<RampSpec> specs, bool fan = false)
         {
             // A windmill's ramp joins its road next to the middle, inside the right turn joining the same road: it goes first.
-            int Order(RampSpec spec) => spec.Form == RampForm.Collector ? -2 : spec.Form == RampForm.Windmill ? -1 : spec.Form == RampForm.Loop ? 1
+            int Order(RampSpec spec) => spec.Form == RampForm.Collector ? -2 : spec.Form == RampForm.Windmill ? -1
+                : fan ? (spec.Form == RampForm.Loop ? 0 : spec.Form == RampForm.Direct ? 2 : 1)
+                : spec.Form == RampForm.Loop ? 1
                 : spec.Form == RampForm.SemiDirect || spec.Form == RampForm.Sweep || spec.Form == RampForm.Windmill || (spec.Start.Kind == AnchorKind.Branch && spec.Start.Straight) ? 2 : 0;
             var ordered = new List<(int Order, int Index, RampSpec Spec)>();
             for (int i = 0; i < specs.Count; i++) ordered.Add((Order(specs[i]), i, specs[i]));
             ordered.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Index.CompareTo(y.Index));
+            // Where each ramp end placed so far sits on its road.
+            var placed = new Dictionary<Anchor, float>();
             foreach (var (_, _, spec) in ordered)
             {
-                if (layout.Place(spec) != null) continue;
+                if (fan)
+                {
+                    FanWindow(layout, specs, placed, spec.Start, spec.Form);
+                    FanWindow(layout, specs, placed, spec.End, spec.Form);
+                }
+                var strand = layout.Place(spec);
+                if (strand != null)
+                {
+                    placed[spec.Start] = layout.Nodes[strand.StartNode].HostStation;
+                    placed[spec.End] = layout.Nodes[strand.EndNode].HostStation;
+                    continue;
+                }
                 // A turn whose ramp can't fit may be left out, when the search allows it (Site.MayLeaveOut): the rest still serves.
                 if (spec.Movement < 0 || spec.Role == Role.Collector || layout.LeftOut.Count >= layout.Site.MayLeaveOut) return false;
                 layout.LeftOut.Add((spec.Movement, layout.Failure));
                 layout.Failure = null;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Where a ramp end sits in a collector road's fan, in the order traffic meets them on its side of the crossing: before
+        /// it the right turn leaves first (0), then the flyover (1), then the loop joins (2); after it the loop leaves (0), the
+        /// flyover joins (1), then the right turn (2). In that order nothing weaves and no ramp crosses another on its way off.
+        /// </summary>
+        private static int FanRank(bool exit, bool loop, bool right) => exit != loop ? (loop ? 2 : right ? 0 : 1) : loop ? 0 : right ? 2 : 1;
+
+        /// <summary>
+        /// Narrows a ramp end's stretch of a collector road to its place in the fan: a nose spacing after the ends before it and
+        /// before the ends after it, where they were placed, or with room left for them and the collector road's own ends where
+        /// they are still to come (a Realistic collector before the crossing has room for its three ramps only in fan order).
+        /// </summary>
+        private static void FanWindow(Layout layout, List<RampSpec> specs, Dictionary<Anchor, float> placed, Anchor anchor, RampForm form)
+        {
+            if ((anchor.Kind != AnchorKind.Exit && anchor.Kind != AnchorKind.Entry) || layout.Strands[anchor.Host].Role != Role.Collector) return;
+            var standards = layout.Standards;
+            var host = layout.Strands[anchor.Host];
+            // An exit and the entry after it: their leads may not meet (Layout.Spacing), so the exit's lead and a piece between.
+            float apart = math.max(standards.SpacingExitEntry, standards.ExitLead + Standards.MinimumPiece(host.Width));
+            float Gap(bool firstExit, bool secondExit) => firstExit == secondExit ? standards.SpacingOnRamp : apart;
+            // The ramp ends on this collector road on the same side of the crossing, in fan order.
+            bool afterSide = (anchor.Kind == AnchorKind.Exit) == (form == RampForm.Loop);
+            var members = new List<(int Rank, bool Exit, Anchor Anchor)>();
+            foreach (var spec in specs)
+                foreach (var end in new[] { spec.Start, spec.End })
+                {
+                    if (end.Host != anchor.Host || (end.Kind != AnchorKind.Exit && end.Kind != AnchorKind.Entry)) continue;
+                    bool exit = end.Kind == AnchorKind.Exit, loop = spec.Form == RampForm.Loop;
+                    if ((exit == loop) != afterSide) continue;
+                    members.Add((FanRank(exit, loop, spec.Form == RampForm.Direct), exit, end));
+                }
+            members.Sort((a, b) => a.Rank.CompareTo(b.Rank));
+            int self = members.FindIndex(member => member.Anchor == anchor);
+            // Upstream: from the collector road's start (where it leaves the main line, an exit nose) before the crossing.
+            float at = afterSide ? float.MinValue : 0f;
+            bool atExit = true;
+            for (int k = 0; k <= self; k++)
+            {
+                var (_, exit, end) = members[k];
+                at = k < self && placed.TryGetValue(end, out float station) ? station : math.max(end.From, at + Gap(atExit, exit));
+                atExit = exit;
+            }
+            anchor.From = math.max(anchor.From, at);
+            // Downstream: to the collector road's end (where it joins the main line, an entry nose) after the crossing.
+            at = afterSide ? host.Path.Length : float.MaxValue;
+            atExit = false;
+            for (int k = members.Count - 1; k >= self; k--)
+            {
+                var (_, exit, end) = members[k];
+                at = k > self && placed.TryGetValue(end, out float station) ? station : math.min(end.To, at - Gap(exit, atExit));
+                atExit = exit;
+            }
+            anchor.To = math.min(anchor.To, at);
         }
 
         private static string Name(Site site, DesignMovement movement) =>
@@ -678,6 +752,8 @@ namespace InterchangeArchitect.Core.Design
             public Strand[] MainIn = new Strand[4], MainOut = new Strand[4];
             public readonly Dictionary<int, float> Middle = new Dictionary<int, float>();
             public readonly Dictionary<int, Strand> Host = new Dictionary<int, Strand>();
+            /// <summary>On a collector road, how much wider the crossing is each side for the other highway's collector roads.</summary>
+            public readonly Dictionary<int, float> Band = new Dictionary<int, float>();
             public float Near, Width;
         }
 
@@ -736,6 +812,10 @@ namespace InterchangeArchitect.Core.Design
             };
             // Wrapped round a loop, a right turn leaves and joins further out (cloverleaf outer connectors).
             if (right && wide) near += WrapExtra(standards);
+            // On a collector road the crossing also spans the other highway's collector roads: ramp ends keep off those too.
+            context.Band.TryGetValue(from.Id, out float bandFrom);
+            context.Band.TryGetValue(to.Id, out float bandTo);
+            float nearFrom = near + bandFrom, nearTo = near + bandTo;
             // A stack's flyovers cross the highways over the middle, stacked; a turbine's sweep round it by design.
             if (movement.Form == RampForm.SemiDirect) spec.CentreCost = 2f;
             // A flyover crossing the road it joins comes down to it before running beside it (Levels.Beside): room to drop a
@@ -749,19 +829,19 @@ namespace InterchangeArchitect.Core.Design
             float leads = standards.ExitLead + Standards.MinimumPiece(layout.Site.Tight ? math.max(from.Width, to.Width) : context.Width);
             if (movement.Form == RampForm.Loop)
             {
-                spec.Start = Anchor.Exit(from.Id, fromMiddle + near, from.Path.Length);
-                spec.End = Anchor.Entry(to.Id, 0f, toMiddle - near);
+                spec.Start = Anchor.Exit(from.Id, fromMiddle + nearFrom, from.Path.Length);
+                spec.End = Anchor.Entry(to.Id, 0f, toMiddle - nearTo);
             }
             else
             {
-                spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - near - leads);
-                spec.End = Anchor.Entry(to.Id, toMiddle + near + leads, to.Path.Length);
+                spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - nearFrom - leads);
+                spec.End = Anchor.Entry(to.Id, toMiddle + nearTo + leads, to.Path.Length);
                 // A windmill's turn is done before the crossing, in its quadrant, outside any loop there (Bonn/Siegburg): it leaves
                 // well upstream and runs on beside the road it joins from before the middle.
                 if (movement.Form == RampForm.Windmill)
                 {
-                    spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - near - leads - 2f * spec.Radius);
-                    spec.End.LeadFrom = toMiddle - near - context.Width;
+                    spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - nearFrom - leads - 2f * spec.Radius);
+                    spec.End.LeadFrom = toMiddle - nearTo - context.Width;
                 }
             }
             return spec;
@@ -856,12 +936,18 @@ namespace InterchangeArchitect.Core.Design
                     // The right turns leave and join it too, wrapped round the loops (WrapExtra) and a nose spacing from its ends.
                     float wrap = WrapExtra(standards) + Standards.MinimumPiece(width) + 30f;
                     float at = context.Middle[strand.Id], reach = near + math.max(2.5f * standards.LoopRadius, wrap) + standards.ExitLead + standards.SpacingSame;
+                    // A hybrid's fan before the crossing holds three ramps (right turn, flyover, loop): half a nose spacing more
+                    // where the area has room, so the flyover can leave early enough to climb over the loop. In a small area the
+                    // collector road starts and ends as far out as it can, as before.
+                    float extra = everywhere ? standards.SpacingOnRamp * 0.5f : 0f, edge = Standards.MinimumPiece(strand.Width) + 14f;
+                    float leave = math.max(at - reach - extra, math.min(at - reach, strand.SplitStart + edge));
+                    float join = math.min(at + reach + extra, math.max(at + reach, strand.Path.Length - strand.SplitEnd - edge));
                     var collector = new RampSpec
                     {
                         Name = "a collector road", Form = RampForm.Collector, Role = Role.Collector, Radius = standards.ConnectorRadius * 2f,
                         // A wide highway's collector road carries two lanes, the main line one fewer beside it (lane balance).
                         Lanes = strand.Lanes >= 3 ? 2 : 1,
-                        Start = Anchor.Exit(strand.Id, 0f, at - reach), End = Anchor.Entry(strand.Id, at + reach, strand.Path.Length),
+                        Start = Anchor.Exit(strand.Id, 0f, leave), End = Anchor.Entry(strand.Id, join, strand.Path.Length),
                     };
                     var placed = layout.Place(collector);
                     if (placed == null) return false;
@@ -872,6 +958,19 @@ namespace InterchangeArchitect.Core.Design
                     if (float.IsNaN(crossing)) continue;
                     context.Middle[placed.Id] = crossing + Standards.CarriagewayGap(width) * 0.5f;
                     context.Host[strand.Id] = placed;
+                }
+                foreach (var host in context.Host.Values)
+                {
+                    if (host.Role != Role.Collector) continue;
+                    float first = float.MaxValue, last = float.MinValue, firstMain = float.MaxValue, lastMain = float.MinValue;
+                    foreach (var other in layout.Strands)
+                    {
+                        if (other.Corridor == host.Corridor || (other.Role != Role.Mainline && other.Role != Role.Collector) || !Crossing(host, other, out float c, out _)) continue;
+                        first = math.min(first, c);
+                        last = math.max(last, c);
+                        if (other.Role == Role.Mainline) { firstMain = math.min(firstMain, c); lastMain = math.max(lastMain, c); }
+                    }
+                    if (lastMain >= firstMain) context.Band[host.Id] = math.max(0f, (last - first) - (lastMain - firstMain)) * 0.5f;
                 }
             }
             var specs = new List<RampSpec>();
@@ -886,7 +985,7 @@ namespace InterchangeArchitect.Core.Design
                 if (design.Shared) { spec.Start.To -= climb * 0.5f; spec.End.From += climb * 0.5f; }
                 specs.Add(spec);
             }
-            if (!PlaceAll(layout, specs)) return false;
+            if (!PlaceAll(layout, specs, design.Collectors)) return false;
             if (!design.Shared) return true;
             // Each left turn leaves its leg's right turn on the left and joins the right turn into its road from the left.
             var lefts = new List<RampSpec>();

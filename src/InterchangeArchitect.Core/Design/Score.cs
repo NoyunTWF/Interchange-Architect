@@ -185,7 +185,7 @@ namespace InterchangeArchitect.Core.Design
                         }
                 }
             }
-            metrics[(int)Term.Looks] = Looks(layout, site);
+            metrics[(int)Term.Looks] = Looks(layout, site) + Lopsided(site, design);
             metrics[(int)Term.Realism] = Realism(layout, site, design, metrics[(int)Term.Levels]);
             return metrics;
         }
@@ -204,6 +204,26 @@ namespace InterchangeArchitect.Core.Design
         /// How engineered it looks: ramps that do the same job are the same size (symmetry), curves sit at the design radius
         /// rather than squeezed below it, and nothing turns sharply after a long straight.
         /// </summary>
+        /// <summary>
+        /// Two straight highways crossing look the same turned half round: a design that does too keeps opposite left turns
+        /// alike (loops in opposite quadrants, flyovers in the other two: the cloverstack of the target look, docs/targets).
+        /// One point for each opposite pair whose left turns differ, on such a site.
+        /// </summary>
+        internal static float Lopsided(Site site, Design design)
+        {
+            if (site.Kind != SiteKind.System4 || site.Legs.Count != 4) return 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                var leg = site.Legs[i];
+                var opposite = site.Legs[(i + 2) % 4];
+                if (leg.Partner != opposite || leg.In == null || opposite.In == null || leg.In.Lanes != opposite.In.Lanes) return 0f;
+            }
+            var forms = new RampForm[4];
+            foreach (var movement in design.Movements)
+                if (!movement.Through && movement.Turn > 0f && movement.From >= 0 && movement.From < 4) forms[movement.From] = movement.Form;
+            return (forms[0] != forms[2] ? 1f : 0f) + (forms[1] != forms[3] ? 1f : 0f);
+        }
+
         private static float Looks(Layout layout, Site site)
         {
             float penalty = 0f;
