@@ -97,7 +97,7 @@ namespace InterchangeArchitect.Core.Design
                         // Highway pieces leaving one joint side by side: the game splits a raised one where it nears the ground,
                         // and the part beyond is judged as crossing the other (docs/PLANNER-REQUESTS 11, 12). Within the join band,
                         // or a full gap. (Streets meeting at a junction weren't seen refused this way.)
-                        if (i < j && a.Class == LegClass.Highway && b.Class == LegClass.Highway && Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, out float3 at, out float apart, Standards.JoinBand))
+                        if (i < j && a.Class == LegClass.Highway && b.Class == LegClass.Highway && Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, boxes[j], out float3 at, out float apart, Standards.JoinBand))
                         {
                             Blame(i);
                             Blame(j);
@@ -105,7 +105,7 @@ namespace InterchangeArchitect.Core.Design
                         }
                         continue;
                     }
-                    if (Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, out float3 where, out float gap))
+                    if (Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, boxes[j], out float3 where, out float gap))
                     {
                         Blame(i);
                         Blame(j);
@@ -280,7 +280,7 @@ namespace InterchangeArchitect.Core.Design
         /// crossing gap apart in height.
         /// </summary>
         /// <param name="band">Gaps under this are fine too (roads meeting at a joint), 0: none.</param>
-        private static bool Overlap(float3[] a, float halfA, LegClass classA, float3[] b, float halfB, LegClass classB, out float3 where, out float gap, float band = 0f)
+        private static bool Overlap(float3[] a, float halfA, LegClass classA, float3[] b, float halfB, LegClass classB, (float2 Min, float2 Max) bounds, out float3 where, out float gap, float band = 0f)
         {
             where = default;
             gap = 0f;
@@ -291,6 +291,7 @@ namespace InterchangeArchitect.Core.Design
                 for (int edge = -1; edge <= 1; edge++)
                 {
                     float2 point = a[p].xz + side * edge;
+                    if (point.x < bounds.Min.x || point.y < bounds.Min.y || point.x > bounds.Max.x || point.y > bounds.Max.y) continue;
                     for (int q = 0; q + 1 < b.Length; q++)
                     {
                         // The other piece's footprint ends square at its ends (no round caps): project, don't clamp.
