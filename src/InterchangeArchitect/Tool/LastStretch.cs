@@ -257,7 +257,7 @@ namespace InterchangeArchitect.Tool
                 // own start node, the edge beyond isn't known here.
                 EdgeLength = stretch.Kept.HasValue ? MathUtils.Length(stretch.Kept.Value) : 0f,
                 Position = position,
-                Direction = math.normalizesafe(new float3(direction.x, 0f, direction.z), end.Direction),
+                Direction = SiteGeometry.Heading(direction, end.Direction),
                 Elevation = elevation,
                 HeightAboveGround = math.isfinite(ground) ? position.y - ground : end.HeightAboveGround,
                 Prefab = end.Prefab, Width = end.Width, Highway = end.Highway, LanesIn = end.LanesIn, LanesOut = end.LanesOut, Class = end.Class,

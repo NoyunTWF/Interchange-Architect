@@ -90,6 +90,12 @@ namespace InterchangeArchitect.Tool
         }
 
         /// <summary>
+        /// The way a road heads into the area where a rebuilt stretch starts, its grade kept: the planner carries the city road's
+        /// grade on from it, and a highway climbing in over 5 % needs a long first piece (GameRules.SteepMerge).
+        /// </summary>
+        internal static float3 Heading(float3 tangent, float3 fallback) => math.normalizesafe(tangent, fallback);
+
+        /// <summary>
         /// The area round picked road ends: the outline round them (each a 1 m octagon, so one end or two still make an area, and
         /// round enough that a road leaving it doesn't run out to a long corner), grown by the margin, anticlockwise.
         /// </summary>
