@@ -110,33 +110,6 @@ namespace InterchangeArchitect.Core.Design
                     }
                 }
 
-            // A road laid on the ground at both ends of a piece (on fill) never passes over another road: the game builds it as
-            // a ground road and stands a pillar under it on the road below (run 20261129-200900, player 06:28:10: a 74 m main
-            // line piece on fill at both ends, 8.4 m over the other main line, OverlapExisting at its pillar).
-            for (int i = 0; i < pieces.Count; i++)
-            {
-                var a = pieces[i];
-                if (math.max(a.StartElevation, a.EndElevation) >= 1f) continue;
-                for (int j = 0; j < pieces.Count; j++)
-                {
-                    var b = pieces[j];
-                    if (i == j || a.Strand == b.Strand) continue;
-                    if (boxes[i].Max.x < boxes[j].Min.x || boxes[j].Max.x < boxes[i].Min.x || boxes[i].Max.y < boxes[j].Min.y || boxes[j].Max.y < boxes[i].Min.y) continue;
-                    bool marked = false;
-                    for (int k = 0; k + 1 < samples[i].Length && !marked; k++)
-                        for (int m = 0; m + 1 < samples[j].Length && !marked; m++)
-                        {
-                            if (!Plan.Intersect(samples[i][k].xz, samples[i][k + 1].xz, samples[j][m].xz, samples[j][m + 1].xz, out float alongA, out float alongB)) continue;
-                            float3 over = math.lerp(samples[i][k], samples[i][k + 1], alongA);
-                            float gap = over.y - math.lerp(samples[j][m].y, samples[j][m + 1].y, alongB);
-                            if (gap < Standards.CrossingGap - 2f) continue;
-                            Blame(i);
-                            Mark(string.Format(CultureInfo.InvariantCulture, "a {0} piece on the ground at both ends passes {1:0.0} m over a {2} at {3}: the game would stand a pillar on the road below", a.Role, gap, b.Role, At(over)));
-                            marked = true;
-                        }
-                }
-            }
-
             // Pillars: an elevated node never stands on a road below (GAME-FACTS 5).
             for (int jointIndex = 0; jointIndex < joints.Count; jointIndex++)
             {

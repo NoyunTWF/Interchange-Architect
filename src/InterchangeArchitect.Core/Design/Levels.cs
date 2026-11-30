@@ -218,22 +218,37 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>
-        /// Smoothed, the crests over the decks are rounded on a chosen design, on the arrangement and grades its search settled,
-        /// road by road, each kept only where every road still fits (rounding one road's crest can lift another over it, and a
-        /// steeper grade is worse than a corner). After the score: a rounded crest is how the design is drawn, not which design.
+        /// Smoothed, the profiles of a chosen design are polished on the arrangement and grades its search settled (the search
+        /// itself solves them as laid, so smoothing never changes which design wins or how steep it climbs): crests over the
+        /// decks rounded, the city road's grade carried on from each open end, a fork's branches level along their taper. All
+        /// at once where every road still fits, else road by road, each kept only where every road still fits: polishing one
+        /// road can lift another over it, and a steeper grade is worse than a corner.
         /// </summary>
-        public static void RoundCrests(Layout layout, List<Crossing> crossings)
+        public static void Polish(Layout layout, List<Crossing> crossings)
         {
-            if (layout.Site.Request.Rough || !Smooth.On("shoulders")) return;
-            var rounded = new HashSet<int>();
+            if (layout.Site.Request.Rough) return;
+            var candidates = new List<int>();
             foreach (var strand in layout.Strands)
             {
-                if (!crossings.Exists(crossing => crossing.Over == strand.Id)) continue;
-                rounded.Add(strand.Id);
-                if (!Profiles(layout, crossings, rounded, out _)) rounded.Remove(strand.Id);
+                var first = layout.Nodes[strand.StartNode];
+                var last = layout.Nodes[strand.EndNode];
+                bool over = crossings.Exists(crossing => crossing.Over == strand.Id);
+                bool open = first.Kind == NodeKind.OpenEnd || last.Kind == NodeKind.OpenEnd;
+                bool branch = first.Kind == NodeKind.Fork || last.Kind == NodeKind.Join;
+                if (over || open || branch) candidates.Add(strand.Id);
             }
-            if (rounded.Count == 0) return;
-            Profiles(layout, crossings, rounded, out _);
+            if (candidates.Count == 0) return;
+            var polished = new HashSet<int>(candidates);
+            if (!Profiles(layout, crossings, polished, out _))
+            {
+                polished.Clear();
+                foreach (int id in candidates)
+                {
+                    polished.Add(id);
+                    if (!Profiles(layout, crossings, polished, out _)) polished.Remove(id);
+                }
+                Profiles(layout, crossings, polished, out _);
+            }
             MarkBridges(layout, crossings);
         }
 
@@ -281,7 +296,7 @@ namespace InterchangeArchitect.Core.Design
             crossing.Fixed != null ? crossing.Fixed.HalfWidth : layout.Strands[crossing.Under].HalfWidth;
 
         /// <summary>Solves every profile, owners before the roads pinned to them, until nothing moves.</summary>
-        private static bool Profiles(Layout layout, List<Crossing> crossings, HashSet<int> rounded, out string failure)
+        private static bool Profiles(Layout layout, List<Crossing> crossings, HashSet<int> polished, out string failure)
         {
             failure = null;
             var strands = layout.Strands;
@@ -297,7 +312,7 @@ namespace InterchangeArchitect.Core.Design
                         // made after them, so after them in the list), before the ramps.
                         bool owner = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Crossroad || strand.Role == Role.Split || strand.Role == Role.Collector;
                         if (owner != (pass == 0)) continue;
-                        if (!Profile(layout, strand, crossings, rounded != null && rounded.Contains(strand.Id), out float change)) { failure = "a road can't climb or drop to where it has to be within its grade"; return false; }
+                        if (!Profile(layout, strand, crossings, polished != null && polished.Contains(strand.Id), out float change)) { failure = "a road can't climb or drop to where it has to be within its grade"; return false; }
                         moved = math.max(moved, change);
                     }
                 if (moved < 0.02f) break;
@@ -373,11 +388,11 @@ namespace InterchangeArchitect.Core.Design
         /// The profile, smoothed where it fits (crest shoulders as long as fit, the city's grade carried on from each open end, a
         /// fork's branches level along their taper), else plain.
         /// </summary>
-        private static bool Profile(Layout layout, Strand strand, List<Crossing> crossings, bool shoulders, out float change)
+        private static bool Profile(Layout layout, Strand strand, List<Crossing> crossings, bool polished, out float change)
         {
-            if (!layout.Site.Request.Rough)
+            if (polished && !layout.Site.Request.Rough)
                 foreach (float shoulder in Shoulders)
-                    if ((shoulders || shoulder == 0f) && Profile(layout, strand, crossings, true, shoulder, out change)) return true;
+                    if ((shoulder == 0f || Smooth.On("shoulders")) && Profile(layout, strand, crossings, true, shoulder, out change)) return true;
             return Profile(layout, strand, crossings, false, 0f, out change);
         }
 
