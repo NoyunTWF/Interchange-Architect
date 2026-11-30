@@ -133,25 +133,32 @@ namespace InterchangeArchitect.Core.Design
 
         internal readonly bool DivideWideArterials;
 
-        internal static bool HasWideApproaches(PlanRequest request)
+        // With more than two extra approaches, loop ramps would carry several highways around the same core.
+        internal readonly bool DirectionalFans;
+
+        internal static bool HasWideApproaches(PlanRequest request) => request?.KeepArterialsTwoWay == false && WideRoadCount(request) >= 4;
+
+        internal static int WideRoadCount(PlanRequest request)
         {
-            if (request?.Ends == null || request.KeepArterialsTwoWay || request.Ends.Length < 4 || request.Ends.Length > 16) return false;
+            if (request?.Ends == null || request.Ends.Length < 4 || request.Ends.Length > 16) return 0;
             int lanes = 0, highways = 0, twoWay = 0;
             foreach (var end in request.Ends)
             {
-                if (end == null || Modes.FamilyOf(Modes.Of(end)) != Family.Motor) return false;
+                if (end == null || Modes.FamilyOf(Modes.Of(end)) != Family.Motor) return 0;
                 lanes += end.LanesIn + end.LanesOut;
                 if (!end.OneWay) twoWay++;
                 if (end.Highway && end.OneWay) highways++;
             }
             int roads = twoWay + (request.Ends.Length - twoWay + 1) / 2;
-            return roads >= 4 && roads <= 8 && lanes >= 30 && highways >= 6;
+            return roads <= 8 && lanes >= 30 && highways >= 6 ? roads : 0;
         }
 
         public Site(PlanRequest request, bool considerArterials = false)
         {
             Request = request;
-            DivideWideArterials = considerArterials && HasWideApproaches(request);
+            int wideRoads = WideRoadCount(request);
+            DivideWideArterials = considerArterials && !request.KeepArterialsTwoWay && wideRoads >= 4;
+            DirectionalFans = wideRoads > 6;
             Tight = request.Tight;
             FrameChoice = request.Frame;
             Mirrored = request.LeftHandTraffic;

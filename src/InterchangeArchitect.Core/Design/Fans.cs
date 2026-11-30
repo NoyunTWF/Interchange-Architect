@@ -135,7 +135,7 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var to in joined)
                     if (from != to) movements.Add((Grammar.Turn(from, to), from, to));
             movements.Sort((a, b) => a.Turn != b.Turn ? a.Turn.CompareTo(b.Turn) : a.From.Index != b.From.Index ? a.From.Index.CompareTo(b.From.Index) : a.To.Index.CompareTo(b.To.Index));
-            var fill = style == FanStyle.Shared ? FanStyle.Loops : style;
+            var fill = style == FanStyle.Shared ? (site.DirectionalFans ? FanStyle.Sweep : FanStyle.Loops) : style;
             foreach (var (turn, from, to) in movements)
             {
                 if (attempt.Explained.Contains((from.In.End, to.In.End)) || Reaches(layout, from, to)) continue;
@@ -223,7 +223,8 @@ namespace InterchangeArchitect.Core.Design
             var layout = attempt.Layout;
             var standards = layout.Standards;
             float turn = Grammar.Turn(from, to);
-            bool spineIn = OpenEndNode(layout, from.In.End) < 0, spineOut = OpenEndNode(layout, to.Out.End) < 0;
+            bool spineIn = site.DirectionalFans ? RoadIn(layout, from) == null : OpenEndNode(layout, from.In.End) < 0;
+            bool spineOut = site.DirectionalFans ? RoadOut(layout, to) == null : OpenEndNode(layout, to.Out.End) < 0;
             bool spine = spineIn || spineOut;
             var form = turn <= 0f ? RampForm.Direct : style == FanStyle.Sweep ? RampForm.Sweep
                 : style == FanStyle.Loops && !spine && turn >= 45f && turn <= 165f ? RampForm.Loop : RampForm.SemiDirect;
@@ -256,6 +257,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     Name = name, Form = f, Role = role, Radius = standards.Radius(role) * (f == RampForm.Sweep ? Grammar.SweepScale : 1f),
                     // Turned down before: weigh crossings more and look further, so it finds a way over fewer roads.
+                    MinimumRadius = spine && site.DirectionalFans ? Standards.LeadRadius * (1f + 0.15f * retry) : 0f,
                     Lanes = lanes, CrossingCost = FanCrossingCost * (1 + retry), Candidates = 4 + 4 * retry, Start = starts[s], End = ends[e],
                     // It starts and ends low: room to climb a level at 1.5 times its grade before it crosses anything.
                     Climb = Standards.CrossingGap / (standards.Grade(role) * 1.5f),

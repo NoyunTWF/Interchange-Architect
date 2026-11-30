@@ -442,7 +442,7 @@ namespace InterchangeArchitect.Core
                 // If dividing it leaves ends behind, retain the original street topology as a candidate.
                 if (Site.HasWideApproaches(request) && (!plan.Buildable || plan.Unconnected.Count > 0) &&
                     System.Array.Exists(request.Ends, end => end != null && Modes.IsStreet(Modes.Of(end))))
-                    plan = Keep(plan, PlanSite(request.WithTwoWayArterials(), cancel));
+                    plan = Keep(plan, PlanSite(request.WithTwoWayArterials(), cancel), Site.WideRoadCount(request) > 6);
                 return plan;
             }
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -498,17 +498,25 @@ namespace InterchangeArchitect.Core
                 var back = request.Back();
                 var rebuilt = back != null ? PlanAt(back, cancel) : null;
                 if (rebuilt != null) plan = Keep(plan, rebuilt);
-                if (Shortfall(plan) > 0) plan = Keep(plan, Tight(PlanAt(request.At(0f, true), cancel), request.Size));
-                if (Shortfall(plan) > 0 && back != null) plan = Keep(plan, Tight(PlanAt(back.At(0f, true), cancel), request.Size));
+                // Multiple approach fans need room for broad curves between diverges. Try the intermediate spacing before compact tapers.
+                bool wideFans = request.Size >= 0.5f && Design.Site.WideRoadCount(request) > 6;
+                if (wideFans)
+                    foreach (float scale in new[] { 0.5f, 0.6f, 0.4f })
+                    {
+                        if (plan.Buildable && plan.Unconnected.Count == 0) break;
+                        plan = Keep(plan, PlanAt(request.At(request.Size * scale, false), cancel), true);
+                    }
+                if (Shortfall(plan) > 0) plan = Keep(plan, Tight(PlanAt(request.At(0f, true), cancel), request.Size), wideFans);
+                if (Shortfall(plan) > 0 && back != null) plan = Keep(plan, Tight(PlanAt(back.At(0f, true), cancel), request.Size), wideFans);
                 // Moving street ends back with the highways can leave their junction out of reach. Keep the streets
                 // at the player's ends while the highways use their longer approaches.
                 if (plan.Unconnected.Count > 0 && !System.Array.Exists(request.Ends, end => end?.AtJunction == true))
                 {
                     var highways = request.Back(highwaysOnly: true);
-                    if (highways != null) plan = Keep(plan, Tight(PlanAt(highways.At(0f, true), cancel), request.Size));
+                    if (highways != null) plan = Keep(plan, Tight(PlanAt(highways.At(0f, true), cancel), request.Size), wideFans);
                 }
                 // A broad fan can run out of merge space at either extreme. Keep the same ends and try intermediate ramp lengths.
-                if (Shortfall(plan) > 0 && request.Size >= 0.5f && Design.Site.HasWideApproaches(request))
+                if (!wideFans && Shortfall(plan) > 0 && request.Size >= 0.5f && Design.Site.HasWideApproaches(request))
                     plan = Keep(plan, PlanAt(request.At(request.Size * 0.5f, false), cancel));
                 // Nothing fits even rebuilt: say why, measured to where the roads could start.
                 if (!plan.Buildable && rebuilt != null) plan = rebuilt;
@@ -518,7 +526,15 @@ namespace InterchangeArchitect.Core
             return plan;
         }
 
-        private static InterchangePlan Keep(InterchangePlan best, InterchangePlan other) => Shortfall(other) < Shortfall(best) ? other : best;
+        private static InterchangePlan Keep(InterchangePlan best, InterchangePlan other, bool preferConnected = false)
+        {
+            if (preferConnected && best.Buildable && other.Buildable)
+            {
+                if (best.Unconnected.Count != other.Unconnected.Count) return other.Unconnected.Count < best.Unconnected.Count ? other : best;
+                if (best.Movements.Count != other.Movements.Count) return other.Movements.Count > best.Movements.Count ? other : best;
+            }
+            return Shortfall(other) < Shortfall(best) ? other : best;
+        }
 
         private static InterchangePlan Tight(InterchangePlan plan, float size)
         {

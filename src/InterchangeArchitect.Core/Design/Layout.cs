@@ -187,6 +187,7 @@ namespace InterchangeArchitect.Core.Design
         public int Movement = -1;
         public Anchor Start, End;
         public float Radius;
+        public float MinimumRadius;
 
         /// <summary>Lanes the ramp carries (0: one, as the grammar's ramps).</summary>
         public int Lanes;
@@ -240,6 +241,7 @@ namespace InterchangeArchitect.Core.Design
         public readonly Site Site;
         public float ExtraDeckGap;
         public bool SpaceStreetPillars;
+        public bool WiderApproaches;
         public readonly Standards Standards;
         public readonly List<LayoutNode> Nodes = new List<LayoutNode>();
         public readonly List<Strand> Strands = new List<Strand>();
@@ -630,7 +632,7 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         public static float LoopLeadRadius(float loopRadius) => math.max(2f * loopRadius, 70f);
 
-        private List<Pose> Poses(Anchor anchor, bool start, float clearHalfWidth, bool loop, float loopRadius = 0f)
+        private List<Pose> Poses(Anchor anchor, bool start, float clearHalfWidth, bool loop, float loopRadius, bool shortTaper)
         {
             var poses = new List<Pose>();
             switch (anchor.Kind)
@@ -722,7 +724,7 @@ namespace InterchangeArchitect.Core.Design
                             Point = exit ? lead.EndPoint : lead.StartPoint, Angle = exit ? lead.EndAngle : lead.StartAngle,
                         });
                         // A tight site's ramps may also leave and join on a loop's short straight (a city interchange's taper).
-                        if (Site.Tight && !loop && !anchor.Parallel && float.IsNaN(anchor.LeadFrom) && anchor.LeadSide < 0f)
+                        if (shortTaper && Site.Tight && !loop && !anchor.Parallel && float.IsNaN(anchor.LeadFrom) && anchor.LeadSide < 0f)
                         {
                             var straight = StraightLead(point, heading, exit, clear, out float shortExempt);
                             poses.Add(new Pose
@@ -792,16 +794,27 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Places a ramp; false (with <see cref="Failure"/> set) when no candidate passes.</summary>
         public Strand Place(RampSpec spec)
         {
+            var placed = Place(spec, spec.Radius);
+            if (placed != null || !WiderApproaches || spec.MinimumRadius <= 0f || spec.Radius >= 1.5f * spec.MinimumRadius) return placed;
+            // A wider arc can carry a shared approach past the neighbouring carriageway before it merges.
+            Failure = null;
+            return Place(spec, 1.5f * spec.MinimumRadius);
+        }
+
+        private Strand Place(RampSpec spec, float radius)
+        {
             int lanes = math.max(1, spec.Lanes);
             float halfWidth = Standards.OneWayWidth(lanes) * 0.5f;
             bool loop = spec.Form == RampForm.Loop;
-            var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius);
-            var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius);
+            var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
+            var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
             if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
             float minimum = Standards.MinimumRadius(spec.Role);
             // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit).
-            var radii = Site.Tight ? new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f), minimum * 0.8f }
-                : new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f) };
+            var radii = Site.Tight ? new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f), minimum * 0.8f }
+                : new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f) };
+            if (spec.MinimumRadius > 0f)
+                for (int r = 0; r < radii.Length; r++) radii[r] = math.max(spec.MinimumRadius, radii[r]);
             var candidates = new List<Candidate>();
             for (int s = 0; s < starts.Count; s++)
                 for (int e = 0; e < ends.Count; e++)
