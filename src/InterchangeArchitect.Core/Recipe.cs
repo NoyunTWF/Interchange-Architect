@@ -44,7 +44,7 @@ namespace InterchangeArchitect.Core
 
         public bool SinglePoint;
 
-        /// <summary>A highway crossing a road through roundabouts, a diverging diamond or contraflow-left: one of <see cref="Roundabouts"/>; empty for none.</summary>
+        /// <summary>A highway crossing a road through roundabouts or a diverging diamond: one of <see cref="Roundabouts"/>; empty for none.</summary>
         public string Roundabout = "";
 
         /// <summary>The most levels it may stack; 0 for any.</summary>
@@ -55,7 +55,7 @@ namespace InterchangeArchitect.Core
 
         public const int MostLevels = 6;
 
-        public static readonly string[] Roundabouts = { "dumbbell", "dogbone", "two-bridge", "three-level", "diverging", "contraflow" };
+        public static readonly string[] Roundabouts = { "dumbbell", "dogbone", "two-bridge", "three-level", "diverging" };
 
         /// <summary>How many turns the player sets.</summary>
         public int TurnCount => Kind == RecipeKind.Four ? (Braided ? 0 : 4) : Kind == RecipeKind.Three ? (Y ? 0 : 2) : SinglePoint || Roundabout.Length > 0 ? 0 : 4;

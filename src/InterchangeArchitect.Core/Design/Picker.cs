@@ -48,7 +48,6 @@ namespace InterchangeArchitect.Core.Design
             Make("Turbine-stack hybrid", CrossGroup, Crossing),
             Make("Diamond (tight)", ServiceGroup, Service), Make("Diamond (spread)", ServiceGroup, Service),
             Make("Single-point", ServiceGroup, Service, "SPUI"), Make("Diverging diamond", ServiceGroup, Service, "DDI"),
-            Make("Contraflow-left", ServiceGroup, Service, "CFL"),
             Make("Parclo A2", ServiceGroup, Service, "partial cloverleaf"), Make("Parclo B2", ServiceGroup, Service, "partial cloverleaf"),
             Make("Parclo A4", ServiceGroup, Service, "partial cloverleaf"), Make("Parclo B4", ServiceGroup, Service, "partial cloverleaf"),
             Make("Parclo AB2", ServiceGroup, Service, "partial cloverleaf"),
@@ -134,7 +133,6 @@ namespace InterchangeArchitect.Core.Design
                 case ServiceTerminal.TwoBridge: return "two-bridge";
                 case ServiceTerminal.ThreeLevel: return "three-level";
                 case ServiceTerminal.Diverging: return "diverging";
-                case ServiceTerminal.ContraflowLeft: return "contraflow";
                 default: return "";
             }
         }
@@ -222,7 +220,6 @@ namespace InterchangeArchitect.Core.Design
                         case "two-bridge": return new[] { "Two-bridge roundabout" };
                         case "three-level": return new[] { "Three-level roundabout" };
                         case "diverging": return new[] { "Diverging diamond" };
-                        case "contraflow": return new[] { "Contraflow-left" };
                     }
                     if (recipe.SinglePoint) return new[] { "Single-point" };
                     string first = Side(recipe.Turns[0], recipe.Turns[1]), second = Side(recipe.Turns[2], recipe.Turns[3]);

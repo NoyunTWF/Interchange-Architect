@@ -62,7 +62,7 @@ yourself, or change a design and save it as your own.
 
 **Design type** at the top of the Design section is Auto by default: the planner picks the best design for the site. Open
 it to choose one yourself from every named design (trumpet, directional T, diamond, parclo, single-point, diverging
-diamond, contraflow-left, dumbbell, cloverleaf, cloverstack, turbine, windmill, clovermill, diverging windmill, stack,
+diamond, dumbbell, cloverleaf, cloverstack, turbine, windmill, clovermill, diverging windmill, stack,
 pretzel, street flyover, two-level roundabout and more), with a search box. The ones that fit come
 first; the others are greyed with a short reason. Pick one and the planner designs exactly that type for your site. If it
 can't be built there, the panel says why and offers the ones that fit with one click; if it would look cramped, it says

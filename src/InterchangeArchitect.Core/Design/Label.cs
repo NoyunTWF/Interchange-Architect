@@ -208,7 +208,6 @@ namespace InterchangeArchitect.Core.Design
         private static string Service(Layout layout, Design design)
         {
             if (ServiceRings.Name(layout) is string roundabout) return roundabout;
-            if (ServiceContraflow.Name(layout) is string contraflow) return contraflow;
             // Per highway direction: does traffic leave by diagonal, loop or both, and join the same way?
             var mains = new List<int>();
             foreach (var strand in layout.Strands) if (strand.Role == Role.Mainline) mains.Add(strand.Id);

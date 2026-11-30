@@ -215,7 +215,6 @@ namespace InterchangeArchitect.Core.Design
             designs.Add(single);
             ServiceRings.Enumerate(designs);
             ServiceCollectors.Enumerate(designs);
-            ServiceContraflow.Enumerate(designs);
         }
 
         // ── building a design's layout ──
