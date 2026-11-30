@@ -60,10 +60,11 @@ namespace InterchangeArchitect.Core.Design
     /// - Clearance where roads share no node: deck to deck 3.6-5.5 m over a highway (5.9 m over a street) is
     ///   NotEnoughClearance; under 3.6 m a crossing is joined at grade without an error, and decks side by side overlap
     ///   (OverlapExisting). From 5.6 m the game lifts the deck and builds; from 7.5 m (8 m over a street) as planned.
+    ///   A road laid on the ground at both ends that crosses another road at least 5 m above it can still overlap the lower
+    ///   road. The game marked both road edges at the two crossings of an isolated 74 m piece 8.4 m above them.
     /// - Pillars: a raised node's pillar stands half the lower road's width and 1.75 m from its middle (7.5 m refused, 8 m
     ///   clear over a 12 m road); the 16 m cap under a 3-lane deck was refused hanging 8.9 m over a road, while the 8 m caps of
-    ///   1-2 lane decks built over roads 8.2-9.2 m below: OverlapExisting. A road laid on the ground at both ends that
-    ///   crosses another road at least 5 m above it also puts a pillar on the lower road between the planned nodes.
+    ///   1-2 lane decks built over roads 8.2-9.2 m below: OverlapExisting.
     /// - SteepSlope over 20 % (30 % for an alley); TightCurve under 35 m radius for a train track (30 m refused, 40 m built);
     ///   a road folds tighter than half its width and half a metre; an end past the prefab's ±50 m (±100 m for Road Builder's)
     ///   from the ground is cut back (ElevationRange, the prefabs' range, not measured).
@@ -334,10 +335,10 @@ namespace InterchangeArchitect.Core.Design
             if (ramp.Line == null || mainline.Line == null || outgoing.Line == null) return;
             if (Degrees(mainline.Away, -outgoing.Away) > StraightOnDegrees) return;
 
-            // The recorded 20° merge measures 20.004° from its controls. The ramp was still straight at the mark.
+            // The refused 20° merge measures 20.004° in the reproduced plan and 20.14° from the game's rounded controls.
             float angle = Degrees(ramp.Away, mainline.Away);
             float approach = math.min(10f, ramp.FirstEdge);
-            if (angle > 20.01f || Degrees(ramp.Away, Heading(ramp.Line, approach)) > StraightOnDegrees) return;
+            if (angle > 20.2f || Degrees(ramp.Away, Heading(ramp.Line, approach)) > StraightOnDegrees) return;
             var position = ramp.Line[0] + new float3(ramp.Away.x, 0f, ramp.Away.y) * approach;
             found.Add(new GameRefusal(GameError.InvalidShape, position, ramp.Piece, mainline.Piece, string.Format(CultureInfo.InvariantCulture,
                 "a straight one-lane ramp meets a three-lane highway at {0:0.0}° and the game folds the approach to the four-lane road", angle)));
@@ -418,8 +419,8 @@ namespace InterchangeArchitect.Core.Design
                     bool shared = a.StartJoint == b.StartJoint || a.StartJoint == b.EndJoint || a.EndJoint == b.StartJoint || a.EndJoint == b.EndJoint;
                     if (!shared && Modes.FamilyOf(a.Class) == Family.Motor && Modes.FamilyOf(b.Class) == Family.Motor)
                     {
-                        GroundSpanPillar(pieces, tracks, i, j, found);
-                        GroundSpanPillar(pieces, tracks, j, i, found);
+                        GroundSpanOverlap(pieces, tracks, i, j, found);
+                        GroundSpanOverlap(pieces, tracks, j, i, found);
                     }
                     for (int pa = 0; pa + 1 < tracks[i].Cuts.Length; pa++)
                         for (int pb = 0; pb + 1 < tracks[j].Cuts.Length; pb++)
@@ -444,7 +445,7 @@ namespace InterchangeArchitect.Core.Design
                 }
         }
 
-        private static void GroundSpanPillar(List<PlannedPiece> pieces, Track[] tracks, int upper, int lower, List<GameRefusal> found)
+        private static void GroundSpanOverlap(List<PlannedPiece> pieces, Track[] tracks, int upper, int lower, List<GameRefusal> found)
         {
             var span = pieces[upper];
             var road = pieces[lower];
@@ -466,7 +467,7 @@ namespace InterchangeArchitect.Core.Design
                     float gap = crossing.y - math.lerp(from.y, to.y, alongRoad);
                     if (gap < GroundSpanGap) continue;
                     found.Add(new GameRefusal(GameError.OverlapExisting, crossing, upper, lower, string.Format(CultureInfo.InvariantCulture,
-                        "a {0} laid on the ground at both ends crosses {1:0.0} m above a {2} and puts a pillar on it", span.Role, gap, road.Role)));
+                        "a {0} laid on the ground at both ends crosses {1:0.0} m above a {2} and the game marks the two roads as overlapping", span.Role, gap, road.Role)));
                     return;
                 }
             }
