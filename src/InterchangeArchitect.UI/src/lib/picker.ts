@@ -45,6 +45,12 @@ export function tipOf(option: DesignOption): string {
     return option.saved ? "Your saved design. It fits itself to this site." : `Plans a ${option.name.toLowerCase()} here.`;
 }
 
+/**
+ * Whether the editor shows: with a design on show, or after a change that leaves none (a turn or a level limit that doesn't
+ * fit), so the player can change it back without starting again from another design.
+ */
+export const changesShown = (planned: boolean, picker: PickerState) => planned || (picker.pick === "edit" && picker.canEdit);
+
 /** Whether "Auto" is listed for this search. */
 export const autoMatches = (query: string) => "auto best".includes(query.trim().toLowerCase());
 

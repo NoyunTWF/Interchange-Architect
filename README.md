@@ -23,8 +23,8 @@ ends with engineering rules and a score, shows it as a preview, and builds it wi
 - An undo for the last build
 - Simple to use: draw, look, build
 
-Named types such as trumpet, parclo, cloverleaf, turbine and stack will only describe what the planner found; you don't pick
-one from a list.
+The planner picks the design and names it (trumpet, parclo, cloverleaf, turbine, stack and more); you can also pick a type
+yourself, or change a design and save it as your own.
 
 ## How to use it
 

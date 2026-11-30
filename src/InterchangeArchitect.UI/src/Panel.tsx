@@ -12,6 +12,7 @@ import {
 import { HELP, Tip } from "./lib/tips";
 import { vanilla } from "./lib/vanilla";
 import { DesignChanges, DesignPicker } from "./components/DesignPicker";
+import { changesShown } from "./lib/picker";
 import icon from "./assets/interchange-architect.svg";
 import closeIcon from "./assets/close.svg";
 import chevronIcon from "./assets/chevron.svg";
@@ -298,7 +299,7 @@ function InterchangePanel() {
                                 <Button className={classes(styles.pill, styles.wide)} disabled={state.designs < 2} onSelect={() => act("nextDesign")}>Next design</Button>
                             </div></Tip>
                             </> : null}
-                            {planned ? <DesignChanges picker={state.picker} disabled={building} /> : null}
+                            {changesShown(planned, state.picker) ? <DesignChanges picker={state.picker} disabled={building} /> : null}
                         </Section> : null}
 
                         {state.report.length > 0 ? <div className={styles.report}>

@@ -247,31 +247,31 @@ namespace InterchangeArchitect.Core.Design
         /// Lists every family and saved design for this try: fits (a solved design comes out as it), or why not. Fits found on an
         /// earlier try stay; one found first on a tight try fits squeezed.
         /// </summary>
-        public static void Record(Site site, PlanRequest request, InterchangePlan plan, List<Search.Result> results, List<Search.Result> solved)
+        public static void Record(Site site, PlanRequest request, InterchangePlan plan, List<Search.Result> results, List<Search.Result> solved,
+            System.Threading.CancellationToken cancel = default)
         {
             results = results ?? new List<Search.Result>();
             solved = solved ?? new List<Search.Result>();
             var labels = new Dictionary<Search.Result, string>();
             foreach (var result in solved) labels[result] = FamilyOf(LabelOf(result));
             var fits = new List<DesignFit>();
+            var candidates = new List<(DesignFit Fit, List<Search.Result> Results)>();
             foreach (var family in Catalogue)
             {
                 var fit = new DesignFit { Name = family.Name, Group = family.Group, Also = family.Also, Applies = Array.IndexOf(family.Kinds, site.Kind) >= 0 };
-                if (!fit.Applies) { fit.Reason = Needs(family.Kinds); fits.Add(fit); continue; }
-                var best = solved.Find(result => labels[result] == family.Name);
-                if (best != null) Found(fit, best, site);
-                else
-                {
-                    var intended = results.FindAll(result => Array.IndexOf(Intended(result.Design), family.Name) >= 0);
-                    fit.Reason = intended.Count == 0 ? NotInGrammar(family) : Why(site, intended, labels);
-                }
                 fits.Add(fit);
+                if (!fit.Applies) { fit.Reason = Needs(family.Kinds); continue; }
+                var own = solved.FindAll(result => labels[result] == family.Name);
+                if (own.Count > 0) { candidates.Add((fit, own)); continue; }
+                var intended = results.FindAll(result => Array.IndexOf(Intended(result.Design), family.Name) >= 0);
+                fit.Reason = intended.Count == 0 ? NotInGrammar(family) : Why(site, intended, labels);
             }
             foreach (var saved in request.Saved ?? new SavedDesign[0])
-                if (saved?.Recipe != null) fits.Add(Judge(site, saved.Name ?? "", saved.Recipe, results, solved, labels));
+                if (saved?.Recipe != null) fits.Add(Judge(site, saved.Name ?? "", saved.Recipe, results, solved, labels, candidates));
             // A picked recipe the list doesn't have (the editor's, not saved yet): judged the same way, kept apart from the list.
             bool listed = request.Recipe != null && fits.Exists(fit => fit.Saved && fit.Name == request.RecipeName);
-            var editing = request.Recipe != null && !listed ? Judge(site, request.RecipeName ?? "", request.Recipe, results, solved, labels) : null;
+            var editing = request.Recipe != null && !listed ? Judge(site, request.RecipeName ?? "", request.Recipe, results, solved, labels, candidates) : null;
+            Confirm(site, request, plan, candidates, cancel);
             if (request.Survey == null) { request.Survey = new Survey { Fits = fits, Editing = editing }; return; }
             var kept = request.Survey.Fits;
             for (int index = 0; index < kept.Count && index < fits.Count; index++)
@@ -279,14 +279,15 @@ namespace InterchangeArchitect.Core.Design
             if (editing != null && editing.Fits && request.Survey.Editing?.Fits != true) { editing.Squeezed = site.Tight; request.Survey.Editing = editing; }
         }
 
-        /// <summary>A recipe on this site: fits when a solved design has its parts and keeps within its levels, else why not.</summary>
-        private static DesignFit Judge(Site site, string name, Recipe recipe, List<Search.Result> results, List<Search.Result> solved, Dictionary<Search.Result, string> labels)
+        /// <summary>A recipe on this site: a candidate when solved designs have its parts within its levels (confirmed after), else why not.</summary>
+        private static DesignFit Judge(Site site, string name, Recipe recipe, List<Search.Result> results, List<Search.Result> solved, Dictionary<Search.Result, string> labels,
+            List<(DesignFit Fit, List<Search.Result> Results)> candidates)
         {
             var fit = new DesignFit { Name = name, Group = SavedGroup, Saved = true, Applies = KindOf(site.Kind) == recipe.Kind };
             if (!fit.Applies) { fit.Reason = "Made for " + Kind(recipe.Kind).ToLowerInvariant(); return fit; }
             var matching = results.FindAll(result => Matches(recipe, result.Design));
-            var best = solved.Find(result => matching.Contains(result) && LevelsFit(recipe, result));
-            if (best != null) Found(fit, best, site);
+            var own = solved.FindAll(result => matching.Contains(result) && LevelsFit(recipe, result));
+            if (own.Count > 0) candidates.Add((fit, own));
             else if (matching.Count == 0) fit.Reason = "The planner has no design with these parts here";
             else
             {
@@ -296,6 +297,40 @@ namespace InterchangeArchitect.Core.Design
                     : Why(site, matching, labels);
             }
             return fit;
+        }
+
+        /// <summary>The designs looked at per entry, best first, before it is said not to fit.</summary>
+        private const int ConfirmTries = 3;
+
+        /// <summary>
+        /// An entry fits only when one of its best few solved designs, built in full, passes every rule (the check a plan itself
+        /// must pass), so the list never offers a design the plan would then refuse. Building costs a few hundred milliseconds a
+        /// design, so it goes in rounds: every entry's best at once, then the next only for entries whose best broke a rule.
+        /// Each design is built once and kept on its result, which the choice that follows reuses.
+        /// </summary>
+        private static void Confirm(Site site, PlanRequest request, InterchangePlan plan, List<(DesignFit Fit, List<Search.Result> Results)> candidates,
+            System.Threading.CancellationToken cancel)
+        {
+            var movements = plan.Movements;
+            var open = new List<(DesignFit Fit, List<Search.Result> Results)>(candidates);
+            for (int round = 0; round < ConfirmTries && open.Count > 0; round++)
+            {
+                var batch = new List<Search.Result>();
+                foreach (var (_, results) in open)
+                    if (round < results.Count && !batch.Contains(results[round])) batch.Add(results[round]);
+                System.Threading.Tasks.Parallel.For(0, batch.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel },
+                    index => Search.Checked(site, request, batch[index], movements, out _));
+                cancel.ThrowIfCancellationRequested();
+                var next = new List<(DesignFit Fit, List<Search.Result> Results)>();
+                foreach (var entry in open)
+                {
+                    var passing = entry.Results.Find(result => result.Broken != null && result.Broken.Count == 0);
+                    if (passing != null) Found(entry.Fit, passing, site);
+                    else if (round + 1 < Math.Min(ConfirmTries, entry.Results.Count)) next.Add(entry);
+                    else entry.Fit.Reason = "The game would refuse its roads here (" + entry.Results[0].Broken[0] + ")";
+                }
+                open = next;
+            }
         }
 
         private static void Found(DesignFit fit, Search.Result best, Site site)

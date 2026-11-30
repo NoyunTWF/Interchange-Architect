@@ -67,6 +67,15 @@ test("an entry's hover text says why, and that a pick that doesn't fit is still 
     assert.equal(tipOf(OPTIONS[6]), "Your saved design. It fits itself to this site.");
 });
 
+test("the editor stays after a change that leaves no design, so it can be changed back", async () => {
+    const { changesShown } = await pickerModule();
+    assert.equal(changesShown(true, { pick: "", canEdit: true }), true);
+    assert.equal(changesShown(false, { pick: "edit", canEdit: true }), true);
+    assert.equal(changesShown(false, { pick: "edit", canEdit: false }), false);
+    assert.equal(changesShown(false, { pick: "family:Stack", canEdit: true }), false);
+    assert.equal(changesShown(false, { pick: "", canEdit: false }), false);
+});
+
 test("the editor steps round its choices and says each change as the tool takes it", async () => {
     const { step, levelChoices, levelsLabel, turnChange, collectorsChange, levelsChange } = await pickerModule();
     const forms = ["Loop", "Flyover", "Sweep"];
