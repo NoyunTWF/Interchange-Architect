@@ -57,12 +57,21 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>4 legs: each highway's carriageways swap sides on every arm round a hollow central square (Braids).</summary>
         public bool Braided;
 
+        /// <summary>Streets only (StreetDesigns): how the streets are separated, and which legs make the street that carries on.</summary>
+        public StreetForm Street;
+
         public string Key;
 
         public string MakeKey()
         {
             var text = new StringBuilder();
-            if (Kind == SiteKind.Service4)
+            if (Kind == SiteKind.Street3 || Kind == SiteKind.Street4)
+            {
+                text.Append(Kind).Append(' ').Append(Street).Append(Spread ? " spread" : " tight")
+                    .Append(string.Format(CultureInfo.InvariantCulture, " main {0}-{1}", MainA, MainB));
+                if (Stem >= 0) text.Append(string.Format(CultureInfo.InvariantCulture, " stem {0}", Stem));
+            }
+            else if (Kind == SiteKind.Service4)
             {
                 text.Append("Service ").Append(SinglePoint ? "single-point" : Spread ? "spread" : "tight");
                 if (Terminal != ServiceTerminal.Junctions) text.Append(' ').Append(Terminal);
@@ -125,6 +134,10 @@ namespace InterchangeArchitect.Core.Design
                     break;
                 case SiteKind.System4:
                     FourLegs(site, designs);
+                    break;
+                case SiteKind.Street3:
+                case SiteKind.Street4:
+                    StreetDesigns.Enumerate(site, designs);
                     break;
             }
             foreach (var design in designs) design.MakeKey();
@@ -210,6 +223,12 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Builds the layout of a design, or returns it with <see cref="Layout.Failure"/> set.</summary>
         public static Layout Build(Site site, Design design)
         {
+            if (design.Kind == SiteKind.Street3 || design.Kind == SiteKind.Street4)
+            {
+                var streets = new Layout(site);
+                StreetDesigns.Build(streets, design);
+                return streets;
+            }
             Layout last = null;
             // A two-lane ramp whose main line can't keep its lane balance (an entry before an exit) is built again one lane wide.
             var narrow = new HashSet<int>();

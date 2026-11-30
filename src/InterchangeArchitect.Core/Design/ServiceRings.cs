@@ -154,7 +154,7 @@ namespace InterchangeArchitect.Core.Design
             return null;
         }
 
-        private static float Station(float angle, float start, float radius)
+        internal static float Station(float angle, float start, float radius)
         {
             float turn = angle - start;
             turn -= 2f * math.PI * math.floor(turn / (2f * math.PI));
@@ -162,7 +162,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>A closed ring of this radius round a centre, starting (and closing) at the given angle, anticlockwise.</summary>
-        private static Strand Ring(Layout layout, float2 centre, float radius, float start, Strand crossroad, out LayoutNode closure)
+        internal static Strand Ring(Layout layout, float2 centre, float radius, float start, Strand crossroad, out LayoutNode closure)
         {
             float2 point = centre + Plan.Direction(start) * radius;
             var path = Path.From(point, start + math.PI * 0.5f).Arc(1f / radius, 2f * math.PI * radius);
@@ -174,7 +174,7 @@ namespace InterchangeArchitect.Core.Design
             return ring;
         }
 
-        private static void Dress(Layout layout, Strand ring, Strand crossroad, float radius)
+        internal static void Dress(Layout layout, Strand ring, Strand crossroad, float radius)
         {
             ring.Prefab = ring.EndPrefab = RingPrefab(crossroad.Prefab, out float width);
             ring.Width = width;

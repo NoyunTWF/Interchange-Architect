@@ -376,6 +376,9 @@ namespace InterchangeArchitect.Core
         /// </summary>
         public bool Rebuilt;
 
+        /// <summary>Streets that no grade-separated design fits, meeting at a plain junction instead (its messages say why).</summary>
+        internal bool AtGrade;
+
         /// <summary>How many different frames the site's search found (1 when it is on a clean frame already).</summary>
         internal int Frames = 1;
 
@@ -538,7 +541,7 @@ namespace InterchangeArchitect.Core
 
         private static InterchangePlan Tight(InterchangePlan plan, float size)
         {
-            if (!plan.Buildable) return plan;
+            if (!plan.Buildable || plan.AtGrade) return plan;
             string tight = string.Format(CultureInfo.InvariantCulture,
                 "The area is tight for Size {0:0.0} here, so this design uses Compact lengths with the shortest ramps and tightest curves the rules allow. Draw a bigger area for a roomier one.", size);
             plan.Messages.Insert(0, tight);

@@ -494,6 +494,8 @@ namespace InterchangeArchitect.Core.Design
             else if (strand.Role == Role.Mainline || strand.Role == Role.Trunk)
                 prefab = lanes == strand.Lanes && mid < strand.Path.Length * 0.5f ? strand.Prefab
                     : lanes == strand.LanesAt(strand.Path.Length) && mid >= strand.Path.Length * 0.5f ? strand.EndPrefab : Layout.OneWayPrefab(lanes);
+            // A street interchange's slip roads and flyovers are one-way streets, never highway ramps.
+            else if (Modes.IsStreet(strand.Class) && strand.Prefab != "") prefab = strand.Prefab;
             else prefab = Layout.OneWayPrefab(lanes);
             var piece = new PlannedPiece
             {

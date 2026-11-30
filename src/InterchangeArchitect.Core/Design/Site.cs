@@ -6,7 +6,11 @@ using Unity.Mathematics;
 
 namespace InterchangeArchitect.Core.Design
 {
-    internal enum SiteKind { None, System3, Service3, Service4, System4, Unsupported }
+    /// <summary>
+    /// What kind of interchange a site asks for. Street3 and Street4: streets only (no highway), three meeting or two crossing,
+    /// every leg two-way (StreetDesigns).
+    /// </summary>
+    internal enum SiteKind { None, System3, Service3, Service4, System4, Unsupported, Street3, Street4 }
 
     /// <summary>
     /// One direction of a leg: where the interchange's own road starts (inbound) or ends (outbound), and the open end it hangs
@@ -377,6 +381,27 @@ namespace InterchangeArchitect.Core.Design
                 for (int index = 0; index < 4; index++) Legs[index].Partner = Legs[(index + 2) % 4];
                 foreach (var leg in Legs)
                     if (math.abs(math.degrees(Plan.Turn(leg.In.Heading, leg.Partner.Out.Heading))) > MostBend) Kind = SiteKind.Unsupported;
+            }
+            if (Kind == SiteKind.Unsupported && highways == 0 && (count == 3 || count == 4) && Legs.TrueForAll(leg => leg.TwoWay && Modes.IsStreet(leg.Class)))
+            {
+                // Streets only: two crossing, or three meeting with two of them carrying on (a T or a Y). Every street stays
+                // two-way through the interchange with its own prefab, so its bus and bike lanes and pavements carry on.
+                bool lined = false;
+                if (count == 4)
+                {
+                    lined = true;
+                    for (int index = 0; index < 4; index++)
+                        lined &= math.abs(math.degrees(Plan.Turn(Legs[index].In.Heading, Legs[(index + 2) % 4].Out.Heading))) <= MostBend;
+                }
+                else
+                    for (int a = 0; a < 3; a++)
+                        for (int b = a + 1; b < 3; b++)
+                            lined |= math.abs(math.degrees(Plan.Turn(Legs[a].In.Heading, Legs[b].Out.Heading))) <= StreetDesigns.ThroughDegrees;
+                if (lined)
+                {
+                    Kind = count == 4 ? SiteKind.Street4 : SiteKind.Street3;
+                    foreach (var leg in Legs) leg.KeptTwoWay = true;
+                }
             }
             Description = string.Format(CultureInfo.InvariantCulture, "{0} roads: {1} highway{2}", count, highways, highways == 1 ? "" : "s");
         }
