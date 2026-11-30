@@ -183,7 +183,10 @@ namespace InterchangeArchitect.Core.Design
                             bool outgoing = side == 0;
                             float apart = Degrees(Away(p, outgoing), Away(q, outgoing));
                             float later = Degrees(Heading(samples[p], outgoing, 40f), Heading(samples[q], outgoing, 40f));
-                            if (apart < Standards.StraightSplitDegrees && !(apart >= 2.5f && later >= apart + 2f))
+                            // The curving-away allowance was measured beside a straight main line only: two ramps parting from
+                            // one another 5° apart were refused even curving away (docs/PLANNER-REQUESTS 10).
+                            bool curving = kind != JointKind.Fork && kind != JointKind.Join && apart >= 2.5f && later >= apart + 2f;
+                            if (apart < Standards.StraightSplitDegrees && !curving)
                             {
                                 blame(p); blame(q);
                                 mark(string.Format(CultureInfo.InvariantCulture, "two roads leave the split at {0} only {1:0.0}° apart without curving away", At(joints[j].Position), apart));

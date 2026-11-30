@@ -165,6 +165,8 @@ namespace InterchangeArchitect.Tool
                 State.Summary = "Building the roads...";
                 Touch();
                 var order = new NetBuildOrder { Pieces = run.Plan.Pieces, Joints = run.Plan.Joints };
+                // A design made with roads' last stretches rebuilt takes up, in the same Apply, those it rebuilds and no others.
+                order.Stretches = LastStretch.TakenUp(run.Plan, run.Snapshot);
                 // The legs' own prefabs by entity: Road Builder renames a road when the player edits it.
                 for (int index = 0; index < run.Snapshot.Ends.Length; index++)
                     if (run.Snapshot.Ends[index].Prefab.Length > 0) order.Prefabs[run.Snapshot.Ends[index].Prefab] = run.Snapshot.EndPrefabs[index];
@@ -237,7 +239,10 @@ namespace InterchangeArchitect.Tool
                     FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
                     return;
                 }
-                var checks = AfterBuildCheck.Run(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), run.Plan, run.Snapshot.Ends, run.Snapshot.EndClasses, roads);
+                // The ends the design joined: where the rebuilt roads start, for those it rebuilt.
+                var rebuilt = run.Plan.RebuildsEnds(run.Snapshot.Ends);
+                var ends = run.Snapshot.Ends.Select((end, index) => rebuilt[index] ? end.Back : end).ToArray();
+                var checks = AfterBuildCheck.Run(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), run.Plan, ends, run.Snapshot.EndClasses, roads);
                 LastChecks = checks;
                 var (ramps, bridges, levels) = BuildChecks.Count(run.Plan);
                 string summary = $"Built: {BuildChecks.Words(ramps, "ramp")}{BuildChecks.Links(run.Plan)}, {BuildChecks.Words(bridges, "bridge")}, {BuildChecks.Words(levels, "level")}.";
@@ -250,6 +255,7 @@ namespace InterchangeArchitect.Tool
                 record.Merged.AddRange(roads.Merged);
                 LastBuild = record;
                 run.Report.Insert(0, summary);
+                run.Report.AddRange(LastStretch.Words(run.Order.Stretches).Take(1));
                 run.Report.AddRange(checks.Lines);
                 if (run.GroundLine.Length > 0) run.Report.Add(run.GroundLine);
                 if (run.RoadBuilderStyle.Length > 0)

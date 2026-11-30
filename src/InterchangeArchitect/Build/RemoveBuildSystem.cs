@@ -135,27 +135,7 @@ namespace InterchangeArchitect.Build
                 var target = _targets[_cursor];
                 if (Gone(target) || EntityManager.HasComponent<Temp>(target)) continue;
                 if (EntityManager.HasComponent<Edge>(target) && EntityManager.HasComponent<Curve>(target))
-                {
-                    var curve = EntityManager.GetComponentData<Curve>(target).m_Bezier;
-                    var edge = EntityManager.GetComponentData<Edge>(target);
-                    var definition = Definition(target);
-                    EntityManager.AddComponentData(definition, new NetCourse
-                    {
-                        m_Curve = curve,
-                        m_Length = MathUtils.Length(curve),
-                        m_FixedIndex = -1,
-                        m_StartPosition = new CoursePos
-                        {
-                            m_Entity = edge.m_Start, m_Position = curve.a, m_Rotation = NetUtils.GetNodeRotation(MathUtils.StartTangent(curve)),
-                            m_CourseDelta = 0f, m_ParentMesh = -1,
-                        },
-                        m_EndPosition = new CoursePos
-                        {
-                            m_Entity = edge.m_End, m_Position = curve.d, m_Rotation = NetUtils.GetNodeRotation(MathUtils.EndTangent(curve)),
-                            m_CourseDelta = 1f, m_ParentMesh = -1,
-                        },
-                    });
-                }
+                    EntityManager.AddComponentData(Definition(target), EdgeCourse(EntityManager, target));
                 else if (EntityManager.HasComponent<Node>(target))
                 {
                     // A loose node, as the bulldozer takes one: a course of no length on it.
@@ -184,7 +164,7 @@ namespace InterchangeArchitect.Build
                     if (merged.FarAtStart) { course.m_StartPosition.m_Entity = merged.FarNode; course.m_StartPosition.m_Position = EntityManager.GetComponentData<Node>(merged.FarNode).m_Position; }
                     else { course.m_EndPosition.m_Entity = merged.FarNode; course.m_EndPosition.m_Position = EntityManager.GetComponentData<Node>(merged.FarNode).m_Position; }
                 }
-                _definitions.Add(NetBuildSystem.Define(EntityManager, merged.Prefab, course, random.NextInt()));
+                _definitions.Add(NetBuildSystem.Define(EntityManager, merged.Prefab, course, random.NextInt(), merged.Upgrades));
             }
         }
 
@@ -195,6 +175,38 @@ namespace InterchangeArchitect.Build
             EntityManager.AddComponentData(definition, new CreationDefinition { m_Original = original, m_Flags = CreationFlags.Delete });
             EntityManager.AddComponent<Updated>(definition);
             return definition;
+        }
+
+        /// <summary>The bulldozer's definition for one edge: a delete along its own curve between its own nodes.</summary>
+        internal static Entity DeleteDefinition(EntityManager entities, Entity edge)
+        {
+            var definition = entities.CreateEntity();
+            entities.AddComponentData(definition, new CreationDefinition { m_Original = edge, m_Flags = CreationFlags.Delete });
+            entities.AddComponent<Updated>(definition);
+            entities.AddComponentData(definition, EdgeCourse(entities, edge));
+            return definition;
+        }
+
+        private static NetCourse EdgeCourse(EntityManager entities, Entity target)
+        {
+            var curve = entities.GetComponentData<Curve>(target).m_Bezier;
+            var edge = entities.GetComponentData<Edge>(target);
+            return new NetCourse
+            {
+                m_Curve = curve,
+                m_Length = MathUtils.Length(curve),
+                m_FixedIndex = -1,
+                m_StartPosition = new CoursePos
+                {
+                    m_Entity = edge.m_Start, m_Position = curve.a, m_Rotation = NetUtils.GetNodeRotation(MathUtils.StartTangent(curve)),
+                    m_CourseDelta = 0f, m_ParentMesh = -1,
+                },
+                m_EndPosition = new CoursePos
+                {
+                    m_Entity = edge.m_End, m_Position = curve.d, m_Rotation = NetUtils.GetNodeRotation(MathUtils.EndTangent(curve)),
+                    m_CourseDelta = 1f, m_ParentMesh = -1,
+                },
+            };
         }
 
         private bool Gone(Entity entity) => !EntityManager.Exists(entity) || EntityManager.HasComponent<Deleted>(entity);

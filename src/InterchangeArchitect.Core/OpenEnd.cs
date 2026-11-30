@@ -54,5 +54,11 @@ namespace InterchangeArchitect.Core
         /// lane counts stay 0). Unknown lets the planner tell from <see cref="Highway"/>, the prefab's name, lanes and width.
         /// </summary>
         public LegClass Class;
+
+        /// <summary>
+        /// Where this road could start instead, further back along it inside the area, when the mod may take up its last stretch
+        /// and rebuild it as part of the interchange; null when it can't. Planned with only when the ends as they are have no room.
+        /// </summary>
+        public OpenEnd Back;
     }
 }
