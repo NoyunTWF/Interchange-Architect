@@ -39,6 +39,9 @@ namespace InterchangeArchitect.Core.Design
         public readonly List<Segment> Segments = new List<Segment>();
         public float Length { get; private set; }
 
+        /// <summary>Where each segment starts, in metres along the path: a spiral is many short arcs, so lookups search this.</summary>
+        private readonly List<float> starts = new List<float>();
+
         public static Path From(float2 point, float angle) => new Path { start = point, startAngle = angle };
 
         private float2 start;
@@ -74,6 +77,7 @@ namespace InterchangeArchitect.Core.Design
         {
             if (length <= 1e-4f) return this;
             Segments.Add(new Segment(EndPoint, EndAngle, curvature, length));
+            starts.Add(Length);
             Length += length;
             return this;
         }
@@ -88,18 +92,18 @@ namespace InterchangeArchitect.Core.Design
 
         private int Find(float station, out float local)
         {
-            float travelled = 0f;
-            for (int index = 0; index < Segments.Count; index++)
-            {
-                if (station <= travelled + Segments[index].Length || index == Segments.Count - 1)
-                {
-                    local = math.clamp(station - travelled, 0f, Segments[index].Length);
-                    return index;
-                }
-                travelled += Segments[index].Length;
-            }
             local = 0f;
-            return -1;
+            if (Segments.Count == 0) return -1;
+            // The first segment whose end reaches the station (the last one past the path's end).
+            int low = 0, high = Segments.Count - 1;
+            while (low < high)
+            {
+                int middle = (low + high) >> 1;
+                if (station <= starts[middle] + Segments[middle].Length) high = middle;
+                else low = middle + 1;
+            }
+            local = math.clamp(station - starts[low], 0f, Segments[low].Length);
+            return low;
         }
 
         public float2 PointAt(float station)
@@ -121,17 +125,9 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Signed turn between two stations, in radians.</summary>
-        public float TurnBetween(float from, float to)
-        {
-            float turn = 0f, travelled = 0f;
-            foreach (var segment in Segments)
-            {
-                float a = math.max(from, travelled), b = math.min(to, travelled + segment.Length);
-                if (b > a) turn += segment.Curvature * (b - a);
-                travelled += segment.Length;
-            }
-            return turn;
-        }
+        // Each segment starts at the heading the last one ended on, so the turn is the difference of the headings.
+        public float TurnBetween(float from, float to) =>
+            to <= from ? 0f : AngleAt(math.min(to, Length)) - AngleAt(math.max(from, 0f));
 
         /// <summary>Points about every <paramref name="step"/> metres, both ends included.</summary>
         public float2[] Sample(float step, out float[] stations)

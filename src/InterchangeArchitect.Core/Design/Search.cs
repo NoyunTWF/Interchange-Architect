@@ -269,23 +269,20 @@ namespace InterchangeArchitect.Core.Design
                 System.Threading.Interlocked.Add(ref BuildTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
                 result.Layout = layout;
                 if (layout.Failure != null) { result.Failure = layout.Failure; return result; }
-                var crossings = Levels.Find(layout);
-                foreach (var crossing in crossings)
-                    if (crossing.Sine < math.sin(math.radians(Standards.MinimumCrossingDegrees)) && crossing.A != crossing.B)
-                    { result.Failure = "two roads cross too shallowly"; return result; }
-                // The manuals' grades where the land allows; steeper (up to 18%, inside the game's 20%) where the ends are
-                // further apart in height than that allows. Each step up costs in the score.
-                string why = null;
-                int steeper = 0;
-                for (; steeper < 3; steeper++)
+                // Spirals into every curve before the levels, so the crossings, the profiles and the score see the roads as built;
+                // where the smoothed roads don't solve (a crossing moved a little too near to climb to), the roads as laid do.
+                var undo = site.Request.Rough ? null : Smooth.Plan(layout);
+                var grades = new float[layout.Strands.Count];
+                for (int i = 0; i < grades.Length; i++) grades[i] = layout.Strands[i].Grade;
+                bool solved = SolveLevels(layout, weights, out var crossings, out int steeper, out string why);
+                if (!solved && undo != null)
                 {
-                    if (steeper > 0)
-                        foreach (var strand in layout.Strands)
-                            strand.Grade = steeper == 1 ? math.min(Standards.SteepestGrade, strand.Grade * 1.5f) : Standards.SteepestGrade;
-                    if (Levels.Solve(layout, crossings, weights, out why)) break;
+                    undo();
+                    for (int i = 0; i < grades.Length; i++) layout.Strands[i].Grade = grades[i];
+                    solved = SolveLevels(layout, weights, out crossings, out steeper, out why);
                 }
                 System.Threading.Interlocked.Add(ref LevelTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
-                if (steeper == 3) { result.Failure = why; return result; }
+                if (!solved) { result.Failure = why; return result; }
                 Levels.MarkBridges(layout, crossings);
                 result.Crossings = crossings;
                 result.LeftOut.AddRange(layout.LeftOut);
@@ -304,6 +301,28 @@ namespace InterchangeArchitect.Core.Design
             return result;
         }
 
+        /// <summary>
+        /// The crossings and the levels: the manuals' grades where the land allows; steeper (up to 18%, inside the game's 20%)
+        /// where the ends are further apart in height than that allows, each step up costing in the score.
+        /// </summary>
+        private static bool SolveLevels(Layout layout, Weights weights, out List<Crossing> crossings, out int steeper, out string why)
+        {
+            crossings = Levels.Find(layout);
+            steeper = 0;
+            why = null;
+            foreach (var crossing in crossings)
+                if (crossing.Sine < math.sin(math.radians(Standards.MinimumCrossingDegrees)) && crossing.A != crossing.B)
+                { why = "two roads cross too shallowly"; return false; }
+            for (; steeper < 3; steeper++)
+            {
+                if (steeper > 0)
+                    foreach (var strand in layout.Strands)
+                        strand.Grade = steeper == 1 ? math.min(Standards.SteepestGrade, strand.Grade * 1.5f) : Standards.SteepestGrade;
+                if (Levels.Solve(layout, crossings, weights, out why)) return true;
+            }
+            return false;
+        }
+
         internal static int Compare(Result a, Result b)
         {
             int byScore = a.Score.CompareTo(b.Score);
@@ -320,7 +339,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Builds a solved design in full: graded ground, the pieces, the label and the measured terms.</summary>
-        internal static InterchangePlan Materialise(Site site, Result result, List<Movement> movements)
+        internal static InterchangePlan Materialise(Site site, Result result, List<Movement> movements, bool polish = true)
         {
             // Lanes by hand reach the ramps of the highway-to-highway designs (Grammar.RampLanes, FourLegSpec) and no others.
             var built = new InterchangePlan { LanesByHand = site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4 };
@@ -345,6 +364,7 @@ namespace InterchangeArchitect.Core.Design
                     Network.Compass(site, site.Legs[turn.From]), Network.Compass(site, site.Legs[turn.To]), why));
             }
             built.Messages.AddRange(built.LeftOut);
+            if (polish) Levels.Polish(layout, result.Crossings);
             Ground ground = site.Request.ShapeGround ? Ground.Build(layout) : null;
             Pieces.Emit(layout, result.Crossings, ground, built);
             var metrics = (float[])result.Metrics.Clone();
@@ -361,6 +381,12 @@ namespace InterchangeArchitect.Core.Design
             built.Label = Label.Name(layout, result.Design, (int)metrics[(int)Term.Levels]);
             built.Description = Label.Describe(layout, (int)metrics[(int)Term.Levels]);
             built.DesignsTried = 1;
+            // The profile polish never costs a design: a polished design that breaks a rule is built again as the search solved it.
+            if (polish && !site.Request.Rough && Rules.Check(site.Request, built).Count > 0)
+            {
+                Levels.Unpolish(layout, result.Crossings);
+                return Materialise(site, result, movements, false);
+            }
             Picker.Describe(site, result, built);
             return built;
         }

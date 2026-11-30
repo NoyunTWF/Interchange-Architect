@@ -18,6 +18,7 @@ ends with engineering rules and a score, shows it as a preview, and builds it wi
 **Build**.
 
 - Any angle, on hills, for left- or right-hand traffic
+- Curves that ease in and out like real ramps, with no kinks where the pieces meet
 - Your own Road Builder roads kept as they are
 - No other mods needed, Anarchy included
 - An undo for the last build

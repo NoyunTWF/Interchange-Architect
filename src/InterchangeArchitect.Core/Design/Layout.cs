@@ -18,6 +18,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>An open end's height, fixed; NaN for nodes whose height the profiles decide.</summary>
         public float FixedHeight = float.NaN;
 
+        /// <summary>An open end's grade into the gap (rise over run), which the road's first piece carries on.</summary>
+        public float FixedGrade;
+
         /// <summary>The road the node sits on part-way along (diverge, merge, terminal, lane change), and where; −1 for road ends.</summary>
         public int Host = -1;
         public float HostStation;
@@ -30,6 +33,12 @@ namespace InterchangeArchitect.Core.Design
         public int Id;
         public Role Role;
         public Path Path;
+
+        /// <summary>The line as the layout laid it, before the smooth pass eased it (the score judges the design on it).</summary>
+        public Path Laid;
+
+        /// <summary>The line the score judges: as laid.</summary>
+        public Path Designed => Laid ?? Path;
         public bool TwoWay;
         public int Lanes;
         public float Width;
@@ -234,6 +243,9 @@ namespace InterchangeArchitect.Core.Design
         public string Failure;
         public int Placements;
 
+        /// <summary>A network's layout: the smooth pass leaves it as laid (its pieces are cut as rough).</summary>
+        public bool Plain;
+
         /// <summary>The design's movements whose ramps are one lane wide whatever the lane rule says (Lanes.Balance found no balance for two).</summary>
         internal HashSet<int> Narrow;
 
@@ -332,14 +344,83 @@ namespace InterchangeArchitect.Core.Design
             Strands.Clear(); Strands.AddRange(other.Strands);
             // The spatial index follows the roads: a stale one names strands and segments the adopted roads don't have
             // (an IndexOutOfRangeException in Clear when a network placed links on an adopted four-leg layout).
-            index.Clear();
-            foreach (var strand in Strands)
-                for (int segment = 0; segment + 1 < strand.Points.Length; segment++)
-                    index.Add(math.min(strand.Points[segment], strand.Points[segment + 1]), math.max(strand.Points[segment], strand.Points[segment + 1]), (strand.Id, segment));
+            Reindex();
             Log.Clear(); Log.AddRange(other.Log);
             ShareNodes.Clear();
             foreach (var pair in other.ShareNodes) ShareNodes[pair.Key] = pair.Value;
             Failure = other.Failure;
+        }
+
+        /// <summary>A road's plan line replaced by another with the same ends (the smooth pass): its samples follow; call <see cref="Reindex"/> after.</summary>
+        public static void Reshape(Strand strand, Path path)
+        {
+            strand.Laid ??= strand.Path;
+            strand.Path = path;
+            strand.Points = path.Sample(Step, out strand.Stations);
+        }
+
+        /// <summary>Why a road's line (sampled) leaves the area or runs through a building or water; null when it doesn't.</summary>
+        internal string Outside(float2[] points)
+        {
+            int count = points.Length;
+            for (int i = 0; i < count; i += 4)
+                if (!Site.Inside(points[i])) return "it would leave the area";
+            for (int i = 0; i < count; i++)
+                if (!Site.Inside(points[i])) return "it would leave the area";
+            foreach (var obstacle in Site.Obstacles)
+            {
+                if (obstacle.Kind != ObstacleKind.Building && obstacle.Kind != ObstacleKind.Water) continue;
+                for (int i = 0; i < count; i += 2)
+                    if (Plan.Contains(obstacle.Points, points[i])) return obstacle.Kind == ObstacleKind.Water ? "it would run through water" : "it would run through a building";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Whether a new line for a road comes closer to another road than its old line did where the two run side by side
+        /// (edge to edge under 1.5 m, not crossing: a road passing over another is a crossing, whatever the gap in plan); the
+        /// index must still hold the old lines.
+        /// </summary>
+        internal bool Crowds(Strand strand, Path path, out string why)
+        {
+            const float near = 1.5f;
+            var found = new List<(int Strand, int Segment)>();
+            int closest = -1;
+            float Gap(float2 point)
+            {
+                found.Clear();
+                index.Within(point, near + strand.HalfWidth + 20f, found);
+                float gap = float.MaxValue;
+                foreach (var (other, segment) in found)
+                {
+                    if (other == strand.Id) continue;
+                    var road = Strands[other];
+                    float distance = Plan.DistanceToSegment(point, road.Points[segment], road.Points[segment + 1], out _) - road.HalfWidth - strand.HalfWidth;
+                    if (distance < gap) { gap = distance; closest = other; }
+                }
+                return gap;
+            }
+            var points = path.Sample(Step, out var stations);
+            why = null;
+            for (int k = 0; k < points.Length; k++)
+            {
+                float gap = Gap(points[k]);
+                if (gap >= near) continue;
+                int other = closest;
+                float was = Gap(strand.Path.PointAt(stations[k] * strand.Path.Length / path.Length));
+                if (was >= 0f && gap < was - 0.1f) { why = $"{gap:0.0} m from {Strands[other].Role} {other} at {stations[k]:0} of {path.Length:0}, laid {was:0.0} m"; return true; }
+            }
+            return false;
+        }
+
+        /// <summary>The spatial index and the cut cache rebuilt from the roads as they are now.</summary>
+        public void Reindex()
+        {
+            lock (Cuts) Cuts.Clear();
+            index.Clear();
+            foreach (var strand in Strands)
+                for (int segment = 0; segment + 1 < strand.Points.Length; segment++)
+                    index.Add(math.min(strand.Points[segment], strand.Points[segment + 1]), math.max(strand.Points[segment], strand.Points[segment + 1]), (strand.Id, segment));
         }
 
         /// <summary>Tests' window into a failed placement: how often each reason turned a candidate down.</summary>
@@ -396,6 +477,7 @@ namespace InterchangeArchitect.Core.Design
             added.End = carriage.End;
             added.GameNode = carriage.GameNode;
             added.FixedHeight = carriage.NodeHeight;
+            added.FixedGrade = carriage.NodeGrade;
             return added.Id;
         }
 
@@ -942,16 +1024,8 @@ namespace InterchangeArchitect.Core.Design
             var points = path.Sample(Step, out var stations);
             int count = points.Length;
             float length = path.Length;
-            for (int i = 0; i < count; i += 4)
-                if (!Site.Inside(points[i])) return "it would leave the area";
-            for (int i = 0; i < count; i++)
-                if (!Site.Inside(points[i])) return "it would leave the area";
-            foreach (var obstacle in Site.Obstacles)
-            {
-                if (obstacle.Kind != ObstacleKind.Building && obstacle.Kind != ObstacleKind.Water) continue;
-                for (int i = 0; i < count; i += 2)
-                    if (Plan.Contains(obstacle.Points, points[i])) return obstacle.Kind == ObstacleKind.Water ? "it would run through water" : "it would run through a building";
-            }
+            string outside = Outside(points);
+            if (outside != null) return outside;
 
             var crossingsAt = new List<(float Station, float Window)>();
             var close = new List<int>();
