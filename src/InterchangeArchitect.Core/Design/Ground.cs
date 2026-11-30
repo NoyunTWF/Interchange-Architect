@@ -89,6 +89,9 @@ namespace InterchangeArchitect.Core.Design
             }
             float grade = Standards.BankGrade / 1.082f;
             float straight = grade * field.Cell, diagonal = straight * 1.41421356f;
+            // A road cut below the lowest ground of the site (a street underpass's cutting) still gets its banks: the floor the
+            // cones may not go under is the lowest held road, not the lowest ground.
+            for (int index = 0; index < count; index++) if (!float.IsNaN(held[index])) lowest = math.min(lowest, held[index]);
             var upper = new float[count];
             var invertedLower = new float[count];
             for (int index = 0; index < count; index++)

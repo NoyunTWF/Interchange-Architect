@@ -81,6 +81,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 case SiteKind.Service4: return Service(layout, design);
                 case SiteKind.System4: return FourLegs(Count(layout), levels);
+                case SiteKind.Street3: case SiteKind.Street4: return Street(layout);
                 default: return ThreeLegs(layout, Count(layout), levels);
             }
         }
@@ -88,6 +89,7 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>A plain description of the design's parts, for a Custom design (and the reason line).</summary>
         public static string Describe(Layout layout, int levels)
         {
+            if (layout.Site.Kind == SiteKind.Street3 || layout.Site.Kind == SiteKind.Street4) return DescribeStreets(layout, levels);
             var counts = Count(layout);
             var parts = new List<string>();
             if (counts.Loops > 0) parts.Add(Number(counts.Loops, "loop"));
@@ -98,6 +100,35 @@ namespace InterchangeArchitect.Core.Design
             if (counts.Collectors > 0) parts.Add(Number(counts.Collectors, "collector road"));
             string list = parts.Count == 0 ? "direct ramps" : parts.Count == 1 ? parts[0] : string.Join(", ", parts.GetRange(0, parts.Count - 1)) + " and " + parts[parts.Count - 1];
             return string.Format(CultureInfo.InvariantCulture, "{0}, {1} levels", list, levels);
+        }
+
+        /// <summary>A street interchange by what was built: a roundabout over (or round) the street, or the street under or over the other.</summary>
+        private static string Street(Layout layout)
+        {
+            bool ring = false, dips = false;
+            foreach (var strand in layout.Strands)
+            {
+                ring |= strand.Role == Role.Ring;
+                dips |= strand.Dips;
+            }
+            return ring ? StreetDesigns.RoundaboutName : dips ? StreetDesigns.UnderpassName : StreetDesigns.FlyoverName;
+        }
+
+        /// <summary>A street interchange in words: which street goes over or under, and the slip roads and junctions.</summary>
+        private static string DescribeStreets(Layout layout, int levels)
+        {
+            int slips = 0;
+            bool ring = false, dips = false;
+            foreach (var strand in layout.Strands)
+            {
+                if (strand.Role == Role.Diagonal) slips++;
+                ring |= strand.Role == Role.Ring;
+                dips |= strand.Dips;
+            }
+            string how = ring ? (dips ? "the street passes under a roundabout in a cutting" : "the street passes under a raised roundabout")
+                : dips ? "the street passes under the other in a cutting" : "the street bridges over the other";
+            string where = ring ? "the roundabout" : layout.Site.Kind == SiteKind.Street3 ? "junctions on the other street and a frontage road" : "two junctions on the other street";
+            return string.Format(CultureInfo.InvariantCulture, "{0}; {1} meet {2}, {3} levels", how, Number(slips, "slip road"), where, levels);
         }
 
         private static string Number(int count, string thing)

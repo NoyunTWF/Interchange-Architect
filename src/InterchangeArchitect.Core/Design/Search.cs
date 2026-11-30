@@ -133,6 +133,13 @@ namespace InterchangeArchitect.Core.Design
                     plan.Movements.Clear();
                     Copy(network, plan);
                     plan.Movements.AddRange(network.Movements);
+                    // Streets that no grade-separated design fits still meet, at a plain junction: the plan says why, and what to do.
+                    if (site.Kind == SiteKind.Street3 || site.Kind == SiteKind.Street4)
+                    {
+                        plan.AtGrade = true;
+                        plan.Messages.Add("No street flyover, underpass or two-level roundabout fits here: " + StreetCause(results, refused)
+                            + ". The streets meet at a plain junction instead; draw a bigger area, or end the streets further from where they meet, for a grade-separated one.");
+                    }
                     plan.Messages.AddRange(network.Messages);
                     plan.Unconnected.AddRange(network.Unconnected);
                     plan.LeftOut.AddRange(network.LeftOut);
@@ -513,6 +520,25 @@ namespace InterchangeArchitect.Core.Design
                 site.Kind == SiteKind.System4 ? "four-way" : "three-way", need, string.Join("; ", shorts.ConvertAll(x => x.Words)),
                 rebuilt ? "Draw the area further out along " + those + ": the last stretch inside it is rebuilt to make room."
                     : "End " + those + " further out, then draw the area again.");
+        }
+
+        /// <summary>Why no street design fits, in a few plain words: room for the slip roads, or the most common reason.</summary>
+        private static string StreetCause(List<Result> results, List<string> refused)
+        {
+            var counts = new Dictionary<string, int>();
+            string most = null;
+            foreach (var result in results)
+            {
+                if (result.Failure == null) continue;
+                int colon = result.Failure.IndexOf(": ", StringComparison.Ordinal);
+                string cause = colon >= 0 ? result.Failure.Substring(colon + 2) : result.Failure;
+                counts.TryGetValue(cause, out int count);
+                counts[cause] = count + 1;
+                if (most == null || counts[cause] > counts[most]) most = cause;
+            }
+            if (most == null) return refused.Count > 0 ? "the game would refuse their roads here" : "the streets don't meet at an angle a bridge takes";
+            if (most.Contains("close") || most.Contains("room") || most.Contains("leave") || most.Contains("fit")) return "the streets end too near where they meet for the slip roads";
+            return most;
         }
 
         /// <summary>Why nothing fits, in plain words: the most common reason, with what to do about it.</summary>

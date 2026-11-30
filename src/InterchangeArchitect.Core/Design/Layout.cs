@@ -69,6 +69,18 @@ namespace InterchangeArchitect.Core.Design
         public int Movement = -1;
         public float Grade, DesignRadius;
 
+        /// <summary>
+        /// A street interchange's through roads and roundabout (0 elsewhere): where two roads with a tier cross, the higher tier goes
+        /// over, as the design chose (the busier street bridging the other, or a roundabout over the street below).
+        /// </summary>
+        public int Tier;
+
+        /// <summary>
+        /// The road drops under the roads it passes beneath into a cutting, instead of their lifting over it: it gets a ceiling
+        /// under each of them and the ground is dug for it (a street underpass).
+        /// </summary>
+        public bool Dips;
+
         /// <summary>What the road carries (its pieces' class).</summary>
         public LegClass Class = LegClass.Highway;
 
@@ -165,6 +177,9 @@ namespace InterchangeArchitect.Core.Design
         /// uses, which slips off or on like an exit or entry.
         /// </summary>
         public float Approach = 90f;
+
+        /// <summary>Terminal: the straight the ramp runs from the junction (NaN: the Size's terminal lead); long enough for a wide ramp to clear its host.</summary>
+        public float Lead = float.NaN;
     }
 
     /// <summary>
@@ -221,6 +236,18 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>The longest the ramp may be, leads included (0: any length): no detours round the whole structure.</summary>
         public float MostLength;
+
+        /// <summary>
+        /// A street ramp: the one-way street prefab it is built of, its width kerb to kerb and the class it carries (empty: the
+        /// highway ramp of its lanes, as wide as the game's one-way highway). Its grade is then <see cref="Grade"/>.
+        /// </summary>
+        public string Prefab = "";
+        public float Width;
+        public LegClass Class = LegClass.Highway;
+        public float Grade;
+
+        /// <summary>The tightest radius the search may try (NaN: the role's least).</summary>
+        public float LeastRadius = float.NaN;
     }
 
     /// <summary>
@@ -733,7 +760,7 @@ namespace InterchangeArchitect.Core.Design
                 case AnchorKind.Terminal:
                 {
                     var host = Strands[anchor.Host];
-                    float lead = Standards.TerminalLead;
+                    float lead = float.IsNaN(anchor.Lead) ? Standards.TerminalLead : math.max(Standards.TerminalLead, anchor.Lead);
                     float from = math.max(anchor.From, 0f), to = math.min(anchor.To, host.Path.Length);
                     for (float station = from; station <= to; station += math.max(StationStep * 0.5f, (to - from) / 22f))
                     {
@@ -789,12 +816,12 @@ namespace InterchangeArchitect.Core.Design
         public Strand Place(RampSpec spec)
         {
             int lanes = math.max(1, spec.Lanes);
-            float halfWidth = Standards.OneWayWidth(lanes) * 0.5f;
+            float halfWidth = (spec.Width > 0f ? spec.Width : Standards.OneWayWidth(lanes)) * 0.5f;
             bool loop = spec.Form == RampForm.Loop;
             var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius);
             var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius);
             if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
-            float minimum = Standards.MinimumRadius(spec.Role);
+            float minimum = float.IsNaN(spec.LeastRadius) ? Standards.MinimumRadius(spec.Role) : spec.LeastRadius;
             // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit).
             var radii = Site.Tight ? new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f), minimum * 0.8f }
                 : new[] { spec.Radius, spec.Radius * 1.35f, math.max(minimum, spec.Radius * 0.8f) };
@@ -876,7 +903,13 @@ namespace InterchangeArchitect.Core.Design
                 var b = ends[candidate.End];
                 int startNode = NodeFor(spec.Start, a, true);
                 int endNode = NodeFor(spec.End, b, false);
-                best = AddStrand(spec.Role, bestPath, startNode, endNode, lanes, halfWidth * 2f, OneWayPrefab(lanes), Strands.Count + 100);
+                bool street = !string.IsNullOrEmpty(spec.Prefab);
+                best = AddStrand(spec.Role, bestPath, startNode, endNode, lanes, halfWidth * 2f, street ? spec.Prefab : OneWayPrefab(lanes), Strands.Count + 100);
+                if (street)
+                {
+                    best.Class = spec.Class;
+                    best.Grade = spec.Grade;
+                }
                 best.LeadStart = a.Lead;
                 best.LeadEnd = b.Lead;
                 // A two-way road's halves part on their own approach: built as Split pieces, never cut.
@@ -1178,6 +1211,9 @@ namespace InterchangeArchitect.Core.Design
             bool ring = Strands[host].Role == Role.Ring, carriage = Strands[host].Role == Role.Crossroad && !Strands[host].TwoWay;
             // A diverging diamond's carriageway: a crossover's cut is bigger than a ring junction's.
             float end = ring ? RingGap : carriage ? RingGap + 10f : TerminalEndGap, gap = ring ? RingGap : carriage ? RingGap + 10f : TerminalGap;
+            // A street interchange's street: its slip roads' junctions need only their two junctions' cuts between them (GameShapes
+            // checks them), not a diamond's terminal spacing.
+            if (Strands[host].Tier > 0 && !ring) gap = StreetJunctionGap;
             if (station < end || station > Strands[host].Path.Length - end) return false;
             foreach (var (other, node, _) in Strands[host].Attachments)
             {
@@ -1214,6 +1250,9 @@ namespace InterchangeArchitect.Core.Design
         }
 
         public float TerminalGap => math.lerp(45f, 70f, Standards.Size);
+
+        /// <summary>Junction to junction along a street interchange's street: two slip road junctions' cuts (about 21 m each on a small road) and a little more.</summary>
+        public const float StreetJunctionGap = 45f;
 
         /// <summary>How far a terminal keeps from its host's ends: two junction cuts' worth (GameShapes) and a little more.</summary>
         public const float TerminalEndGap = 40f;

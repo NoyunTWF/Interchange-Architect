@@ -37,7 +37,15 @@ namespace InterchangeArchitect.Core.Design
         /// the crossing ends at its edges, both ends at full height, so the straight line the game draws between them clears
         /// the road too (GAME-FACTS 3).
         /// </summary>
-        public float Span(Strand over, float underHalfWidth) => math.max(HalfSpan(over, underHalfWidth), PillarSpan(underHalfWidth, over.Width));
+        public float Span(Strand over, float underHalfWidth)
+        {
+            float span = math.max(HalfSpan(over, underHalfWidth), PillarSpan(underHalfWidth, over.Width));
+            // A street interchange's roundabout curves away from the street under it: by its span's edge the deck has turned, and
+            // the cap of the pillar there reaches back towards the street (GameRules: a 16 m cap's corners over a road below).
+            if (over.Role == Role.Ring && over.Tier > 0 && over.DesignRadius > 1f)
+                span += (over.HalfWidth * math.sin(span / over.DesignRadius) + 1.5f) / Sine;
+            return span;
+        }
     }
 
     /// <summary>
@@ -267,6 +275,13 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private static bool Settled(Strand a, Strand b, out bool aOver)
         {
+            // A street interchange's design says which of its through roads and roundabout goes over (StreetDesigns); a slip
+            // road crossing one of them goes over it, as a ramp over a main line.
+            if (a.Tier != 0 || b.Tier != 0)
+            {
+                if (a.Tier != 0 && b.Tier != 0 && a.Tier != b.Tier) { aOver = a.Tier > b.Tier; return true; }
+                if (a.Tier == 0 || b.Tier == 0) { aOver = a.Tier == 0; return true; }
+            }
             // A main line keeps its level for a street or a path too: they go over it (a path over it is a footbridge).
             bool aMain = a.Role == Role.Mainline || a.Role == Role.Collector, bMain = b.Role == Role.Mainline || b.Role == Role.Collector;
             // The crossroad goes over the highway too: the highway stays on the land, the crossroad bridges it (TevBenji's
@@ -446,6 +461,32 @@ namespace InterchangeArchitect.Core.Design
             // Cones: no lower bound may need a climb steeper than the grade.
             for (int k = 1; k < count; k++) lower[k] = math.max(lower[k], lower[k - 1] - grade * (stations[k] - stations[k - 1]));
             for (int k = count - 2; k >= 0; k--) lower[k] = math.max(lower[k], lower[k + 1] - grade * (stations[k + 1] - stations[k]));
+            // A road that dips (a street underpass) passes under each road over it in a cutting: a ceiling under that road's
+            // deck, its ground less the crossing gap, rising away from it at the grade either way.
+            if (strand.Dips)
+            {
+                var dips = new List<(float Station, float Half, float Ceiling)>();
+                foreach (var crossing in crossings)
+                {
+                    if (crossing.Fixed != null || crossing.Under != strand.Id) continue;
+                    float ceiling = DipCeiling(layout, crossing);
+                    float half = crossing.HalfSpan(strand, layout.Strands[crossing.Over].HalfWidth) + Layout.Step;
+                    dips.Add((crossing.UnderStation, half, ceiling));
+                    for (int k = 0; k < count; k++)
+                        upper[k] = math.min(upper[k], ceiling + grade * math.max(0f, math.abs(stations[k] - crossing.UnderStation) - half));
+                }
+                // Two cuttings close together are one: the road stays down between them instead of humping up (a sunk
+                // roundabout's two bridges), at the higher of their ceilings.
+                dips.Sort((x, y) => x.Station.CompareTo(y.Station));
+                for (int i = 0; i + 1 < dips.Count; i++)
+                {
+                    float from = dips[i].Station + dips[i].Half, to = dips[i + 1].Station - dips[i + 1].Half;
+                    if (to - from >= ThroughDip) continue;
+                    float level = math.max(dips[i].Ceiling, dips[i + 1].Ceiling);
+                    for (int k = 0; k < count; k++)
+                        if (stations[k] > from && stations[k] < to) upper[k] = math.min(upper[k], level);
+                }
+            }
             float start = NodeHeight(layout, strand.StartNode, strand.Id, out bool pinnedStart);
             float end = NodeHeight(layout, strand.EndNode, strand.Id, out bool pinnedEnd);
             // A road whose crossing stretch reaches back to its node on this one holds that node up too (a single point's ramps
@@ -537,9 +578,10 @@ namespace InterchangeArchitect.Core.Design
                 }
                 if (!moved) break;
             }
-            // A road something passes over keeps its corners: a curve there is built as chords that can rise under the deck.
+            // A road something passes over keeps its corners: a curve there is built as chords that can rise under the deck. (A
+            // dipping road's ceiling is its own bound, so its sags are rounded inside it.)
             bool under = false;
-            foreach (var crossing in crossings) under |= crossing.Fixed == null && crossing.Under == strand.Id;
+            foreach (var crossing in crossings) under |= crossing.Fixed == null && crossing.Under == strand.Id && !strand.Dips;
             if (!under) Round(heights, lower, upper, pinnedStart, pinnedEnd);
             // Where the road can't break, the game builds one straight piece: plan it straight, so a road crossing over it is
             // set against the height it really has. Its ends stay where they were, inside every bound the grade allows.
@@ -798,6 +840,48 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var (from, to, _) in HeldStretches(layout, over, crossings, false))
                     for (int k = 0; k < over.Points.Length; k++)
                         if (over.Stations[k] >= from && over.Stations[k] <= to) over.Bridge[k] = true;
+            // A road over a cutting spans it rim to rim: the ground under it is the cutting's, not held up at the road's level
+            // (the deck's ends then stand on the banks, as a bridge over a cutting does in game, GAME-FACTS 10).
+            foreach (var crossing in crossings)
+            {
+                if (!Dip(layout, crossing)) continue;
+                var over = layout.Strands[crossing.Over];
+                float half = CuttingHalfSpan(layout, crossing);
+                for (int k = 0; k < over.Points.Length; k++)
+                    if (math.abs(over.Stations[k] - crossing.OverStation) <= half) over.Bridge[k] = true;
+            }
+        }
+
+        /// <summary>A crossing where the lower road dips into a cutting under the upper one (a street underpass).</summary>
+        public static bool Dip(Layout layout, Crossing crossing) => crossing.Fixed == null && layout.Strands[crossing.Under].Dips;
+
+        /// <summary>
+        /// The ceiling a dipping road keeps under a road over it: that road's lowest ground over the crossing, less the gap
+        /// between them and twice the planning margin (both roads are built as straight lines between their piece ends), so the
+        /// road above stays on its ground and needn't lift.
+        /// </summary>
+        public static float DipCeiling(Layout layout, Crossing crossing)
+        {
+            var over = layout.Strands[crossing.Over];
+            var under = layout.Strands[crossing.Under];
+            float reach = crossing.HalfSpan(over, under.HalfWidth) + 1f;
+            float lowest = float.MaxValue;
+            for (float offset = -reach; offset <= reach; offset += 2f) lowest = math.min(lowest, GroundAt(over, crossing.OverStation + offset));
+            return lowest - Modes.Gap(over.Class, under.Class) - 2f * PlanningMargin;
+        }
+
+        /// <summary>
+        /// Half the length along the road over a cutting from rim to rim: the cutting's floor (the dipping road and its shoulders)
+        /// and its banks at the bank grade up to the road over it, across at the crossing's angle, and the road's own graded
+        /// corridor beyond (Ground holds a corridor round each road sample's end too, which would fill the cutting's top).
+        /// </summary>
+        public static float CuttingHalfSpan(Layout layout, Crossing crossing)
+        {
+            var over = layout.Strands[crossing.Over];
+            var under = layout.Strands[crossing.Under];
+            float depth = math.max(0f, HeightAt(over, crossing.OverStation) - HeightAt(under, crossing.UnderStation));
+            float top = under.HalfWidth + Standards.Shoulder + depth / Standards.BankGrade + over.HalfWidth + Standards.Shoulder + 2f;
+            return (top + over.HalfWidth * math.sqrt(math.max(0f, 1f - crossing.Sine * crossing.Sine))) / crossing.Sine;
         }
 
         /// <summary>
@@ -834,23 +918,29 @@ namespace InterchangeArchitect.Core.Design
             // pillar can stand under it (pieces over 80 m). Upgrade: hold the deck only where it is clear of the roads below.
             bool held = layout.Site.Kind != SiteKind.System4;
             float gap = through ? math.max(minimum, ThroughDip) : minimum;
-            // A highway ring (a network's hub) lifted anywhere is lifted all round: one level, as a rotary's deck is. A street
-            // roundabout follows the land between the roads it crosses, as any road does.
-            if (strand.Role == Role.Ring && strand.Class == LegClass.Highway)
+            // A highway ring (a network's hub) lifted anywhere is lifted all round: one level, as a rotary's deck is, and so is a
+            // two-level roundabout's raised over its street (one that sits on the ground over a cutting follows the land). A
+            // service interchange's street roundabout follows the land between the roads it crosses, as any road does.
+            bool deck = strand.Tier > 0 && !crossings.Exists(crossing => crossing.Over == strand.Id && Dip(layout, crossing));
+            if (strand.Role == Role.Ring && (strand.Class == LegClass.Highway || deck) && (heights || !deck))
             {
                 float most = float.MinValue;
                 foreach (var stretch in stretches) most = math.max(most, stretch.Required);
                 return new List<(float From, float To, float Required)> { (0f, strand.Path.Length, most) };
             }
+            // A road over cuttings stays on its ground between them, and a raised roundabout is held level all round anyway: each
+            // of their stretches is the deck over one road, kept apart so its pieces end at its edges.
+            bool separate = deck || crossings.Exists(crossing => crossing.Over == strand.Id && Dip(layout, crossing));
+            if (separate) gap = 0f;
             var merged = new List<(float From, float To, float Required)> { stretches[0] };
             for (int i = 1; i < stretches.Count; i++)
             {
                 var last = merged[merged.Count - 1];
-                if (stretches[i].From - last.To < gap) merged[merged.Count - 1] = (last.From, math.max(last.To, stretches[i].To), math.max(last.Required, stretches[i].Required));
+                if (stretches[i].From - last.To < gap || stretches[i].From <= last.To) merged[merged.Count - 1] = (last.From, math.max(last.To, stretches[i].To), math.max(last.Required, stretches[i].Required));
                 // A flyover too close to come down between two crossings stays up between them, its deck running straight from
                 // one crossing's height to the other's (held in steps the grade smooths; each crossing keeps its own height, so
                 // neither end is held higher than it was).
-                else if (ramp && held && stretches[i].From - last.To < RampDip(strand) && !Passes(crossings, strand, last.To, stretches[i].From))
+                else if (ramp && held && !separate && stretches[i].From - last.To < RampDip(strand) && !Passes(crossings, strand, last.To, stretches[i].From))
                 {
                     const int steps = 4;
                     for (int k = 0; k < steps; k++)
