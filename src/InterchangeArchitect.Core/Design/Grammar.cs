@@ -1296,13 +1296,13 @@ namespace InterchangeArchitect.Core.Design
                     // collector cloverleaf loop) meets it skewed at 60° so it hugs the quadrant inside the outer diagonals.
                     float approach = design.On[d] == ServiceForm.Both && !collectorBoth ? SlipApproach : 60f;
                     loop.Start = Anchor.Terminal(crossroad.Id, loopFrom, loopTo, upstreamSide, loopPair ? loopShare : -1, outward, approach);
-                    loop.End = Anchor.Entry(host.Id, math.min(loopEntryLow, loopEntryHigh - 12f), loopEntryHigh);
+                    loop.End = collectorBoth ? Anchor.Entry(host.Id, math.min(loopEntryLow, loopEntryHigh - 12f), loopEntryHigh) : Anchor.Entry(host.Id, low, At(before));
                     specs.Add(loop);
                 }
                 if (design.Off[d] != ServiceForm.Diagonal)
                 {
                     var loop = Spec(standards, "the loop off the highway", Role.Loop, RampForm.Loop);
-                    loop.Start = Anchor.Exit(host.Id, loopExitLow, math.max(loopExitHigh, loopExitLow + 12f));
+                    loop.Start = collectorBoth ? Anchor.Exit(host.Id, loopExitLow, math.max(loopExitHigh, loopExitLow + 12f)) : Anchor.Exit(host.Id, At(after), high);
                     float approach = design.Off[d] == ServiceForm.Both && !collectorBoth ? SlipApproach : 60f;
                     loop.End = loopPair ? Shared(layout, crossroad, loopShare, -upstreamSide, false, loopFrom, loopTo, outward, approach)
                         : Anchor.Terminal(crossroad.Id, loopFrom, loopTo, -upstreamSide, -1, outward, approach);

@@ -42,10 +42,15 @@ namespace InterchangeArchitect.Core.Design
                 float reach = near + 2f * standards.LoopRadius + standards.SpacingSame + standards.ExitLead;
                 // A service cloverleaf puts both a diagonal and a loop on each half of the collector road: it needs an extra
                 // exit-then-entry spacing and a loop's room beyond the parclo's collector road.
-                if (both) reach += standards.SpacingExitEntry + 1.5f * standards.LoopRadius;
-                float margin = Standards.MinimumPiece(main.Width) + 8f;
-                float fromMax = math.max(margin, at - reach);
-                float toMin = math.min(main.Path.Length - margin, at + reach);
+                float fromMax = at - reach, toMin = at + reach;
+                if (both)
+                {
+                    reach += standards.SpacingExitEntry + 1.5f * standards.LoopRadius;
+                    // Its longer collector road may start and end nearer the area's edge than the reach (a piece's length off it).
+                    float margin = Standards.MinimumPiece(main.Width) + 8f;
+                    fromMax = math.max(margin, at - reach);
+                    toMin = math.min(main.Path.Length - margin, at + reach);
+                }
                 var spec = new RampSpec
                 {
                     Name = "a collector road", Form = RampForm.Collector, Role = Role.Collector, Radius = standards.ConnectorRadius * 2f,
