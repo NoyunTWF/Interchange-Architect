@@ -150,6 +150,14 @@ namespace InterchangeArchitect.Core
         internal int Frame;
 
         internal LargeSiteSearch LargeSearch;
+        internal bool KeepArterialsTwoWay;
+
+        internal PlanRequest WithTwoWayArterials()
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.KeepArterialsTwoWay = true;
+            return copy;
+        }
 
         internal PlanRequest WithLargeSearch(LargeSiteSearch search)
         {
@@ -427,7 +435,16 @@ namespace InterchangeArchitect.Core
         public static InterchangePlan Plan(PlanRequest request, CancellationToken cancel)
         {
             // Twenty separate open ends enter the best-effort network search. Its retries must share the same time limit.
-            if ((request?.Ends?.Length ?? 0) < 20) return PlanSite(request, cancel);
+            if ((request?.Ends?.Length ?? 0) < 20)
+            {
+                var plan = PlanSite(request, cancel);
+                // A wide arterial can feed a grade-separated fan or remain the street at a service interchange.
+                // If dividing it leaves ends behind, retain the original street topology as a candidate.
+                if (Site.HasWideApproaches(request) && (!plan.Buildable || plan.Unconnected.Count > 0) &&
+                    System.Array.Exists(request.Ends, end => end != null && Modes.IsStreet(Modes.Of(end))))
+                    plan = Keep(plan, PlanSite(request.WithTwoWayArterials(), cancel));
+                return plan;
+            }
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             deadline.CancelAfter(System.TimeSpan.FromSeconds(45));
             var search = new LargeSiteSearch(deadline.Token);

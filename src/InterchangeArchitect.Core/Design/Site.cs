@@ -135,7 +135,7 @@ namespace InterchangeArchitect.Core.Design
 
         internal static bool HasWideApproaches(PlanRequest request)
         {
-            if (request?.Ends == null || request.Ends.Length < 4 || request.Ends.Length > 16) return false;
+            if (request?.Ends == null || request.KeepArterialsTwoWay || request.Ends.Length < 4 || request.Ends.Length > 16) return false;
             int lanes = 0, highways = 0, twoWay = 0;
             foreach (var end in request.Ends)
             {
