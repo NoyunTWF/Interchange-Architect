@@ -98,6 +98,9 @@ namespace InterchangeArchitect.Tool
                     }
                 if (shown != null && shown.Buildable) DrawDesign(buffer, shown, width);
                 foreach (var end in tool.Snapshot?.Ends ?? new OpenEnd[0]) DrawEnd(buffer, end, width);
+                // The end whose lanes the panel shows.
+                if (tool.LaneEndShown is float3 laneEnd)
+                    buffer.DrawCircle(HoverColour, new Color(1f, 1f, 1f, 0f), width * 0.6f, OverlayRenderSystem.StyleFlags.Projected, new float2(0f, 1f), laneEnd, width * 9f);
             }
             catch (Exception exception)
             {

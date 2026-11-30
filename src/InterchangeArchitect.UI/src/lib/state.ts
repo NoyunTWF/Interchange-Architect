@@ -31,6 +31,9 @@ export interface Settings {
 
 export interface PanelPlace { x: number; y: number; }
 
+/** A way through from the road end on show, and the lanes the player gave it (0: the planner's choice). */
+export interface LaneWay { words: string; lanes: number; }
+
 export interface ToolState {
     stage: ToolStage;
     corners: number;
@@ -72,6 +75,10 @@ export interface ToolState {
     roomMetres: number;
     /** That in words: "Every turn fits with the area about 120 m further out." */
     roomLine: string;
+    /** Lanes by hand: the road end on show ("From the west"; empty hides the section), its lanes in, and its ways through, left turns first. */
+    laneEnd: string;
+    laneEndLanes: number;
+    laneWays: LaneWay[];
     settings: Settings;
 }
 
@@ -120,6 +127,10 @@ export function readState(raw: unknown): ToolState {
         picked: whole(state.picked, 0, 0, 10000),
         roomMetres: number(state.roomMetres, 0, 0, 10000),
         roomLine: text(state.roomLine),
+        laneEnd: text(state.laneEnd),
+        laneEndLanes: whole(state.laneEndLanes, 0, 0, 100),
+        laneWays: (Array.isArray(state.laneWays) ? state.laneWays : []).slice(0, 100).map(object)
+            .map(way => ({ words: text(way.words), lanes: whole(way.lanes, 0, 0, 100) })).filter(way => way.words.length > 0),
         settings: {
             panelX: number(settings.panelX, -1, -1, 1),
             panelY: number(settings.panelY, -1, -1, 1),
@@ -153,6 +164,17 @@ export function hintLine(state: ToolState): string {
     if (state.corners === 0) return "Click to place corners · Esc to close";
     if (!state.areaClosed) return "Click to add a corner · Right-click to remove one · Esc to clear";
     return "Drag a corner or an edge to reshape · Ctrl+Z to undo · Esc to clear";
+}
+
+/**
+ * The road end's lanes left to right, each the index of the way that takes it or -1 for the planner's choice: the ways with
+ * lanes given take them in order (left turns on the left), the rest stay the planner's.
+ */
+export function laneStrips(lanes: number, ways: LaneWay[]): number[] {
+    const strips: number[] = [];
+    ways.forEach((way, index) => { for (let lane = 0; lane < way.lanes && strips.length < lanes; lane++) strips.push(index); });
+    while (strips.length < lanes) strips.push(-1);
+    return strips;
 }
 
 /** "12.4 ha", for the area chip. */

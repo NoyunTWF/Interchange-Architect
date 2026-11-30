@@ -48,6 +48,9 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `picked` | number | Open road ends picked, 0-10000 |
 | `roomMetres` | number | How much further out the area should reach for more turns to fit, 0-10000 m; 0 hides Make it bigger |
 | `roomLine` | string | That in words, e.g. "Every turn fits with the area about 120 m further out." |
+| `laneEnd` | string | Lanes by hand: the road end on show, e.g. "From the west"; empty hides the Lanes section |
+| `laneEndLanes` | number | Its lanes in, 0-100 |
+| `laneWays` | object[] | Its ways through, left turns first: `words` (e.g. "Left to the north") and `lanes` the player gave it, 0-100 (0 = the planner's choice); at most 100, empty words dropped |
 | `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, -1-1, below 0 for its usual place), `panelCollapsed`; `priority` (one of `Balanced`, `TrafficFlow`, `Looks`, `Compact`, `Cheapest`, `LowProfile`, `Quiet`, `FitsTheLand`, `RoomToGrow`, `Safety`; anything else reads as `Balanced`), `size` (0 Compact to 1 Realistic, 0.5 by default), `shapeGround` (true by default) |
 
 | Trigger | Argument | Does |
@@ -61,6 +64,8 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `nextDesign` | none | Shows the next design, back to the first after the last |
 | `growArea` | none | Grows the area by `roomMetres` on every side and re-plans (undoable) |
 | `setPicking` | boolean | Picks roads (true) or draws an area (false); starts again (undoable) |
+| `stepLaneEnd` | number | Shows the next (above 0) or previous road end in the Lanes section |
+| `setWayLanes` | number, number | Gives way `n` of `laneWays` that many lanes (0 = the planner's choice, clamped to the road's lanes) and re-plans |
 | `setPriority` | string | One of the ten priority names; re-plans |
 | `setSize` | number | 0-1 in steps of 0.1, sent once when a drag ends; re-plans |
 | `setShapeGround` | boolean | Shape the ground on or off; re-plans |

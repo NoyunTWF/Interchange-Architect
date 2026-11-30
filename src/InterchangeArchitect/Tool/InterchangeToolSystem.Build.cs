@@ -40,6 +40,9 @@ namespace InterchangeArchitect.Tool
         {
             public float2[] Boundary;
             public OpenEnd[] EndsBefore;
+
+            /// <summary>The ends picked for the build, by place; null when the area was drawn.</summary>
+            public float3[] Picked;
             public readonly List<Entity> Edges = new List<Entity>();
             public readonly List<Entity> Nodes = new List<Entity>();
             public readonly List<MergedEnd> Merged = new List<MergedEnd>();
@@ -91,6 +94,9 @@ namespace InterchangeArchitect.Tool
                 State.Stage = ToolStage.Building;
                 State.CanBuild = false;
                 State.Progress = 0.05f;
+#if IA_DEV
+                Log("build called from: " + System.Environment.StackTrace.Replace(System.Environment.NewLine, " | "));
+#endif
                 Log(Invariant($"build: {plan.Label}, {plan.Pieces.Count} pieces, {plan.Joints.Count} joints, ground {(PlannedRequest?.ShapeGround == true && plan.Ground != null ? "shaped" : "as it is")}"));
                 var raster = PlannedRequest?.ShapeGround == true && plan.Ground != null
                     ? TerraformRaster.FromNodes(plan.Ground.Origin, plan.Ground.Cell, plan.Ground.Columns, plan.Ground.Rows, plan.Ground.Target) : null;
@@ -249,6 +255,7 @@ namespace InterchangeArchitect.Tool
                 var record = new BuildRecord
                 {
                     Boundary = run.Boundary, EndsBefore = run.Snapshot.Ends, Undo = run.Undo, Label = run.Plan.Label, Checks = checks,
+                    Picked = PickedEnds?.ToArray(),
                 };
                 record.Edges.AddRange(roads.Edges);
                 record.Nodes.AddRange(roads.Nodes);
@@ -382,7 +389,8 @@ namespace InterchangeArchitect.Tool
                     run.Report.Add(ground.Reached ? "The ground is back as it was." : Invariant($"The ground is back, at worst {ground.WorstError:0.0} m off."));
                 }
                 // The open ends the build joined should all be there again, as they were.
-                var now = SiteSnapshot.Capture(EntityManager, World, record.Boundary);
+                // With the picked ends again: a junction the interchange replaced is back when its roads read as its arms.
+                var now = SiteSnapshot.Capture(EntityManager, World, record.Boundary, record.Picked);
                 int back = 0;
                 foreach (var before in record.EndsBefore)
                     if (now.Ends.Any(end => math.distance(end.Position.xz, before.Position.xz) < 1f && end.Prefab == before.Prefab

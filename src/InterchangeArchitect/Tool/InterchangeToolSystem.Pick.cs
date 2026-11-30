@@ -59,12 +59,17 @@ namespace InterchangeArchitect.Tool
             Replan();
         }
 
-        /// <summary>A click while picking: a road adds its open end (and its other carriageway) or, picked already, leaves it out; open ground picks up every open end near it.</summary>
+        /// <summary>
+        /// A click while picking: a road adds its open end (and its other carriageway), or the junction it meets a highway at, or
+        /// leaves it out when picked already; open ground picks up every open end near it.
+        /// </summary>
         private void Pick(Entity hit, float3 point)
         {
             if (State.Stage == ToolStage.Building) return;
-            var end = RoadEnd(hit, point);
-            var near = end.HasValue ? Group(end.Value) : EndsNear(point.xz, PickRadius).Select(other => other.Position).ToList();
+            var target = RoadEnd(hit, point);
+            float3? end = target?.Position;
+            var near = target.HasValue ? target.Value.Junction ? new List<float3> { target.Value.Position } : Group(target.Value.Position)
+                : EndsNear(point.xz, PickRadius).Select(other => other.Position).ToList();
             if (near.Count == 0)
             {
                 Message(end.HasValue || (hit != Entity.Null && EntityManager.HasComponent<Edge>(hit))
@@ -127,22 +132,29 @@ namespace InterchangeArchitect.Tool
         }
 
         /// <summary>
-        /// The open end the clicked road runs to with no junction on the way (the nearer when both its ends are open); null for
-        /// the ground, a building's own road, or a road that meets others at both ends.
+        /// Where the clicked road leads, whichever is nearer the click of its two ways: the open end it runs to with no junction
+        /// on the way, or the junction it first meets where a highway crosses at grade (an existing junction the interchange can
+        /// replace). Null for the ground, a building's own road, or a road that leads to neither.
         /// </summary>
-        private float3? RoadEnd(Entity hit, float3 point)
+        private (float3 Position, bool Junction)? RoadEnd(Entity hit, float3 point)
         {
             if (hit == Entity.Null || !EntityManager.Exists(hit) || EntityManager.HasComponent<Owner>(hit)) return null;
             var edge = hit;
             if (EntityManager.HasComponent<Node>(hit))
             {
                 var live = Others(hit, Entity.Null);
-                if (live.Count == 1) return EntityManager.GetComponentData<Node>(hit).m_Position;
+                if (live.Count == 1) return (EntityManager.GetComponentData<Node>(hit).m_Position, false);
+                if (live.Count >= 3 && live.Any(Highway)) return (EntityManager.GetComponentData<Node>(hit).m_Position, true);
                 if (live.Count == 0) return null;
                 edge = live[0];
             }
             if (!EntityManager.HasComponent<Edge>(edge)) return null;
-            float3? best = null;
+            (float3 Position, bool Junction)? best = null;
+            void Offer(Entity node, bool junction)
+            {
+                var position = EntityManager.GetComponentData<Node>(node).m_Position;
+                if (!best.HasValue || math.distancesq(position.xz, point.xz) < math.distancesq(best.Value.Position.xz, point.xz)) best = (position, junction);
+            }
             var ends = EntityManager.GetComponentData<Edge>(edge);
             foreach (var first in new[] { ends.m_Start, ends.m_End })
             {
@@ -152,19 +164,27 @@ namespace InterchangeArchitect.Tool
                 for (int step = 0; step < 64; step++)
                 {
                     var others = Others(node, along);
-                    if (others.Count == 0)
+                    if (others.Count == 0) { Offer(node, false); break; }
+                    if (others.Count >= 2)
                     {
-                        var position = EntityManager.GetComponentData<Node>(node).m_Position;
-                        if (!best.HasValue || math.distancesq(position.xz, point.xz) < math.distancesq(best.Value.xz, point.xz)) best = position;
+                        if (Highway(along) || others.Any(Highway)) Offer(node, true);
                         break;
                     }
-                    if (others.Count != 1) break;
                     along = others[0];
                     var next = EntityManager.GetComponentData<Edge>(along);
                     node = next.m_Start == node ? next.m_End : next.m_Start;
                 }
             }
             return best;
+        }
+
+        /// <summary>The road follows the game's highway rules.</summary>
+        private bool Highway(Entity edge)
+        {
+            if (!EntityManager.HasComponent<Game.Prefabs.PrefabRef>(edge)) return false;
+            var prefab = EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(edge).m_Prefab;
+            return EntityManager.HasComponent<Game.Prefabs.RoadData>(prefab)
+                && (EntityManager.GetComponentData<Game.Prefabs.RoadData>(prefab).m_Flags & Game.Prefabs.RoadFlags.UseHighwayRules) != 0;
         }
 
         /// <summary>The live edges at a node other than one.</summary>

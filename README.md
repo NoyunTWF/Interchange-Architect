@@ -31,7 +31,8 @@ one from a list.
 1. Open the tool with **Ctrl+Shift+J** or its button in the toolbar.
 2. Click each road to join, or click once on the ground near the gap to pick up every open road end there. Click a road
    again (or right-click near its end) to leave it out, **Ctrl+Z** to undo, **Esc** to let go of them all and again to close
-   the tool. The mod works out the area the design needs round those ends and shows it on the map.
+   the tool. The mod works out the area the design needs round those ends and shows it on the map. Click a highway that
+   already meets another at grade and the mod picks that junction: the interchange replaces it, and Remove puts it back.
    **Draw an area instead** in the panel lets you click corners round the ends yourself: then the design must fit inside your
    area, and every open end in it is joined. Drag a corner or the middle of an edge to reshape it, right-click a corner to
    remove it.
@@ -45,13 +46,15 @@ one from a list.
    area". It never takes up a piece with buildings, zoning, transit stops or another road joined to it. When a turn still
    doesn't fit, the panel says how much more room it needs ("Every turn fits with the area about 120 m further out") and
    **Make it bigger** grows the area by that much and designs again. With picked roads the mod does that by itself.
-5. **Priority** says what matters most (Balanced, Traffic flow, Looks, Compact, Cheapest, Low profile, Quiet, Fits the land,
+5. **Lanes** shows one road end's lanes at a time, left to right. Give a way through its own number of lanes and the design
+   splits the road there: the wide road ends and narrower roads carry on side by side. **Auto** leaves it to the planner.
+6. **Priority** says what matters most (Balanced, Traffic flow, Looks, Compact, Cheapest, Low profile, Quiet, Fits the land,
    Room to grow, Safety), **Size** goes from compact to full real-world lengths, and **Shape the ground** cuts and fills so
    ramps sit on the ground instead of tall bridges. Each change designs again.
-6. **Build**. The ground is shaped first, then every road goes in at once through the game's own road tools. If the game
+7. **Build**. The ground is shaped first, then every road goes in at once through the game's own road tools. If the game
    refuses any part, nothing is built and the panel says what and where. Afterwards the panel reports what it checked:
    every piece built, no ramp joined to a road it should cross, every crossing high enough, every way through drivable.
-7. **Remove last interchange** takes away exactly what the build made, puts your road ends and any stretch it rebuilt back
+8. **Remove last interchange** takes away exactly what the build made, puts your road ends and any stretch it rebuilt back
    as they were, and puts the ground back.
 
 If your highways are Road Builder roads and Road Builder is installed, the ramps are made in the same style. If you use the

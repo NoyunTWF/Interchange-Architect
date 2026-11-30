@@ -6,7 +6,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { act, playSound, useToolState } from "./lib/bindings";
 import { ErrorBoundary } from "./lib/errorBoundary";
 import {
-    designLine, hectares, hintLine, PanelPlace, panelPlace, placeFromDrag, placeOnScreen, priorityInfo, sizeLine, statusLine,
+    designLine, hectares, hintLine, laneStrips, PanelPlace, panelPlace, placeFromDrag, placeOnScreen, priorityInfo, sizeLine, statusLine,
     stepPriority, ToolState,
 } from "./lib/state";
 import { HELP, Tip } from "./lib/tips";
@@ -152,6 +152,31 @@ function ToggleRow({ label, help, value, disabled, onChange }: {
             </div>
         </Button>
     </Row>;
+}
+
+/** Lanes by hand: one road end at a time, its lanes as strips coloured by the way that takes them, and a stepper per way. */
+function LanesSection({ state, disabled }: { state: ToolState; disabled: boolean }) {
+    const strips = laneStrips(state.laneEndLanes, state.laneWays);
+    return <Section title="Lanes" help="lanes">
+        <Row label="Road end">
+            <Button className={styles.stepButton} label="Previous road end" disabled={disabled} onSelect={() => act("stepLaneEnd", -1)}>
+                <img className={classes(styles.stepIcon, styles.chevronLeft)} src={chevronIcon} />
+            </Button>
+            <div className={styles.stepValue}>{`${state.laneEnd} · ${state.laneEndLanes}`}</div>
+            <Button className={styles.stepButton} label="Next road end" disabled={disabled} onSelect={() => act("stepLaneEnd", 1)}>
+                <img className={classes(styles.stepIcon, styles.chevronRight)} src={chevronIcon} />
+            </Button>
+        </Row>
+        <div className={styles.laneStrips}>
+            {strips.map((way, index) => <div key={index} className={classes(styles.laneStrip, way >= 0 && styles[`laneWay${way % 4}`])} />)}
+        </div>
+        {state.laneWays.map((way, index) => <Row key={index} label={way.words}>
+            <div className={classes(styles.laneKey, styles[`laneWay${index % 4}`])} />
+            <Button className={styles.stepButton} label="Fewer lanes" disabled={disabled || way.lanes <= 0} onSelect={() => act("setWayLanes", index, way.lanes - 1)}>-</Button>
+            <div className={styles.stepValue}>{way.lanes > 0 ? `${way.lanes}` : "Auto"}</div>
+            <Button className={styles.stepButton} label="More lanes" disabled={disabled || way.lanes >= state.laneEndLanes} onSelect={() => act("setWayLanes", index, way.lanes + 1)}>+</Button>
+        </Row>)}
+    </Section>;
 }
 
 function statusTone(state: ToolState) {
@@ -300,6 +325,8 @@ function InterchangePanel() {
                                 <Button className={classes(styles.pill, styles.wide)} disabled={state.designs < 2} onSelect={() => act("nextDesign")}>Next design</Button>
                             </div></Tip>
                         </Section> : null}
+
+                        {planned && state.laneEnd ? <LanesSection state={state} disabled={building} /> : null}
 
                         {state.report.length > 0 ? <div className={styles.report}>
                             {state.report.map((line, index) => <div key={index} className={styles.reportLine}>{line}</div>)}

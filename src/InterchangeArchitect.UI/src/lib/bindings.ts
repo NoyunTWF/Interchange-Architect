@@ -23,8 +23,8 @@ export function useToolState() {
 export type Action = "toggleTool" | "close" | "clearArea" | "undo" | "build" | "removeLast" | "nextDesign" | "growArea";
 export type TextTrigger = "openLink" | "setPriority";
 export type ToggleTrigger = "setPanelCollapsed" | "setShapeGround" | "setPicking";
-export type NumberTrigger = "setSize";
-export type PlaceTrigger = "setPanelPlace";
+export type NumberTrigger = "setSize" | "stepLaneEnd";
+export type PlaceTrigger = "setPanelPlace" | "setWayLanes";
 export function act(name: Action): void;
 export function act(name: TextTrigger, value: string): void;
 export function act(name: ToggleTrigger, value: boolean): void;

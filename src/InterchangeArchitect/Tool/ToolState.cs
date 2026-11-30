@@ -50,6 +50,12 @@ namespace InterchangeArchitect.Tool
         /// <summary>That in words: "Every turn fits with the area about 120 m further out."</summary>
         public string RoomLine = "";
 
+        /// <summary>Lanes by hand: the road end on show ("From the west"; empty when none), its lanes in, its ways through ("Left to the north") and the lanes the player gave each (0: the planner's choice).</summary>
+        public string LaneEnd = "";
+        public int LaneEndLanes;
+        public string[] LaneWays = new string[0];
+        public int[] WayLanes = new int[0];
+
         public int Version;
     }
 }

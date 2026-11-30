@@ -168,6 +168,8 @@ namespace InterchangeArchitect.Tool
             corners.Clear();
             picked.Clear();
             pickMargin = PickMargin;
+            laneChoices.Clear();
+            laneEnd = null;
             areaClosed = false;
             dragging = -1;
             Replan();
@@ -492,6 +494,7 @@ namespace InterchangeArchitect.Tool
                 Priority = settings?.Priority ?? Priority.Balanced,
                 Size = math.saturate(settings?.Size ?? 0.5f),
                 ShapeGround = settings?.ShapeGround ?? true,
+                LaneChoices = Choices(snapshot.Ends),
             };
             var cancel = new CancellationTokenSource();
             planCancel = cancel;
@@ -594,6 +597,10 @@ namespace InterchangeArchitect.Tool
             State.CanBuild = false;
             State.RoomMetres = 0f;
             State.RoomLine = "";
+            State.LaneEnd = "";
+            State.LaneEndLanes = 0;
+            State.LaneWays = new string[0];
+            State.WayLanes = new int[0];
         }
 
         /// <summary>The design on show, into the panel's state.</summary>
@@ -620,6 +627,7 @@ namespace InterchangeArchitect.Tool
             }
             else State.Ramps = State.Bridges = State.Levels = 0;
             State.CanBuild = buildable && State.Stage == ToolStage.Planned;
+            ShowLanes();
             Touch();
         }
 
@@ -634,6 +642,8 @@ namespace InterchangeArchitect.Tool
                 corners.Clear();
                 history.Clear();
                 picked.Clear();
+                laneChoices.Clear();
+                laneEnd = null;
                 pickMargin = PickMargin;
                 roomCancel?.Cancel();
                 roomTask = null;

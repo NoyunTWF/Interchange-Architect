@@ -33,6 +33,7 @@ export const TIPS: Record<string, string> = {
 /** The longer help under each section's and setting's (?) button. */
 export const HELP: Record<string, string> = {
     settings: "Each change here designs the interchange again for the same area. They are saved for next time.",
+    lanes: "A road end's lanes, left to right as drivers see them. Give a way through its own lanes and the design splits the road there: the wide road ends and narrower roads carry on side by side. Auto leaves it to the planner. Lane balance still comes first, so a ramp may get fewer lanes than you ask for where the road it leaves would keep too few.",
     ends: "The tool reads the road ends you picked, or every open end in the area you drew, and pairs one-way highways into roads. Picking works out the room the design needs by itself; a drawn area is a limit the design must fit inside.",
     design: "The planner tries many layouts and keeps the ones that pass every rule: clearance under bridges, grades, curves and every way through. The label is the nearest named type; the colours on the map show each level.",
     priority: "Every design that fits is scored. The priority decides what counts most in that score, so a different priority can pick a different design.",

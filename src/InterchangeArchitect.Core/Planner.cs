@@ -108,6 +108,20 @@ namespace InterchangeArchitect.Core
         /// <summary>Breaks exact ties between designs; the same request and seed always give the same plan.</summary>
         public uint Seed;
 
+        /// <summary>
+        /// Lanes the player gave a way through by hand: the ramp from one end to another carries that many where the rules allow
+        /// (lane balance still wins); every other way gets the rules' own.
+        /// </summary>
+        public LaneChoice[] LaneChoices = new LaneChoice[0];
+
+        /// <summary>The lanes the player chose from one end to another (indices into <see cref="Ends"/>); 0 when none.</summary>
+        internal int ChosenLanes(int from, int to)
+        {
+            if (LaneChoices == null) return 0;
+            foreach (var choice in LaneChoices) if (choice != null && choice.From == from && choice.To == to) return choice.Lanes;
+            return 0;
+        }
+
         /// <summary>The planner's last try on a tight site: the tightest curves, short tapers and closer nose spacing the rules allow.</summary>
         internal bool Tight;
 
@@ -151,6 +165,15 @@ namespace InterchangeArchitect.Core
             copy.Tight = tight;
             return copy;
         }
+    }
+
+    /// <summary>The lanes the player gave the way from one open end to another.</summary>
+    public sealed class LaneChoice
+    {
+        /// <summary>The end traffic arrives at and the end it leaves by, as indices into the request's ends.</summary>
+        public int From, To;
+
+        public int Lanes;
     }
 
     /// <summary>Junction: an at-grade crossing or T of streets or paths, every road through it breaking there.</summary>
@@ -323,6 +346,17 @@ namespace InterchangeArchitect.Core
         public static InterchangePlan Plan(PlanRequest request, CancellationToken cancel)
         {
             var clock = Stopwatch.StartNew();
+            // A junction being replaced: its roads all end on its one node, so they start only from where they could.
+            if (request?.Ends != null && System.Array.Exists(request.Ends, end => end.AtJunction))
+            {
+                if (System.Array.Exists(request.Ends, end => end.AtJunction && end.Back == null))
+                {
+                    var refused = new InterchangePlan { SiteLine = Design.SiteLine.Describe(request), SummaryLine = "The junction can't be rebuilt." };
+                    refused.Messages.Add("One of the roads at this junction can't be taken up (a building, zoning, a stop or another road along it), so the junction can't become an interchange.");
+                    return refused;
+                }
+                request = request.Back();
+            }
             var plan = PlanAt(request, cancel);
             // No room as the roads are: first with their last stretches inside the area rebuilt (a proper interchange at the
             // Size asked), then at the Compact lengths with the tightest curves, tapers and nose spacing the rules allow (and a

@@ -90,19 +90,15 @@ namespace InterchangeArchitect.Tool
         }
 
         /// <summary>
-        /// The area round picked road ends: the outline round them (each a 1 m diamond, so one end or two still make an area),
-        /// grown by the margin, anticlockwise.
+        /// The area round picked road ends: the outline round them (each a 1 m octagon, so one end or two still make an area, and
+        /// round enough that a road leaving it doesn't run out to a long corner), grown by the margin, anticlockwise.
         /// </summary>
         internal static float2[] Footprint(IReadOnlyList<float2> ends, float margin)
         {
             var points = new List<float2>();
             foreach (var end in ends)
-            {
-                points.Add(end + new float2(1f, 0f));
-                points.Add(end + new float2(0f, 1f));
-                points.Add(end - new float2(1f, 0f));
-                points.Add(end - new float2(0f, 1f));
-            }
+                for (int corner = 0; corner < 8; corner++)
+                    points.Add(end + new float2(math.cos(corner * math.PI / 4f + math.PI / 8f), math.sin(corner * math.PI / 4f + math.PI / 8f)));
             return points.Count == 0 ? new float2[0] : Core.Room.Grow(Hull(points), margin);
         }
 

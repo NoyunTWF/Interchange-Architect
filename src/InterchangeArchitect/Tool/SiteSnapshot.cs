@@ -102,7 +102,7 @@ namespace InterchangeArchitect.Tool
                     var nodes = entities.GetComponentData<Edge>(edge);
                     foreach (bool atStart in new[] { true, false })
                     {
-                        var end = OpenEndAt(entities, prefabs, ref heights, boundary, edge, curve, atStart ? nodes.m_Start : nodes.m_End, atStart);
+                        var end = OpenEndAt(entities, prefabs, ref heights, boundary, edge, curve, atStart ? nodes.m_Start : nodes.m_End, atStart, only);
                         if (end == null || (only != null && !Picked(only, end.Position))) continue;
                         SetClass(EndClass, end, netClass);
                         ends.Add((end, prefabRef.m_Prefab, netClass));
@@ -172,15 +172,21 @@ namespace InterchangeArchitect.Tool
             return false;
         }
 
-        /// <summary>The edge's end at this node when nothing else joins it there and it lies in the area; otherwise null.</summary>
+        /// <summary>
+        /// The edge's end at this node when nothing else joins it there and it lies in the area, or one road of a picked junction
+        /// (three roads or more meeting at one node) that the interchange replaces; otherwise null.
+        /// </summary>
         private static OpenEnd OpenEndAt(EntityManager entities, PrefabSystem prefabs, ref TerrainHeightData heights, float2[] boundary,
-            Entity edge, Bezier4x3 curve, Entity node, bool atStart)
+            Entity edge, Bezier4x3 curve, Entity node, bool atStart, IReadOnlyList<float3> only)
         {
             // An outside connection is the map's own way off the edge of the map, never a gap to fill.
             if (!entities.HasBuffer<ConnectedEdge>(node) || entities.HasComponent<Game.Net.OutsideConnection>(node)) return null;
+            int others = 0;
             foreach (var connected in entities.GetBuffer<ConnectedEdge>(node, true))
-                if (connected.m_Edge != edge && !entities.HasComponent<Temp>(connected.m_Edge) && !entities.HasComponent<Deleted>(connected.m_Edge)) return null;
+                if (connected.m_Edge != edge && !entities.HasComponent<Temp>(connected.m_Edge) && !entities.HasComponent<Deleted>(connected.m_Edge)) others++;
             float3 position = entities.GetComponentData<Node>(node).m_Position;
+            bool arm = others >= 2 && only != null && Picked(only, position);
+            if (others > 0 && !arm) return null;
             if (!SiteGeometry.Contains(boundary, position.xz)) return null;
 
             var end = new OpenEnd
@@ -191,6 +197,7 @@ namespace InterchangeArchitect.Tool
                 // Out of the road, into the gap.
                 Direction = math.normalizesafe(atStart ? -MathUtils.StartTangent(curve) : MathUtils.EndTangent(curve), new float3(1f, 0f, 0f)),
                 Elevation = entities.HasComponent<Elevation>(node) ? math.csum(entities.GetComponentData<Elevation>(node).m_Elevation) * 0.5f : 0f,
+                AtJunction = arm,
             };
             float ground = TerrainUtils.SampleHeight(ref heights, position);
             end.HeightAboveGround = math.isfinite(ground) ? position.y - ground : 0f;
