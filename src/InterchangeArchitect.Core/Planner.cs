@@ -114,6 +114,12 @@ namespace InterchangeArchitect.Core
         /// <summary>Each road that can start further back starts there (<see cref="OpenEnd.Back"/>): its last stretch is rebuilt.</summary>
         internal bool Rebuilt;
 
+        /// <summary>Plans without the smooth pass (Smooth), for comparing before and after.</summary>
+        internal bool Rough;
+
+        /// <summary>Swung legs start curving at their open ends, without a straight city piece first (when that piece leaves no room).</summary>
+        internal bool BentStart;
+
         /// <summary>The same request with every road that can start further back starting there; null when none can.</summary>
         internal PlanRequest Back()
         {
@@ -123,6 +129,8 @@ namespace InterchangeArchitect.Core
             copy.Rebuilt = true;
             return copy;
         }
+
+        internal PlanRequest MemberwiseCopy() => (PlanRequest)MemberwiseClone();
 
         /// <summary>The same request at another Size (and tightness).</summary>
         internal PlanRequest At(float size, bool tight)
@@ -283,6 +291,21 @@ namespace InterchangeArchitect.Core
         public static InterchangePlan Plan(PlanRequest request, CancellationToken cancel)
         {
             var clock = Stopwatch.StartNew();
+            var plan = Rooms(request, cancel);
+            // A swung leg's straight city piece takes room from the frame: where the site is short of it, the legs as laid.
+            if (request != null && !request.Rough && Shortfall(plan) > 0)
+            {
+                var bent = (PlanRequest)request.MemberwiseCopy();
+                bent.BentStart = true;
+                plan = Keep(plan, Rooms(bent, cancel));
+            }
+            plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
+            return plan;
+        }
+
+        /// <summary>The plan as the roads are, else with their last stretches rebuilt, else at the tightest sizes.</summary>
+        private static InterchangePlan Rooms(PlanRequest request, CancellationToken cancel)
+        {
             var plan = PlanAt(request, cancel);
             // No room as the roads are: first with their last stretches inside the area rebuilt (a proper interchange at the
             // Size asked), then at the Compact lengths with the tightest curves, tapers and nose spacing the rules allow (and a
@@ -297,7 +320,6 @@ namespace InterchangeArchitect.Core
                 // Nothing fits even rebuilt: say why, measured to where the roads could start.
                 if (!plan.Buildable && rebuilt != null) plan = rebuilt;
             }
-            plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
             return plan;
         }
 

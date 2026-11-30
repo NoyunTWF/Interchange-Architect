@@ -342,7 +342,18 @@ namespace InterchangeArchitect.Core.Design
             return math.max(highest, HeightAt(under, crossing.UnderStation + reach)) + Modes.Gap(over.Class, under.Class) + (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin;
         }
 
-        private static bool Profile(Layout layout, Strand strand, List<Crossing> crossings, out float change)
+        /// <summary>
+        /// Smoothed, a ramp comes over a crossing's held stretch on a vertical curve this long either side (a crest from its
+        /// grade down to level), not a corner: the game builds raised pieces as straight lines, so a corner shows as a sharp
+        /// change of grade at one joint.
+        /// </summary>
+        private const float Shoulder = 30f;
+
+        /// <summary>The profile, smoothed (crest shoulders, the city's grade carried on from each open end) where it fits, else plain.</summary>
+        private static bool Profile(Layout layout, Strand strand, List<Crossing> crossings, out float change) =>
+            (!layout.Site.Request.Rough && Profile(layout, strand, crossings, true, out change)) || Profile(layout, strand, crossings, false, out change);
+
+        private static bool Profile(Layout layout, Strand strand, List<Crossing> crossings, bool shaped, out float change)
         {
             change = 0f;
             int count = strand.Points.Length;
@@ -355,7 +366,17 @@ namespace InterchangeArchitect.Core.Design
             foreach (var (from, to, required) in stretches)
                 // One sample further each way, so the stretch's exact edges (between samples) are at full height too.
                 for (int k = 0; k < count; k++)
+                {
                     if (stations[k] >= from - Layout.Step && stations[k] <= to + Layout.Step) lower[k] = math.max(lower[k], required);
+                    // A crest's shoulder: a parabola from level at the stretch to the road's grade a shoulder away, where the cone
+                    // below carries on (so the road starts its climb that much sooner). Never along a ramp's own lead, which keeps
+                    // level with the road beside it (Beside).
+                    else if (shaped && (strand.LeadStart <= 0f || stations[k] > Parted(strand, true)) && (strand.LeadEnd <= 0f || stations[k] < strand.Path.Length - Parted(strand, false)))
+                    {
+                        float outside = math.max(from - Layout.Step - stations[k], stations[k] - to - Layout.Step);
+                        if (outside < 2f * Shoulder) lower[k] = math.max(lower[k], required - grade / (4f * Shoulder) * outside * outside);
+                    }
+                }
             // No sag on the way up to a crossing or down from it: between an end and its nearest crossing the road stays at
             // least as high as the lower of the two, over a dip in the hill (a ramp that dips after its diverge and climbs
             // again, a street that sags past its bridge and climbs the hill: beauty review, 29 November 2026).
@@ -403,12 +424,34 @@ namespace InterchangeArchitect.Core.Design
                     upper[k] = math.min(upper[k], held + grade * away);
                 }
             }
-            Beside(layout, strand, lower, upper);
+            Beside(layout, strand, lower, upper, shaped);
+            // Smoothed, a road from an open end carries on at the city road's own grade for its first piece (the game merges that
+            // piece into the city's edge, and a change of grade inside a merged edge was refused, IA-shapes run 20261129-172355),
+            // and its own grade limit counts from there.
+            float length = stations[count - 1];
+            float cityStart = 0f, cityEnd = 0f, startGrade = 0f, endGrade = 0f;
+            if (shaped && length >= 3f * Smooth.CityPiece)
+            {
+                var first = layout.Nodes[strand.StartNode];
+                var last = layout.Nodes[strand.EndNode];
+                if (pinnedStart && first.Kind == NodeKind.OpenEnd) { cityStart = Smooth.CityPiece; startGrade = first.FixedGrade; }
+                if (pinnedEnd && last.Kind == NodeKind.OpenEnd) { cityEnd = Smooth.CityPiece; endGrade = last.FixedGrade; }
+            }
             for (int k = 0; k < count; k++)
             {
-                if (pinnedStart) { lower[k] = math.max(lower[k], start - grade * stations[k]); upper[k] = math.min(upper[k], start + grade * stations[k]); }
-                float toEnd = stations[count - 1] - stations[k];
-                if (pinnedEnd) { lower[k] = math.max(lower[k], end - grade * toEnd); upper[k] = math.min(upper[k], end + grade * toEnd); }
+                float fromStart = stations[k], toEnd = length - stations[k];
+                if (pinnedStart)
+                {
+                    float pin = start + startGrade * math.min(fromStart, cityStart), past = math.max(0f, fromStart - cityStart);
+                    lower[k] = math.max(lower[k], pin - grade * past);
+                    upper[k] = math.min(upper[k], pin + grade * past);
+                }
+                if (pinnedEnd)
+                {
+                    float pin = end + endGrade * math.min(toEnd, cityEnd), past = math.max(0f, toEnd - cityEnd);
+                    lower[k] = math.max(lower[k], pin - grade * past);
+                    upper[k] = math.min(upper[k], pin + grade * past);
+                }
                 if (lower[k] > upper[k] + 0.05f)
                 {
                     FailedStrand = strand.Id;
@@ -486,7 +529,7 @@ namespace InterchangeArchitect.Core.Design
         /// it nears the ground, and the part no longer sharing the node is judged as crossing the road beside it: 4-9 m apart
         /// was refused NotEnoughClearance (docs/PLANNER-REQUESTS 11, t-compact-next; 12, loops leaving a raised main line).
         /// </summary>
-        private static void Beside(Layout layout, Strand strand, float[] lower, float[] upper)
+        private static void Beside(Layout layout, Strand strand, float[] lower, float[] upper, bool shaped)
         {
             var stations = strand.Stations;
             float length = strand.Path.Length;
@@ -500,6 +543,12 @@ namespace InterchangeArchitect.Core.Design
                 float reach = (start ? strand.LeadStart : strand.LeadEnd) + GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 2f;
                 var host = node.Host >= 0 ? layout.Strands[node.Host] : null;
                 float held = host == null ? NodeHeight(layout, node.Id, strand.Id, out _) : 0f;
+                // Smoothed, a fork's or join's other branch counts like a host along their taper too: two ramps joining side by side
+                // more than 1 m apart in height were judged crossing (GameRules' height gap at a merge).
+                Strand branch = null;
+                if (shaped && host == null)
+                    foreach (var other in layout.Strands)
+                        if (other.Id != strand.Id && (start ? other.StartNode == node.Id : other.EndNode == node.Id)) { branch = other; break; }
                 for (int k = 0; k < stations.Length; k++)
                 {
                     float along = start ? stations[k] : length - stations[k];
@@ -509,6 +558,12 @@ namespace InterchangeArchitect.Core.Design
                     float beside = host != null ? HeightAt(host, hostStation) : held;
                     // Where the two decks still overlap (the taper) they are one road surface: level with each other.
                     bool taper = host != null && math.distance(strand.Points[k], host.Path.PointAt(math.clamp(hostStation, 0f, host.Path.Length))) < host.HalfWidth + strand.HalfWidth;
+                    if (branch != null)
+                    {
+                        float branchStation = math.clamp(start ? along : branch.Path.Length - along, 0f, branch.Path.Length);
+                        taper = math.distance(strand.Points[k], branch.Path.PointAt(branchStation)) < branch.HalfWidth + strand.HalfWidth;
+                        if (taper) beside = HeightAt(branch, branchStation);
+                    }
                     float band = taper ? TaperBand : BesideBand;
                     // Never against a crossing's own bound: there the rule check turns the design down instead.
                     lower[k] = math.max(lower[k], math.min(beside - band, upper[k]));
@@ -610,8 +665,18 @@ namespace InterchangeArchitect.Core.Design
                 if (layout.SlipZone(attachment.Node, out float from, out float to)) zones.Add((from, to));
             if (strand.LeadStart > 0f) zones.Add((0f, strand.LeadStart + offset));
             if (strand.LeadEnd > 0f) zones.Add((length - strand.LeadEnd - offset, length));
-            if (strand.SplitStart > 0f) zones.Add((0f, strand.SplitStart));
-            if (strand.SplitEnd > 0f) zones.Add((length - strand.SplitEnd, length));
+            // A split's reverse curve breaks between its two bends when smoothed (one long cubic over both was refused,
+            // service3-medium-flat), so it is two zones there.
+            bool smooth = !layout.Site.Request.Rough;
+            foreach (bool start in new[] { true, false })
+            {
+                float split = start ? strand.SplitStart : strand.SplitEnd;
+                if (split <= 0f) continue;
+                float from = start ? 0f : length - split, to = start ? split : length;
+                float middle = smooth ? SplitBreak(strand, from, to) : float.NaN;
+                if (float.IsNaN(middle)) zones.Add((from, to));
+                else { zones.Add((from, middle - 0.05f)); zones.Add((middle + 0.05f, to)); }
+            }
             foreach (var crossing in crossings)
                 if (crossing.Over == strand.Id)
                 {
@@ -628,6 +693,26 @@ namespace InterchangeArchitect.Core.Design
                 else merged.Add((a, b));
             }
             return merged;
+        }
+
+        /// <summary>
+        /// Where a split's reverse curve turns from one bend into the other (the middle of the straight between them, if any);
+        /// NaN when the stretch doesn't bend both ways.
+        /// </summary>
+        public static float SplitBreak(Strand strand, float from, float to)
+        {
+            float travelled = 0f, lastBend = float.NaN, lastSign = 0f;
+            foreach (var segment in strand.Path.Segments)
+            {
+                float start = travelled, end = travelled + segment.Length;
+                travelled = end;
+                if (end <= from || start >= to || math.abs(segment.Curvature) < 1e-6f) continue;
+                float sign = math.sign(segment.Curvature);
+                if (lastSign != 0f && sign != lastSign) return (lastBend + math.max(start, from)) * 0.5f;
+                lastSign = sign;
+                lastBend = math.min(end, to);
+            }
+            return float.NaN;
         }
 
         /// <summary>Which samples are bridge: over a crossing's footprint, or too high over the ground for a fill.</summary>

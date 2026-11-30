@@ -21,6 +21,9 @@ namespace InterchangeArchitect.Core.Design
         public string Prefab = "";
         public float2 Node;
         public float NodeHeight;
+
+        /// <summary>How the city's road climbs into the gap at its end, rise over run (the game's end direction carries it).</summary>
+        public float NodeGrade;
         public long GameNode;
 
         /// <summary>The pose past the approach, heading the way traffic runs.</summary>
@@ -242,6 +245,7 @@ namespace InterchangeArchitect.Core.Design
                 End = index, Inbound = inbound, Lanes = inbound ? end.LanesIn : end.LanesOut,
                 Width = end.Width > 0f ? end.Width : Standards.OneWayWidth(inbound ? end.LanesIn : end.LanesOut),
                 Prefab = end.Prefab ?? "", Node = Canonical(end.Position.xz), NodeHeight = end.Position.y, GameNode = end.Node,
+                NodeGrade = end.Direction.y / math.max(1e-4f, math.length(end.Direction.xz)),
             };
             carriage.Point = carriage.Node;
             // Inbound traffic heads into the gap; outbound traffic heads out of it.

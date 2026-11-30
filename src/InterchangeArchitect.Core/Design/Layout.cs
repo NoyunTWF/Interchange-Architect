@@ -18,6 +18,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>An open end's height, fixed; NaN for nodes whose height the profiles decide.</summary>
         public float FixedHeight = float.NaN;
 
+        /// <summary>An open end's grade into the gap (rise over run), which the road's first piece carries on.</summary>
+        public float FixedGrade;
+
         /// <summary>The road the node sits on part-way along (diverge, merge, terminal, lane change), and where; −1 for road ends.</summary>
         public int Host = -1;
         public float HostStation;
@@ -328,14 +331,28 @@ namespace InterchangeArchitect.Core.Design
             Strands.Clear(); Strands.AddRange(other.Strands);
             // The spatial index follows the roads: a stale one names strands and segments the adopted roads don't have
             // (an IndexOutOfRangeException in Clear when a network placed links on an adopted four-leg layout).
-            index.Clear();
-            foreach (var strand in Strands)
-                for (int segment = 0; segment + 1 < strand.Points.Length; segment++)
-                    index.Add(math.min(strand.Points[segment], strand.Points[segment + 1]), math.max(strand.Points[segment], strand.Points[segment + 1]), (strand.Id, segment));
+            Reindex();
             Log.Clear(); Log.AddRange(other.Log);
             ShareNodes.Clear();
             foreach (var pair in other.ShareNodes) ShareNodes[pair.Key] = pair.Value;
             Failure = other.Failure;
+        }
+
+        /// <summary>A road's plan line replaced by another with the same ends (the smooth pass): its samples follow; call <see cref="Reindex"/> after.</summary>
+        public static void Reshape(Strand strand, Path path)
+        {
+            strand.Path = path;
+            strand.Points = path.Sample(Step, out strand.Stations);
+        }
+
+        /// <summary>The spatial index and the cut cache rebuilt from the roads as they are now.</summary>
+        public void Reindex()
+        {
+            lock (Cuts) Cuts.Clear();
+            index.Clear();
+            foreach (var strand in Strands)
+                for (int segment = 0; segment + 1 < strand.Points.Length; segment++)
+                    index.Add(math.min(strand.Points[segment], strand.Points[segment + 1]), math.max(strand.Points[segment], strand.Points[segment + 1]), (strand.Id, segment));
         }
 
         /// <summary>Tests' window into a failed placement: how often each reason turned a candidate down.</summary>
@@ -392,6 +409,7 @@ namespace InterchangeArchitect.Core.Design
             added.End = carriage.End;
             added.GameNode = carriage.GameNode;
             added.FixedHeight = carriage.NodeHeight;
+            added.FixedGrade = carriage.NodeGrade;
             return added.Id;
         }
 

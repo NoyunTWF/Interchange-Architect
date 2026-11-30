@@ -207,6 +207,8 @@ namespace InterchangeArchitect.Core.Design
                 System.Threading.Interlocked.Add(ref BuildTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
                 result.Layout = layout;
                 if (layout.Failure != null) { result.Failure = layout.Failure; return result; }
+                // Spirals into every curve before the levels, so the crossings, the profiles and the score see the roads as built.
+                if (!site.Request.Rough) Smooth.Plan(layout);
                 var crossings = Levels.Find(layout);
                 foreach (var crossing in crossings)
                     if (crossing.Sine < math.sin(math.radians(Standards.MinimumCrossingDegrees)) && crossing.A != crossing.B)
