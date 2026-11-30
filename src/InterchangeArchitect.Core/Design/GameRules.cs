@@ -48,7 +48,6 @@ namespace InterchangeArchitect.Core.Design
     ///   of each other) inside the game's first piece from the node, with the next node's room at its other end, and 0.75 m to
     ///   spare (a 60 m ramp parting at 58.5 m built, at 59.8 m it didn't). A branch of a wedge under 12° whose first piece ends
     ///   1.25 m or more up was refused (1.4 m; 0.9 and 1.1 m built).
-    ///   A straight one-lane ramp arriving 20° off a three-lane highway folded just before the fourth lane began.
     /// - The game's split: it cuts a piece that rises to a bridge (6 m and up; one coming off a 4.3 m split built uncut)
     ///   between ground and bridge, the 2-4 m stretch joining the bridge for up to 8 m. The part beyond shares no node with the
     ///   roads at the joint, so it must part from them first and keep clear of them after. A raised split between highways
@@ -60,8 +59,9 @@ namespace InterchangeArchitect.Core.Design
     /// - Clearance where roads share no node: deck to deck 3.6-5.5 m over a highway (5.9 m over a street) is
     ///   NotEnoughClearance; under 3.6 m a crossing is joined at grade without an error, and decks side by side overlap
     ///   (OverlapExisting). From 5.6 m the game lifts the deck and builds; from 7.5 m (8 m over a street) as planned.
-    ///   A road laid on the ground at both ends that crosses another road at least 5 m above it can still overlap the lower
-    ///   road. The game marked both road edges at the two crossings of an isolated 74 m piece 8.4 m above them.
+    ///   A piece laid on the ground at both ends follows the terrain, so one whose deck would pass 5 m or more over the ground
+    ///   where it crosses another road is laid onto that road (OverlapExisting; an isolated 74 m piece 8.4 m over the roads
+    ///   below was marked on both road edges).
     /// - Pillars: a raised node's pillar stands half the lower road's width and 1.75 m from its middle (7.5 m refused, 8 m
     ///   clear over a 12 m road); the 16 m cap under a 3-lane deck was refused hanging 8.9 m over a road, while the 8 m caps of
     ///   1-2 lane decks built over roads 8.2-9.2 m below: OverlapExisting.
@@ -236,7 +236,6 @@ namespace InterchangeArchitect.Core.Design
             {
                 var members = at[j];
                 if (members.Count < 2) continue;
-                if (members.Count == 3) CheckRampMerge(members, pieces, found);
                 // A raised split between highways with a branch that comes down to the ground in one piece: refused at every
                 // such split of the cloverleaf on 10 % (7.2-11.2 m up, three planner versions); no built design had one, and
                 // lower splits weren't seen either way.
@@ -323,25 +322,6 @@ namespace InterchangeArchitect.Core.Design
                     split ? (key % 2 == 0 ? startEdge : endEdge) : length, pieces[i].Role, apart, cuts[key],
                     split ? " before it leaves the ground" : startCut > 0f && endCut > 0f ? string.Format(CultureInfo.InvariantCulture, ", and {0:0} m more at its other end", math.min(startCut, endCut)) : "")));
             }
-        }
-
-        private static void CheckRampMerge(List<Member> members, List<PlannedPiece> pieces, List<GameRefusal> found)
-        {
-            Member OneWayHighway(bool start, int lanes) => members.Find(member => member.Piece >= 0 && member.Highway &&
-                member.Start == start && !pieces[member.Piece].TwoWay && pieces[member.Piece].Lanes == lanes);
-            var ramp = OneWayHighway(false, 1);
-            var mainline = OneWayHighway(false, 3);
-            var outgoing = OneWayHighway(true, 4);
-            if (ramp.Line == null || mainline.Line == null || outgoing.Line == null) return;
-            if (Degrees(mainline.Away, -outgoing.Away) > StraightOnDegrees) return;
-
-            // The refused 20° merge measures 20.004° in the reproduced plan and 20.14° from the game's rounded controls.
-            float angle = Degrees(ramp.Away, mainline.Away);
-            float approach = math.min(10f, ramp.FirstEdge);
-            if (angle > 20.2f || Degrees(ramp.Away, Heading(ramp.Line, approach)) > StraightOnDegrees) return;
-            var position = ramp.Line[0] + new float3(ramp.Away.x, 0f, ramp.Away.y) * approach;
-            found.Add(new GameRefusal(GameError.InvalidShape, position, ramp.Piece, mainline.Piece, string.Format(CultureInfo.InvariantCulture,
-                "a straight one-lane ramp meets a three-lane highway at {0:0.0}° and the game folds the approach to the four-lane road", angle)));
         }
 
         /// <summary>
@@ -445,14 +425,20 @@ namespace InterchangeArchitect.Core.Design
                 }
         }
 
+        /// <summary>
+        /// A piece the game lays on the ground at both ends (under 1 m up) follows the terrain between them (GAME-FACTS 3), so it
+        /// can't pass high over another road: where its straight-line deck would cross one 5 m or more above the ground there,
+        /// the game drapes it onto that road (OverlapExisting: an isolated 74 m ground piece 8.4 m over the roads below was marked
+        /// on both road edges, player-062810). The ground is the lower road's, so a road passing in a tunnel below doesn't count.
+        /// </summary>
         private static void GroundSpanOverlap(List<PlannedPiece> pieces, Track[] tracks, int upper, int lower, List<GameRefusal> found)
         {
             var span = pieces[upper];
             var road = pieces[lower];
-            if (math.max(span.StartElevation, span.EndElevation) >= 1f ||
-                math.max(span.Start.y, span.End.y) - math.min(road.Start.y, road.End.y) < GroundSpanGap) return;
+            if (math.max(span.StartElevation, span.EndElevation) >= 1f || math.max(span.Start.y, span.End.y) - math.min(road.Start.y, road.End.y) < GroundSpanGap) return;
             var top = tracks[upper];
             var bottom = tracks[lower];
+            float roadLength = math.max(1e-3f, bottom.Stations[bottom.Stations.Length - 1]);
             for (int i = 1; i < top.Points.Length; i++)
             {
                 var start = top.Points[i - 1];
@@ -464,10 +450,13 @@ namespace InterchangeArchitect.Core.Design
                     var to = bottom.Points[j];
                     if (!Plan.Intersect(start.xz, end.xz, from.xz, to.xz, out float alongSpan, out float alongRoad)) continue;
                     var crossing = math.lerp(start, end, alongSpan);
-                    float gap = crossing.y - math.lerp(from.y, to.y, alongRoad);
-                    if (gap < GroundSpanGap) continue;
+                    float station = math.lerp(bottom.Stations[j - 1], bottom.Stations[j], alongRoad);
+                    float ground = math.lerp(from.y, to.y, alongRoad) - math.lerp(road.StartElevation, road.EndElevation, station / roadLength);
+                    float over = crossing.y - ground;
+                    if (over < GroundSpanGap) continue;
                     found.Add(new GameRefusal(GameError.OverlapExisting, crossing, upper, lower, string.Format(CultureInfo.InvariantCulture,
-                        "a {0} laid on the ground at both ends crosses {1:0.0} m above a {2} and the game marks the two roads as overlapping", span.Role, gap, road.Role)));
+                        "a {0} laid on the ground at both ends would cross {1:0.0} m over the ground above a {2}; the game lays it on the terrain and onto that road (make it a bridge)",
+                        span.Role, over, road.Role)));
                     return;
                 }
             }
