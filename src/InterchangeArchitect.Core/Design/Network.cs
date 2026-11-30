@@ -503,6 +503,8 @@ namespace InterchangeArchitect.Core.Design
                 var attempt = Lay(site, core, variant, dropped, retries, out why);
                 Note($"   lay {layTimer.ElapsedMilliseconds} ms");
                 if (attempt == null) return null;
+                // Spirals into the curves before the levels, as for one interchange (Search.Solve).
+                if (!site.Request.Rough) Smooth.Plan(attempt.Layout);
                 // Levels for everything at once, steeper where the land needs it (as for one interchange).
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 attempt.Crossings = Levels.Find(attempt.Layout);
