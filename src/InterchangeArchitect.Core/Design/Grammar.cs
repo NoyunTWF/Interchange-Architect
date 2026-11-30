@@ -866,6 +866,14 @@ namespace InterchangeArchitect.Core.Design
             return spec;
         }
 
+        /// <summary>The lanes a main line leaves the interchange with: those of the leg it carries on as.</summary>
+        private static int OutLanes(Layout layout, Strand[] mainOut, Strand strand)
+        {
+            for (int leg = 0; leg < mainOut.Length; leg++)
+                if (mainOut[leg] == strand && layout.Site.Legs[leg].Out != null) return layout.Site.Legs[leg].Out.Lanes;
+            return strand.Lanes;
+        }
+
         private static bool BuildFourLegs(Layout layout, Design design, int extension)
         {
             var site = layout.Site;
@@ -964,8 +972,9 @@ namespace InterchangeArchitect.Core.Design
                     var collector = new RampSpec
                     {
                         Name = "a collector road", Form = RampForm.Collector, Role = Role.Collector, Radius = standards.ConnectorRadius * 2f,
-                        // A wide highway's collector road carries two lanes, the main line one fewer beside it (lane balance).
-                        Lanes = strand.Lanes >= 3 ? 2 : 1,
+                        // A wide highway's collector road carries two lanes, the main line one fewer beside it (lane balance):
+                        // only where the road is three lanes or more at both ends, since it may carry on narrower than it came.
+                        Lanes = math.min(strand.Lanes, OutLanes(layout, mainOut, strand)) >= 3 ? 2 : 1,
                         Start = Anchor.Exit(strand.Id, 0f, leave), End = Anchor.Entry(strand.Id, join, strand.Path.Length),
                     };
                     // Once clear of the main line it turns back to run alongside it, as real collector roads do, with room
