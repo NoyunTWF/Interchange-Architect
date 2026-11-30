@@ -158,6 +158,13 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         public static float TunnelDepth(LegClass kind) => FamilyOf(kind) == Family.Rail ? 13f : FamilyOf(kind) == Family.Walk ? 7f : 0f;
 
+        /// <summary>
+        /// The first piece into a tunnel from its portal: the game builds it as its own cutting, open to the sky (GAME-FACTS 10:
+        /// a 28 m track piece from the cut floor into the cliff), so a road on the ground keeps this far clear of a portal. A
+        /// path's pieces can be far shorter (no node offset).
+        /// </summary>
+        public static float PortalPiece(LegClass kind) => FamilyOf(kind) == Family.Rail ? 30f : 10f;
+
         /// <summary>Whether this class can pass under a ground road in a tunnel.</summary>
         public static bool Tunnels(LegClass kind) => TunnelDepth(kind) > 0f;
 

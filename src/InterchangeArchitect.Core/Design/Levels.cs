@@ -428,9 +428,17 @@ namespace InterchangeArchitect.Core.Design
             float highest = float.MinValue;
             for (float offset = -reach; offset <= reach; offset += 2f)
                 highest = math.max(highest, HeightAt(under, crossing.UnderStation + offset));
+            highest = math.max(highest, HeightAt(under, crossing.UnderStation + reach));
+            if (dips)
+            {
+                // Over a track's cutting the road is a bridge, high enough over its own ground to be built as one (forced pieces
+                // from 2 m up stand on pillars, GAME-FACTS 6), however deep the track is: the game lays a lower one on the ground.
+                float overReach = crossing.HalfSpan(over, under.HalfWidth) + 1f, ground = float.MinValue;
+                for (float offset = -overReach; offset <= overReach; offset += 2f) ground = math.max(ground, GroundAt(over, crossing.OverStation + offset));
+                return math.max(highest + Modes.Gap(over.Class, under.Class) + DipMargin, ground + BridgeFloor);
+            }
             // A roundabout's deck curves and breaks at its junctions, often next to the span: twice the margin.
-            return math.max(highest, HeightAt(under, crossing.UnderStation + reach)) + Modes.Gap(over.Class, under.Class)
-                + (dips ? DipMargin : (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin);
+            return highest + Modes.Gap(over.Class, under.Class) + (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin;
         }
 
         /// <summary>
@@ -453,13 +461,16 @@ namespace InterchangeArchitect.Core.Design
                 && (over.Class == LegClass.Highway || Modes.FamilyOf(under.Class) == Family.Walk || !layout.Site.Request.ShapeGround);
             // Only where it has to drop at all: under a flyover high above, the track or path stays on the ground.
             if (!tunnel || ceiling >= GroundAt(under, crossing.UnderStation) - 0.5f) return ceiling;
-            float depth = Modes.TunnelDepth(under.Class);
-            from -= depth;
-            to += depth;
+            float depth = Modes.TunnelDepth(under.Class), clear = Modes.PortalPiece(under.Class) + Layout.Step;
+            from -= clear;
+            to += clear;
             float ground = float.MaxValue;
             for (float station = math.max(0f, from); station <= math.min(under.Path.Length, to); station += Layout.Step) ground = math.min(ground, GroundAt(under, station));
             return math.min(ceiling, ground - depth - DipMargin);
         }
+
+        /// <summary>The least height of a road bridging a track's cutting over its own ground (GAME-FACTS 6: forced pieces are bridges from 2 m).</summary>
+        private const float BridgeFloor = 2f;
 
         /// <summary>How far apart two drops of a railway under roads may be for it to stay down between them.</summary>
         private const float LevelStretch = 300f;
@@ -953,7 +964,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 if (!crossing.Dips(layout)) continue;
                 Strand over = layout.Strands[crossing.Over], under = layout.Strands[crossing.Under];
-                if (under.Tunnel[Sample(under, crossing.UnderStation)]) continue;
+                if (InTunnel(layout, crossing)) continue;
                 float drop = HeightAt(over, crossing.OverStation) - HeightAt(under, crossing.UnderStation);
                 if (drop <= Standards.JoinBand) continue;
                 float half = crossing.HalfSpan(over, under.HalfWidth + Standards.Shoulder + drop / Standards.BankGrade);
@@ -975,20 +986,23 @@ namespace InterchangeArchitect.Core.Design
             return spans;
         }
 
-        /// <summary>Whether the road below a crossing is in a tunnel there (deep enough under the ground for the game's).</summary>
+        /// <summary>
+        /// Whether the road below a crossing is in a tunnel there: deep enough under the ground for the game's all the way under
+        /// the road above and a portal piece beyond it either way (that first piece is the game's own open cutting).
+        /// </summary>
         public static bool InTunnel(Layout layout, Crossing crossing)
         {
             if (crossing.Fixed != null) return false;
             var under = layout.Strands[crossing.Under];
             float depth = Modes.TunnelDepth(under.Class);
-            return depth > 0f && under.Heights != null && GroundAt(under, crossing.UnderStation) - HeightAt(under, crossing.UnderStation) >= depth - 0.5f;
-        }
-
-        /// <summary>The sample nearest a station.</summary>
-        private static int Sample(Strand strand, float station)
-        {
-            int last = strand.Stations.Length - 1;
-            return math.clamp((int)math.round(station / (strand.Stations[last] / last)), 0, last);
+            if (depth <= 0f || under.Heights == null) return false;
+            float reach = crossing.HalfSpan(under, layout.Strands[crossing.Over].HalfWidth) + 1f + Modes.PortalPiece(under.Class);
+            for (float offset = -reach; offset <= reach; offset += Layout.Step)
+            {
+                float station = math.clamp(crossing.UnderStation + offset, 0f, under.Path.Length);
+                if (GroundAt(under, station) - HeightAt(under, station) < depth - 0.5f) return false;
+            }
+            return true;
         }
 
         /// <summary>

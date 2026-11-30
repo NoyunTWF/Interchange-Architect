@@ -203,11 +203,16 @@ namespace InterchangeArchitect.Core.Design
                 if (strand.SplitEnd > 0f) soft.Add(length - strand.SplitEnd);
                 for (int k = 1; k < count; k++)
                     if ((elevation[k] > 0.75f) != (elevation[k - 1] > 0.75f)) soft.Add(strand.Stations[k]);
-                // A tunnel's portals: the cutting ends there and the tunnel begins (the game builds the piece into the portal as
-                // its own cutting, GAME-FACTS 10).
+                // A tunnel's portals: the cutting ends there and the tunnel begins. The game builds the piece into the portal as its
+                // own cutting (GAME-FACTS 10), so that piece ends a portal piece in, and the rest are tunnel pieces.
                 if (strand.Tunnel != null)
                     for (int k = 1; k < count; k++)
-                        if (strand.Tunnel[k] != strand.Tunnel[k - 1]) soft.Add(strand.Stations[strand.Tunnel[k] ? k : k - 1]);
+                        if (strand.Tunnel[k] != strand.Tunnel[k - 1])
+                        {
+                            float portal = strand.Stations[strand.Tunnel[k] ? k : k - 1];
+                            soft.Add(portal);
+                            soft.Add(portal + (strand.Tunnel[k] ? 1f : -1f) * Modes.PortalPiece(strand.Class));
+                        }
                 Bends(strand, elevation, soft);
                 soft.Sort();
 
@@ -522,7 +527,12 @@ namespace InterchangeArchitect.Core.Design
             // The build forces every end over 0.75 m elevated (NetBuildSystem), so that is what makes a piece a bridge.
             piece.Elevated = math.max(piece.StartElevation, piece.EndElevation) > 0.75f;
             int middle = math.clamp((int)math.round(mid / (strand.Stations[strand.Stations.Length - 1] / (strand.Stations.Length - 1))), 0, strand.Stations.Length - 1);
-            piece.Structure = strand.Tunnel != null && strand.Tunnel[middle] ? Structure.Tunnel : piece.Elevated ? Structure.Bridge
+            // A tunnel piece is under the ground all along, both ends at a tunnel's depth: a piece into a portal from the cutting
+            // before it is the game's own cutting (GAME-FACTS 10), and nothing over it gets a tunnel's exceptions.
+            bool tunnel = strand.Tunnel != null && math.max(piece.StartElevation, piece.EndElevation) <= -(Modes.TunnelDepth(strand.Class) - 0.5f);
+            for (int k = 0; tunnel && k < strand.Stations.Length; k++)
+                if (strand.Stations[k] >= s0 && strand.Stations[k] <= s1) tunnel = strand.Tunnel[k];
+            piece.Structure = tunnel ? Structure.Tunnel : piece.Elevated ? Structure.Bridge
                 : strand.Original != null && strand.Original[middle] - strand.Heights[middle] > 1f ? Structure.Cutting : Structure.Ground;
             // A same-prefab piece carrying straight on from an open end merges with the old edge (GAME-FACTS 9): mark it.
             var request = site.Request;

@@ -880,16 +880,16 @@ namespace InterchangeArchitect.Core.Design
             Path path = null;
             float radius = 0f;
             int key = -1;
-            // Shifted: the next shift that fits, else round.
+            // Once the straight line was refused: the next shift that fits, else round the middle.
             if (rail)
-                for (; track >= 1 && track <= TrackShifts.Length && path == null; track++)
+                for (int shift = math.max(track, 1); track >= 1 && shift <= TrackShifts.Length && path == null; shift++)
                 {
-                    path = Round(layout, a, b, half, out radius, TrackShifts[track - 1], true);
-                    key = TrackShift - (track - 1);
+                    path = Round(layout, a, b, half, out radius, TrackShifts[shift - 1], true);
+                    key = TrackShift - (shift - 1);
                 }
-            bool round = rail && track > TrackShifts.Length;
             if (path == null)
             {
+                bool round = rail && track >= 1;
                 path = Connect(layout, a.In.Node, a.In.Angle, b.Out.Node, b.Out.Angle, a.Class, half, -1, 0f, null, out radius, round: round);
                 key = rail && !round ? TrackThrough : -1;
             }
