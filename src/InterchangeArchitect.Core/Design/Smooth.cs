@@ -57,11 +57,12 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Roads meeting others at grade keep their shapes (their junction corners were laid for them).</summary>
         private static bool Eligible(Role role) => role != Role.Street && role != Role.Path && role != Role.Track && role != Role.Ring && role != Role.Crossroad;
 
-        public static void Plan(Layout layout)
+        /// <summary>Smooths the layout's roads; returns how to put them back as laid (null when nothing changed).</summary>
+        public static System.Action Plan(Layout layout)
         {
-            if (!On("plan")) return;
+            if (!On("plan") || layout.Plain) return null;
             // Every road is judged against the others as laid, then all the smoothed ones take their new lines at once.
-            var reshaped = new List<(Strand Strand, Path Path)>();
+            var reshaped = new List<(Strand Strand, Path Path, List<(float From, float By)> Moves)>();
             foreach (var strand in layout.Strands)
             {
                 if (!Eligible(strand.Role) || strand.StartNode == strand.EndNode) continue;
@@ -82,10 +83,21 @@ namespace InterchangeArchitect.Core.Design
                 // Never closer to another road than it was laid, where the two are near: the layout kept its gaps on purpose.
                 if (layout.Crowds(strand, path, out string why)) { Note?.Invoke($"{strand.Role} {strand.Id}: closer to another road, {why}"); continue; }
                 foreach (var (from, by) in moves) Restation(layout, strand, from, by);
-                reshaped.Add((strand, path));
+                reshaped.Add((strand, path, moves));
             }
-            foreach (var (strand, path) in reshaped) Layout.Reshape(strand, path);
-            if (reshaped.Count > 0) layout.Reindex();
+            if (reshaped.Count == 0) return null;
+            foreach (var (strand, path, _) in reshaped) Layout.Reshape(strand, path);
+            layout.Reindex();
+            return () =>
+            {
+                foreach (var (strand, _, moves) in reshaped)
+                {
+                    for (int i = moves.Count - 1; i >= 0; i--) Restation(layout, strand, moves[i].From + moves[i].By, -moves[i].By);
+                    Layout.Reshape(strand, strand.Laid);
+                    strand.Laid = null;
+                }
+                layout.Reindex();
+            };
         }
 
         /// <summary>

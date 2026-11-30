@@ -17,7 +17,7 @@ namespace InterchangeArchitect.Core.Design
     {
         private const float MaximumTurn = math.PI / 3f;
 
-        /// <summary>Smoothed, a piece turns at most this much in all, so a curve is cut into more, even pieces.</summary>
+        /// <summary>Smoothed, a curve is cut into enough even pieces that each turns about this much in all (a target, not a limit).</summary>
         private const float MaximumSmoothTurn = math.PI / 4f;
 
         /// <summary>The shortest piece a street starts with at its open end.</summary>
@@ -26,7 +26,7 @@ namespace InterchangeArchitect.Core.Design
         public static void Emit(Layout layout, List<Crossing> crossings, Ground ground, InterchangePlan plan)
         {
             var site = layout.Site;
-            bool smooth = !site.Request.Rough && Smooth.On("cuts");
+            bool smooth = !site.Request.Rough && !layout.Plain && Smooth.On("cuts");
             float GroundAt(float2 point)
             {
                 if (ground == null) return site.Ground(point);
@@ -328,9 +328,9 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private static void Subdivide(Strand strand, float[] elevation, float a, float b, float minimum, float roomA, float roomB, List<(float From, float To)> zones, List<float> cuts, float[] turned = null)
         {
-            // Smoothed (turned given): a piece is limited by all it turns either way, an S included, and a raised stretch is cut
-            // finely enough that no joint changes grade by more than GradeStep (the game builds a raised piece's height as a
-            // straight line, so a vertical curve shows as a joint at every piece end).
+            // Smoothed (turned given): a curve is cut into enough even pieces by all it turns either way, an S included, and a
+            // raised stretch finely enough that a joint changes grade by about GradeStep at most (the game builds a raised piece's
+            // height as a straight line, so a vertical curve shows as a joint at every piece end). The hard limits stay as rough.
             float Turn(float from, float to) => turned != null ? Along(strand, turned, to) - Along(strand, turned, from) : math.abs(strand.Path.TurnBetween(from, to));
             bool elevated = false;
             for (int k = 0; k < strand.Points.Length; k++)

@@ -224,6 +224,13 @@ namespace InterchangeArchitect.Core.Design
         /// at once where every road still fits, else road by road, each kept only where every road still fits: polishing one
         /// road can lift another over it, and a steeper grade is worse than a corner.
         /// </summary>
+        /// <summary>The profiles back as the search solved them (a polish undone).</summary>
+        public static void Unpolish(Layout layout, List<Crossing> crossings)
+        {
+            Profiles(layout, crossings, null, out _);
+            MarkBridges(layout, crossings);
+        }
+
         public static void Polish(Layout layout, List<Crossing> crossings)
         {
             if (layout.Site.Request.Rough) return;
@@ -743,14 +750,17 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>
-        /// Where a two-way road's split may break: the first place its deck has parted from the other half's (1 m clear), with a
-        /// piece's room to spare either side; NaN when there is no such place.
+        /// Where a two-way road's split at its open end may break: the first place its deck has parted from the other half's (1 m
+        /// clear), with a piece's room to spare either side; NaN when there is no such place.
         /// </summary>
         public static float SplitBreak(Layout layout, Strand strand, bool start)
         {
             float length = strand.Path.Length, split = start ? strand.SplitStart : strand.SplitEnd;
             if (split <= 0f) return float.NaN;
             int node = start ? strand.StartNode : strand.EndNode;
+            // Only a city road's halves parting at its open end (a split up on a bridge, as a diverging diamond's crossroad, keeps
+            // its one piece: cut, its first piece came down to the ground from the raised split, which the game refuses).
+            if (layout.Nodes[node].Kind != NodeKind.OpenEnd) return float.NaN;
             // The other half splits at the same node, whichever way it runs (a two-way end's halves run opposite ways).
             Strand other = null;
             bool otherStarts = false;

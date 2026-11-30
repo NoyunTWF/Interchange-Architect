@@ -239,6 +239,9 @@ namespace InterchangeArchitect.Core.Design
         public string Failure;
         public int Placements;
 
+        /// <summary>A network's layout: the smooth pass leaves it as laid (its pieces are cut as rough).</summary>
+        public bool Plain;
+
         /// <summary>The design's movements whose ramps are one lane wide whatever the lane rule says (Lanes.Balance found no balance for two).</summary>
         internal HashSet<int> Narrow;
 

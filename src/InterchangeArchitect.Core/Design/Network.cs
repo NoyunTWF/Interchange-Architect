@@ -503,8 +503,6 @@ namespace InterchangeArchitect.Core.Design
                 var attempt = Lay(site, core, variant, dropped, retries, out why);
                 Note($"   lay {layTimer.ElapsedMilliseconds} ms");
                 if (attempt == null) return null;
-                // Spirals into the curves before the levels, as for one interchange (Search.Solve).
-                if (!site.Request.Rough) Smooth.Plan(attempt.Layout);
                 // Levels for everything at once, steeper where the land needs it (as for one interchange).
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 attempt.Crossings = Levels.Find(attempt.Layout);
@@ -578,6 +576,8 @@ namespace InterchangeArchitect.Core.Design
             }
             else attempt.Layout = new Layout(site);
             var layoutNow = attempt.Layout;
+            // A network's streets, paths and junctions keep their shapes: the smooth pass is for one interchange's ramps.
+            layoutNow.Plain = true;
             if (variant.Hub && !LayHub(site, attempt, used, dropped, variant, out why)) return null;
             // Highways the interchange doesn't take: a fan of ramps of their own (a fifth or sixth leg), else they join the
             // nearest highway's approach by spurs (the last resort).
