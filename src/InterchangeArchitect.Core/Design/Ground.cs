@@ -69,10 +69,10 @@ namespace InterchangeArchitect.Core.Design
             for (int index = 0; index < count; index++) { nearest[index] = float.MaxValue; held[index] = float.NaN; }
             foreach (var strand in layout.Strands)
             {
-                float corridor = strand.HalfWidth + Standards.Shoulder;
                 for (int k = 0; k + 1 < strand.Points.Length; k++)
                 {
                     if (strand.Bridge[k] || strand.Bridge[k + 1]) continue;
+                    float corridor = math.max(strand.WidthAt(strand.Stations[k]), strand.WidthAt(strand.Stations[k + 1])) * 0.5f + Standards.Shoulder;
                     float2 a = strand.Points[k], b = strand.Points[k + 1];
                     int x0 = (int)math.floor((math.min(a.x, b.x) - corridor - field.Origin.x) / field.Cell), x1 = (int)math.ceil((math.max(a.x, b.x) + corridor - field.Origin.x) / field.Cell);
                     int y0 = (int)math.floor((math.min(a.y, b.y) - corridor - field.Origin.y) / field.Cell), y1 = (int)math.ceil((math.max(a.y, b.y) + corridor - field.Origin.y) / field.Cell);

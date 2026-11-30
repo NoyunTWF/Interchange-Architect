@@ -327,7 +327,8 @@ namespace InterchangeArchitect.Core.Design
             // Inbound.
             int before = Lanes.Stem(leg.In.Lanes, forkLanes);
             int drops = math.abs(leg.In.Lanes - before), step = before < leg.In.Lanes ? -1 : 1;
-            float reach = math.max(math.max(minimum, drops * spacing + 20f), toward);
+            // Keep a full piece before the first change on a wide approach.
+            float reach = math.max(math.max(minimum, drops > 0 ? drops * spacing + minimum + 2f : 20f), toward);
             var inPath = (leg.In.Approach != null ? Path.From(leg.In.Node, leg.In.Approach.StartAngle).Then(leg.In.Approach) : Path.From(leg.In.Point, leg.In.Angle)).Line(reach);
             fork = layout.AddNode(NodeKind.Fork, inPath.EndPoint);
             var trunkIn = layout.AddStrand(Role.Trunk, inPath, layout.EndNode(leg.In), fork.Id, leg.In.Lanes, OneWayWidth(leg.In), CarriagePrefab(leg.In), corridor);
@@ -343,7 +344,7 @@ namespace InterchangeArchitect.Core.Design
             int after = Lanes.Stem(leg.Out.Lanes, joinLanes);
             int adds = math.abs(leg.Out.Lanes - after);
             step = after < leg.Out.Lanes ? 1 : -1;
-            reach = math.max(math.max(minimum, adds * spacing + 20f), toward);
+            reach = math.max(math.max(minimum, adds > 0 ? adds * spacing + minimum + 2f : 20f), toward);
             float2 joinPoint = leg.Out.Point - Plan.Direction(leg.Out.Angle) * reach;
             var outPath = Path.From(joinPoint, leg.Out.Angle).Line(reach);
             if (leg.Out.Approach != null) outPath.Then(leg.Out.Approach);
