@@ -160,6 +160,7 @@ namespace InterchangeArchitect.Core.Design
             string lastFailure = "the ramps can't climb over each other within their grades";
             void Try(bool[] choice)
             {
+                layout.Site.Request.LargeSearch?.Cancellation.ThrowIfCancellationRequested();
                 Orient(layout, crossings, choice);
                 if (!Profiles(layout, crossings, null, out string why)) { lastFailure = why ?? lastFailure; return; }
                 float cost = VerticalCost(layout, crossings, weights);

@@ -72,6 +72,9 @@ namespace InterchangeArchitect.Core.Design
                 float minimum = math.max(strand.Role == Role.Crossroad ? 8f : Standards.MinimumPiece(widest),
                     2f * GameShapes.NodeOffset(strand.Role, strand.Class, widest, strand.Prefab) + 0.2f);
 
+                // On a steep street a short bridge approach can put its pillar over the preceding road piece.
+                if (layout.SpaceStreetPillars && Modes.IsStreet(strand.Class) && System.Array.Exists(elevation, height => height > 0.75f))
+                    minimum = math.max(minimum, GameShapes.PillarNeed(strand.HalfWidth + 0.5f, strand.Width + 1f, new float2(1f, 0f), new float2(1f, 0f)) + 0.5f);
                 var hard = new List<float> { 0f, length };
                 foreach (var attachment in strand.Attachments) hard.Add(attachment.Station);
                 hard.Sort();

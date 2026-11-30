@@ -178,6 +178,9 @@ namespace InterchangeArchitect.Core.Design
             foreach (var leg in site.Legs) if (leg.Class == LegClass.Highway) highways++;
             string coreFailure = null;
             var core = highways >= 2 ? FindCore(site, cancel, out coreFailure) : null;
+            // A crossing street can carry the other approaches when the highway-only cores have no usable ramps.
+            if (core == null && highways >= 3 && site.Legs.FindAll(leg => Modes.IsStreet(leg.Class)).Count >= 2)
+                core = FindCore(site, cancel, out coreFailure, service: true);
             Note($"core {clock.ElapsedMilliseconds} ms");
             var variants = new List<Variant>();
             if (core != null)
@@ -205,7 +208,7 @@ namespace InterchangeArchitect.Core.Design
             // A fifth or sixth highway leg: the core's best designs of different kinds, each with fans of every style, built
             // side by side and scored against each other. Spurs only if none of them builds.
             int fanLegs = core != null ? FanLegs(site, core) : 0;
-            if (fanLegs > 0 && (!complete || core.FanPlans != null))
+            if (fanLegs > 0 && core.Site.Kind != SiteKind.Service4 && (!complete || core.FanPlans != null))
             {
                 clock.Restart();
                 var fanned = core.FanPlans;
@@ -234,6 +237,7 @@ namespace InterchangeArchitect.Core.Design
                 string why = null;
                 var built = variant.Style == FanStyle.Shared && core?.TriedShared == true && variant.Core == core.Solved[0]
                     ? core.Shared : Build(site, core, variant, weights, cancel, out why);
+                site.Request.LargeSearch?.Remember(built, site.Request);
                 Note($"network round {tried}: {clock.ElapsedMilliseconds} ms, {(built == null ? why : built.Label + " " + built.Score)}");
                 if (built == null) { failure = failure ?? why; continue; }
                 // Hubs are all built and compared; the grammar's designs come best first already.
@@ -256,6 +260,7 @@ namespace InterchangeArchitect.Core.Design
             for (int i = 0; none && core != null && i < core.Solved.Count && i < 6; i++)
             {
                 var alone = Build(site, core, new Variant { Core = core.Solved[i], CoreOnly = true }, weights, cancel, out string coreOnly);
+                site.Request.LargeSearch?.Remember(alone, site.Request);
                 failure = failure ?? coreOnly;
                 if (alone != null) { best = alone; none = false; }
             }
@@ -312,13 +317,13 @@ namespace InterchangeArchitect.Core.Design
         /// The highways' interchange: the highway legs that make one (all of them when three or four do; else the four, or
         /// three, closest together that do), or two highway legs and the two-way street crossing between them.
         /// </summary>
-        private static Core FindCore(Site site, CancellationToken cancel, out string failure)
+        private static Core FindCore(Site site, CancellationToken cancel, out string failure, bool service = false)
         {
             failure = null;
             var highways = new List<Leg>();
             foreach (var leg in site.Legs) if (leg.Class == LegClass.Highway) highways.Add(leg);
             var options = new List<(float Spread, List<Leg> Legs)>();
-            if (highways.Count >= 3)
+            if (!service && highways.Count >= 3)
             {
                 foreach (int size in new[] { 4, 3 })
                 {
@@ -326,6 +331,7 @@ namespace InterchangeArchitect.Core.Design
                     // Straight through pairs first (two highways crossing, not legs of different highways), then the most compact.
                     foreach (var subset in Subsets(highways, size))
                     {
+                        cancel.ThrowIfCancellationRequested();
                         float cost = Spread(subset) + 40f * Bends(subset);
                         // A two-way arterial's two halves share one city node. Keep its split on a through road with two separate carriageways.
                         if (site.DivideWideArterials)
@@ -335,18 +341,21 @@ namespace InterchangeArchitect.Core.Design
                     }
                 }
             }
-            else if (highways.Count == 2)
+            else if (highways.Count >= 2)
             {
-                // The street crossing the highway between its two legs, nearest the middle.
-                float2 a = highways[0].Mouth, b = highways[1].Mouth;
-                for (int i = 0; i < site.Legs.Count; i++)
-                    for (int j = i + 1; j < site.Legs.Count; j++)
-                    {
-                        Leg r0 = site.Legs[i], r1 = site.Legs[j];
-                        if (!Modes.IsStreet(r0.Class) || !Modes.IsStreet(r1.Class) || !r0.TwoWay || !r1.TwoWay) continue;
-                        if (math.dot(r0.Heading, r1.Heading) > -0.6f || !Plan.Intersect(a, b, r0.Mouth, r1.Mouth, out float along, out _)) continue;
-                        options.Add((math.abs(along - 0.5f) * 1000f + math.distance(r0.Mouth, r1.Mouth), new List<Leg> { highways[0], highways[1], r0, r1 }));
-                    }
+                foreach (var pair in Subsets(highways, 2))
+                {
+                    // The street crossing the highway between its two legs, nearest the middle.
+                    float2 a = pair[0].Mouth, b = pair[1].Mouth;
+                    for (int i = 0; i < site.Legs.Count; i++)
+                        for (int j = i + 1; j < site.Legs.Count; j++)
+                        {
+                            Leg r0 = site.Legs[i], r1 = site.Legs[j];
+                            if (!Modes.IsStreet(r0.Class) || !Modes.IsStreet(r1.Class) || !r0.TwoWay || !r1.TwoWay) continue;
+                            if (math.dot(r0.Heading, r1.Heading) > -0.6f || !Plan.Intersect(a, b, r0.Mouth, r1.Mouth, out float along, out _)) continue;
+                            options.Add((math.abs(along - 0.5f) * 1000f + math.distance(r0.Mouth, r1.Mouth), new List<Leg> { pair[0], pair[1], r0, r1 }));
+                        }
+                }
             }
             // Only the options the grammar takes (read cheaply first), the most legs first, then the most compact; each is a full
             // search, so only the first two are tried.
@@ -357,6 +366,7 @@ namespace InterchangeArchitect.Core.Design
             foreach (var (spread, legs) in options)
             {
                 if (valid.Count >= (site.DivideWideArterials ? 6 : 3)) break;
+                cancel.ThrowIfCancellationRequested();
                 var include = new bool[site.Request.Ends.Length];
                 foreach (var leg in legs) { include[leg.In.End] = true; include[leg.Out.End] = true; }
                 var coreSite = new Site(site.Request, site.DivideWideArterials) { Include = include };
@@ -391,8 +401,20 @@ namespace InterchangeArchitect.Core.Design
                 string broken = null;
                 for (int k = 0; k < core.Solved.Count && sound.Count < 6 && k < 24; k++)
                 {
-                    var rules = Rules.Check(site.Request, Search.Materialise(coreSite, core.Solved[k], movements));
-                    if (rules.Count == 0) sound.Add(core.Solved[k]); else broken = broken ?? rules[0];
+                    cancel.ThrowIfCancellationRequested();
+                    var built = Search.Materialise(coreSite, core.Solved[k], movements, out var rules);
+                    rules ??= Rules.Check(site.Request, built);
+                    if (rules.Count != 0) { broken = broken ?? rules[0]; continue; }
+                    if (sound.Count == 0 && site.Request.LargeSearch != null)
+                    {
+                        foreach (var leg in site.Legs)
+                            if (!valid[i].Legs.Contains(leg)) Unconnected(site, built, leg, "no checked connection to this interchange was found");
+                        built.Reason = "The highway interchange fits. The remaining connections could not all be made.";
+                        built.Metrics["interchange"] = 1f;
+                        built.Metrics["unconnected"] = built.Unconnected.Count;
+                        site.Request.LargeSearch.Remember(built, site.Request);
+                    }
+                    sound.Add(core.Solved[k]);
                 }
                 Note($"core option {i}: {sound.Count} of the first designs pass the rules built in full");
                 if (sound.Count == 0) { failure = failure ?? "no design passes every rule (" + broken + ")"; continue; }
@@ -494,11 +516,21 @@ namespace InterchangeArchitect.Core.Design
             tried = variants.Count;
             var built = new InterchangePlan[variants.Count];
             var why = new string[variants.Count];
-            System.Threading.Tasks.Parallel.For(0, variants.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
+            try
             {
-                try { built[i] = Build(site, core, variants[i], weights, cancel, out why[i]); }
-                catch (Exception exception) when (!(exception is OperationCanceledException)) { why[i] = "the solver failed (" + exception.GetType().Name + ")"; }
-            });
+                System.Threading.Tasks.Parallel.For(0, variants.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
+                {
+                    try { built[i] = Build(site, core, variants[i], weights, cancel, out why[i]); }
+                    catch (Exception exception) when (!(exception is OperationCanceledException)) { why[i] = "the solver failed (" + exception.GetType().Name + ")"; }
+                });
+            }
+            finally
+            {
+                // A later fan may time out after an earlier one passed. All workers have stopped here, so
+                // keep their completed candidates in design order, including when the batch was cancelled.
+                if (site.Request.LargeSearch != null)
+                    foreach (var candidate in built) site.Request.LargeSearch.Remember(candidate, site.Request);
+            }
             cancel.ThrowIfCancellationRequested();
             var plans = new List<InterchangePlan>();
             failure = null;
@@ -581,6 +613,7 @@ namespace InterchangeArchitect.Core.Design
             var dropped = new Dictionary<(int, int), string>();
             var retries = new Dictionary<(int, int), int>();
             bool openBanks = false;
+            bool spacePillars = false;
             int rounds = MostDrops;
             for (int round = 0; round <= rounds; round++)
             {
@@ -618,6 +651,7 @@ namespace InterchangeArchitect.Core.Design
                 }
                 int stacked = Levels.LevelCount(attempt.Layout, attempt.Crossings);
                 Levels.MarkBridges(attempt.Layout, attempt.Crossings, openBanks);
+                attempt.Layout.SpaceStreetPillars = spacePillars;
                 var built = Materialise(site, core, design, attempt);
                 built.Metrics["levels"] = stacked;
                 if (variant.Hub) built.Score = HubCost(attempt, stacked, site.Request.Priority);
@@ -637,6 +671,11 @@ namespace InterchangeArchitect.Core.Design
                 {
                     openBanks = true;
                     round--;
+                    continue;
+                }
+                if (!spacePillars && broken.Exists(reason => reason.StartsWith("a pillar at ", StringComparison.Ordinal)))
+                {
+                    spacePillars = true;
                     continue;
                 }
                 var guilty = Latest(attempt, null, culprits);
@@ -702,11 +741,14 @@ namespace InterchangeArchitect.Core.Design
                 if (family == Family.Motor && attempt.Hub) { Tees(site, attempt, used, dropped, family); continue; }
                 Pairs(site, attempt, used, dropped, family, true);
                 // Streets that cross a highway get a diamond onto it: the service connection that joins them to the interchange.
-                if (family == Family.Motor) Diamonds(site, attempt, dropped);
+                bool serviceCore = core?.Site.Kind == SiteKind.Service4;
+                if (family == Family.Motor && !serviceCore) Diamonds(site, attempt, dropped);
                 // A path joins a street or path nearby first; a long walk across the site to one is the last choice.
                 Tees(site, attempt, used, dropped, family, family == Family.Walk ? ShortPath : TeeReach);
                 Pairs(site, attempt, used, dropped, family, false);
                 Tees(site, attempt, used, dropped, family);
+                // The feeder street and a second highway may only have joined their ends in the last round.
+                if (family == Family.Motor && serviceCore) Diamonds(site, attempt, dropped, true);
             }
             foreach (var leg in site.Legs)
             {
@@ -1416,7 +1458,7 @@ namespace InterchangeArchitect.Core.Design
         /// Where a street crosses a highway (both carriageways), a diamond onto it: off each carriageway before the street and
         /// on after it, both meeting the street at one junction on that carriageway's side, as the grammar's service designs do.
         /// </summary>
-        private static void Diamonds(Site site, Attempt attempt, Dictionary<(int, int), string> dropped)
+        private static void Diamonds(Site site, Attempt attempt, Dictionary<(int, int), string> dropped, bool addedHighwaysOnly = false)
         {
             var layout = attempt.Layout;
             var standards = layout.Standards;
@@ -1429,6 +1471,7 @@ namespace InterchangeArchitect.Core.Design
                     if (!corridors.TryGetValue(strand.Corridor, out var list)) corridors[strand.Corridor] = list = new List<Strand>();
                     list.Add(strand);
                 }
+            int nextSharedTerminal = 100;
             foreach (var street in streets)
             {
                 var link = attempt.Links.Find(l => l.Strands.Contains(street.Id));
@@ -1437,6 +1480,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var mains = pair.Value;
                     if (mains.Count != 2) continue;
+                    if (addedHighwaysOnly && !attempt.Links.Exists(road => road.Strands.Contains(mains[0].Id))) continue;
                     var at = new float[2];
                     var on = new float[2];
                     if (!Grammar.Crossing(street, mains[0], out at[0], out on[0]) || !Grammar.Crossing(street, mains[1], out at[1], out on[1])) continue;
@@ -1456,7 +1500,7 @@ namespace InterchangeArchitect.Core.Design
                         int upstreamSide = Plan.Cross(crossHeading, -heading) > 0f ? 1 : -1;
                         float first = near, last = first + standards.TightTerminal;
                         float from = math.min(middle + outward * first, middle + outward * last), to = math.max(middle + outward * first, middle + outward * last);
-                        int share = 100 + street.Id * 4 + d;
+                        int share = nextSharedTerminal++;
                         var off = new RampSpec { Name = "the exit to the street", Form = RampForm.Diagonal, Role = Role.Diagonal, Radius = standards.ServiceRampRadius };
                         off.Start = Anchor.Exit(main.Id, main.SplitStart + 20f, station - near);
                         off.End = Anchor.Terminal(street.Id, from, to, upstreamSide, share, outward);
