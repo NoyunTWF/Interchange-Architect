@@ -56,7 +56,8 @@ namespace InterchangeArchitect.Core.Design
                 if (!IsRamp(strand)) continue;
                 float turn = strand.Path.Turn;
                 // A sharp right turn (a stem at a shallow angle) may turn as far as a loop, but it turns the way it goes.
-                if (math.abs(turn) >= LoopTurn && strand.Role != Role.Direct)
+                // A directional flyover between skew highways can turn 140 degrees to the left. A four-way loop turns right.
+                if ((layout.Site.Kind == SiteKind.System4 ? -turn : math.abs(turn)) >= LoopTurn && strand.Role != Role.Direct)
                 {
                     counts.Loops++;
                     loopDirections.Add(Plan.Direction(strand.Path.StartAngle));
