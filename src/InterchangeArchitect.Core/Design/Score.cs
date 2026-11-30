@@ -191,8 +191,8 @@ namespace InterchangeArchitect.Core.Design
                         }
                 }
             }
-            // Lopsided counts double at Realistic too: a real-scale crossing shows its balance (or lack of it) from far off.
-            metrics[(int)Term.Looks] = Looks(layout, site) + Lopsided(site, design) * (1f + real);
+            // Lopsided counts more at Realistic too: a real-scale crossing shows its balance (or lack of it) from far off.
+            metrics[(int)Term.Looks] = Looks(layout, site) + Lopsided(site, design) * (1f + 1.5f * real);
             if (real > 0f)
                 foreach (var strand in layout.Strands)
                 {

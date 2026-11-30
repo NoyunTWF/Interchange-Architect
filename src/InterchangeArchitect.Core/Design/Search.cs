@@ -168,7 +168,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     int loops = result.Design.Movements.Count(movement => movement.Form == RampForm.Loop);
                     if (!result.Design.Collectors || loops == 0 || loops == 4) continue;
-                    if (tried++ >= 6) break;
+                    if (tried++ >= 12) break;
                     var built = Materialise(site, result, plan.Movements);
                     if (Rules.Check(request, built).Count > 0) continue;
                     best.Alternatives.Add(built);
