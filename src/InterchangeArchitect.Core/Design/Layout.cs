@@ -77,6 +77,9 @@ namespace InterchangeArchitect.Core.Design
         public float[] Stations, Heights, Original;
         public bool[] Bridge;
 
+        // Shared approaches have a one-lane nose and can carry the full city road at the other end.
+        public bool WidthFollowsLanes;
+        public float WidthAt(float station) => WidthFollowsLanes ? Standards.OneWayWidth(LanesAt(station)) : Width;
         public float HalfWidth => Width * 0.5f;
 
         public int LanesAt(float station)
@@ -235,6 +238,7 @@ namespace InterchangeArchitect.Core.Design
         private const float StationStep = 12f;
 
         public readonly Site Site;
+        public float ExtraDeckGap;
         public readonly Standards Standards;
         public readonly List<LayoutNode> Nodes = new List<LayoutNode>();
         public readonly List<Strand> Strands = new List<Strand>();

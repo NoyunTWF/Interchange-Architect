@@ -131,9 +131,27 @@ namespace InterchangeArchitect.Core.Design
         private readonly float flatGround;
         public readonly float2 BoundaryMinimum, BoundaryMaximum;
 
-        public Site(PlanRequest request)
+        internal readonly bool DivideWideArterials;
+
+        internal static bool HasWideApproaches(PlanRequest request)
+        {
+            if (request?.Ends == null || request.Ends.Length < 4 || request.Ends.Length > 16) return false;
+            int lanes = 0, highways = 0, twoWay = 0;
+            foreach (var end in request.Ends)
+            {
+                if (end == null || Modes.FamilyOf(Modes.Of(end)) != Family.Motor) return false;
+                lanes += end.LanesIn + end.LanesOut;
+                if (!end.OneWay) twoWay++;
+                if (end.Highway && end.OneWay) highways++;
+            }
+            int roads = twoWay + (request.Ends.Length - twoWay + 1) / 2;
+            return roads >= 4 && roads <= 8 && lanes >= 30 && highways >= 6;
+        }
+
+        public Site(PlanRequest request, bool considerArterials = false)
         {
             Request = request;
+            DivideWideArterials = considerArterials && HasWideApproaches(request);
             Tight = request.Tight;
             FrameChoice = request.Frame;
             Mirrored = request.LeftHandTraffic;
@@ -267,7 +285,11 @@ namespace InterchangeArchitect.Core.Design
         private void AddTwoWay(int index)
         {
             var end = Request.Ends[index];
-            var leg = new Leg { In = Carriage(index, true), Out = Carriage(index, false), TwoWay = true, Highway = end.Highway, Class = Modes.Of(end) };
+            // A wide arterial can become divided at the city end of a large interchange. Its original prefab and
+            // node stay on the request so the split meets the street the player actually drew.
+            var roadClass = Modes.Of(end);
+            bool divided = DivideWideArterials && roadClass == LegClass.Arterial && math.min(end.LanesIn, end.LanesOut) >= 2;
+            var leg = new Leg { In = Carriage(index, true), Out = Carriage(index, false), TwoWay = true, Highway = end.Highway || divided, Class = divided ? LegClass.Highway : roadClass };
             leg.Mouth = leg.In.Node;
             leg.Heading = leg.In.Heading;
             // Each half is as wide as a one-way road of its lanes (the game's two-way highway is as wide as its one-way of all its lanes).

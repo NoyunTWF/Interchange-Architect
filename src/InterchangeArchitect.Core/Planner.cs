@@ -408,6 +408,9 @@ namespace InterchangeArchitect.Core
                 if (rebuilt != null) plan = Keep(plan, rebuilt);
                 if (Shortfall(plan) > 0) plan = Keep(plan, Tight(PlanAt(request.At(0f, true), cancel), request.Size));
                 if (Shortfall(plan) > 0 && back != null) plan = Keep(plan, Tight(PlanAt(back.At(0f, true), cancel), request.Size));
+                // A broad fan can run out of merge space at either extreme. Keep the same ends and try intermediate ramp lengths.
+                if (Shortfall(plan) > 0 && request.Size >= 0.5f && Design.Site.HasWideApproaches(request))
+                    plan = Keep(plan, PlanAt(request.At(request.Size * 0.5f, false), cancel));
                 // Nothing fits even rebuilt: say why, measured to where the roads could start.
                 if (!plan.Buildable && rebuilt != null) plan = rebuilt;
             }
@@ -436,7 +439,8 @@ namespace InterchangeArchitect.Core
             // Highways that cross with no interchange between them serve nobody who wants to change highway.
             bool none = plan.Metrics.TryGetValue("interchange", out float joined) && joined == 0f && plan.Messages.Exists(m => m.StartsWith("The highways cross without", System.StringComparison.Ordinal));
             // A ring for highway traffic is the last resort: it weighs more than a few ways left out.
-            return 10 * plan.Unconnected.Count + (ring ? 50 : 0) + (none ? 100 : 0) + 2 * plan.LeftOut.Count;
+            int missing = plan.Metrics.TryGetValue("unserved movements", out float movements) ? (int)movements : plan.LeftOut.Count;
+            return 10 * plan.Unconnected.Count + (ring ? 50 : 0) + (none ? 100 : 0) + 2 * missing;
         }
 
         /// <summary>
