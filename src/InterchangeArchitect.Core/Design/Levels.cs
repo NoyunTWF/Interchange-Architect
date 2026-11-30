@@ -6,11 +6,12 @@ using Unity.Mathematics;
 namespace InterchangeArchitect.Core.Design
 {
     /// <summary>
-    /// How a track or path gets under a road: the road lifts over it (Lift); it drops into a cutting the road bridges (Cut);
-    /// or it drops into a tunnel deep enough to leave the road and its ground as they are (Tunnel: a track under a highway, a
-    /// path under any road on the ground; cuttings elsewhere, and for a road that can't reach a tunnel's depth).
+    /// How a track or path gets under a road: the road lifts over it (Lift); or it drops under the road (Tunnel): a path into an
+    /// underpass deep enough to leave the road and its ground as they are (or a cutting where the ground is shaped), a track
+    /// under a highway as deep as its grade allows, in a tunnel where it gets deep enough and elsewhere in a cutting the road
+    /// bridges, lifting by what the cutting falls short of the clearance.
     /// </summary>
-    internal enum UnderMode { Lift, Cut, Tunnel }
+    internal enum UnderMode { Lift, Tunnel }
 
     /// <summary>Two roads crossing in plan: where along each, how squarely, and which goes over.</summary>
     internal sealed class Crossing
@@ -57,6 +58,12 @@ namespace InterchangeArchitect.Core.Design
             var under = layout.Strands[Under].Class;
             return Modes.FamilyOf(under) == Family.Walk || (Modes.FamilyOf(under) == Family.Rail && layout.Strands[Over].Class == LegClass.Highway);
         }
+
+        /// <summary>
+        /// A dip where a track doesn't reach a tunnel's depth: it lies in a cutting, and the road over it bridges it, lifting by what
+        /// the cutting falls short of the clearance (as a line and a road share a crossing on a hillside).
+        /// </summary>
+        public bool Shares(Layout layout) => Dips(layout) && Modes.FamilyOf(layout.Strands[Under].Class) == Family.Rail && !Levels.InTunnel(layout, this);
     }
 
     /// <summary>
@@ -345,14 +352,17 @@ namespace InterchangeArchitect.Core.Design
             for (int round = 0; round < 8; round++)
             {
                 float moved = 0f;
-                // Main lines, trunks and the crossroad own the nodes ramps hang off, so they go first.
-                for (int pass = 0; pass < 2; pass++)
+                // Main lines, trunks and the crossroad own the nodes ramps hang off, so they go first. Dropping under them, the
+                // tracks go before them, as deep as their grades allow, so a road over one lifts only by what its cutting falls
+                // short (solved first, the road would lift over a line still on the ground, and the line stay there).
+                for (int pass = 0; pass < 3; pass++)
                     foreach (var strand in strands)
                     {
                         // A collector road hangs off its main line and carries ramps itself: it is solved with the main lines (it was
                         // made after them, so after them in the list), before the ramps.
                         bool owner = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Crossroad || strand.Role == Role.Split || strand.Role == Role.Collector;
-                        if (owner != (pass == 0)) continue;
+                        bool dips = layout.Under == UnderMode.Tunnel && Modes.FamilyOf(strand.Class) == Family.Rail;
+                        if ((dips ? 0 : owner ? 1 : 2) != pass) continue;
                         if (!Profile(layout, strand, crossings, polished != null && polished.Contains(strand.Id), out float change)) { failure = "a road can't climb or drop to where it has to be within its grade"; return false; }
                         moved = math.max(moved, change);
                     }
@@ -405,8 +415,10 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>How high a road must be over a crossing: 8 m deck to deck over the road below (GAME-FACTS 2).</summary>
         public static float Required(Layout layout, Crossing crossing)
         {
-            // The road below drops instead (DipBound): this one keeps its height.
-            if (crossing.Dips(layout)) return float.MinValue;
+            // The road below drops instead (DipBound): this one keeps its height; over a track's cutting it lifts by as much as
+            // the cutting falls short (the gap and the dip's margin over the track's highest point beneath).
+            bool dips = crossing.Dips(layout);
+            if (dips && !crossing.Shares(layout)) return float.MinValue;
             var over = layout.Strands[crossing.Over];
             if (crossing.Fixed != null)
                 return crossing.FixedHeight + Modes.Gap(over.Class, crossing.Fixed.Kind == ObstacleKind.Rail ? LegClass.Train : LegClass.Local) + PlanningMargin;
@@ -417,7 +429,8 @@ namespace InterchangeArchitect.Core.Design
             for (float offset = -reach; offset <= reach; offset += 2f)
                 highest = math.max(highest, HeightAt(under, crossing.UnderStation + offset));
             // A roundabout's deck curves and breaks at its junctions, often next to the span: twice the margin.
-            return math.max(highest, HeightAt(under, crossing.UnderStation + reach)) + Modes.Gap(over.Class, under.Class) + (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin;
+            return math.max(highest, HeightAt(under, crossing.UnderStation + reach)) + Modes.Gap(over.Class, under.Class)
+                + (dips ? DipMargin : (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin);
         }
 
         /// <summary>
@@ -479,8 +492,8 @@ namespace InterchangeArchitect.Core.Design
             }
             if (Try(true, out change)) return true;
             // A path whose underpass is too deep to reach within its grade drops into a cutting instead (only where the ground is
-            // shaped: the game's own cutting under a road on the ground is refused). A track's cuttings are a mode of their own
-            // (Network), tried only when no tunnel fits: a road bridging a wide cutting can't have a node over it.
+            // shaped: the game's own cutting under a road on the ground is refused). A track that can't reach a tunnel's depth
+            // lies in a cutting the road bridges (Crossing.Shares).
             return layout.Under == UnderMode.Tunnel && Modes.FamilyOf(strand.Class) == Family.Walk && layout.Site.Request.ShapeGround
                 && Try(false, out change);
         }
@@ -524,24 +537,38 @@ namespace InterchangeArchitect.Core.Design
                     if (downClear && stations[k] > lastTo) lower[k] = math.max(lower[k], math.min(endHeight, lastRequired));
                 }
             }
-            // A track or path passing under a road drops below it: a ceiling under the road, a cone up from it either way.
+            // A track or path passing under a road drops below it: a ceiling under the road, a cone up from it either way. A
+            // track's ceiling gives way where the grade from its ends can't reach it: it goes as deep as it can and the road over
+            // its cutting lifts the rest (Crossing.Shares), as a line and a road share a crossing on a hillside.
+            float[] dip = null;
+            if (layout.Under == UnderMode.Tunnel && Modes.FamilyOf(strand.Class) == Family.Rail)
+            {
+                dip = new float[count];
+                for (int k = 0; k < count; k++) dip[k] = float.MaxValue;
+            }
             foreach (var crossing in crossings)
             {
                 if (crossing.Under != strand.Id || !crossing.Dips(layout)) continue;
                 float ceiling = DipBound(layout, crossing, tunnels, out float from, out float to);
                 for (int k = 0; k < count; k++)
-                    if (stations[k] >= from - Layout.Step && stations[k] <= to + Layout.Step) upper[k] = math.min(upper[k], ceiling);
+                    if (stations[k] >= from - Layout.Step && stations[k] <= to + Layout.Step)
+                    {
+                        if (dip != null) dip[k] = math.min(dip[k], ceiling);
+                        else upper[k] = math.min(upper[k], ceiling);
+                    }
             }
             // Cones: no bound may need a climb steeper than the grade.
             for (int k = 1; k < count; k++)
             {
                 lower[k] = math.max(lower[k], lower[k - 1] - grade * (stations[k] - stations[k - 1]));
                 upper[k] = math.min(upper[k], upper[k - 1] + grade * (stations[k] - stations[k - 1]));
+                if (dip != null) dip[k] = math.min(dip[k], dip[k - 1] + grade * (stations[k] - stations[k - 1]));
             }
             for (int k = count - 2; k >= 0; k--)
             {
                 lower[k] = math.max(lower[k], lower[k + 1] - grade * (stations[k + 1] - stations[k]));
                 upper[k] = math.min(upper[k], upper[k + 1] + grade * (stations[k + 1] - stations[k]));
+                if (dip != null) dip[k] = math.min(dip[k], dip[k + 1] + grade * (stations[k + 1] - stations[k]));
             }
             float start = NodeHeight(layout, strand.StartNode, strand.Id, out bool pinnedStart);
             float end = NodeHeight(layout, strand.EndNode, strand.Id, out bool pinnedEnd);
@@ -600,6 +627,7 @@ namespace InterchangeArchitect.Core.Design
                     lower[k] = math.max(lower[k], pin - grade * past);
                     upper[k] = math.min(upper[k], pin + grade * past);
                 }
+                if (dip != null) upper[k] = math.min(upper[k], math.max(dip[k], lower[k]));
                 if (lower[k] > upper[k] + 0.05f)
                 {
                     FailedStrand = strand.Id;
@@ -973,10 +1001,10 @@ namespace InterchangeArchitect.Core.Design
             var stretches = new List<(float From, float To, float Required)>();
             foreach (var crossing in crossings)
             {
-                // A crossing whose road below drops under this one asks no height of it, so it neither lifts this road nor carries
-                // another crossing's height along to its nodes, nor stretches its bridge's piece; its pillars are still kept off
-                // the road below (NoCutZones) and a cutting's bridge is marked rim to rim (MarkBridges).
-                if (crossing.Over != strand.Id || crossing.Dips(layout)) continue;
+                // A crossing whose road below drops into a tunnel under this one asks no height of it, so it neither lifts this road
+                // nor carries another crossing's height along to its nodes, nor stretches its bridge's piece; its pillars are still
+                // kept off the road below (NoCutZones). Over a cutting it asks for what the cutting falls short by, if anything.
+                if (crossing.Over != strand.Id || (crossing.Dips(layout) && !crossing.Shares(layout))) continue;
                 float half = crossing.Span(strand, UnderHalfWidth(layout, crossing));
                 stretches.Add((crossing.OverStation - half, crossing.OverStation + half, heights ? Required(layout, crossing) : 0f));
             }

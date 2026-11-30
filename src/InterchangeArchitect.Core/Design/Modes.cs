@@ -112,10 +112,8 @@ namespace InterchangeArchitect.Core.Design
         {
             switch (kind)
             {
-                // A railway's steepest is about 4 %; on land steeper than that along its line it may go to 6 % (some mountain
-                // lines do) rather than be left out. The game allows 20 %.
-                case LegClass.Train: return 0.06f;
-                case LegClass.Subway: return 0.06f;
+                case LegClass.Train: return 0.04f;
+                case LegClass.Subway: return 0.05f;
                 case LegClass.Tram: return 0.09f;
                 // 0.95 of the path's 0.20, as Footbridge Builder builds them.
                 case LegClass.Path: case LegClass.BikePath: return 0.19f;
