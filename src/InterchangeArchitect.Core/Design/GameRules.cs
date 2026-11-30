@@ -208,10 +208,9 @@ namespace InterchangeArchitect.Core.Design
                     // The first edge the game makes from this end: up to the piece's far end or its split.
                     float length = track.Stations[track.Stations.Length - 1];
                     float first = start ? track.Cuts[1] : length - track.Cuts[track.Cuts.Length - 2];
-                    var line = Line(pieces, tracks, i, start);
                     at[start ? piece.StartJoint : piece.EndJoint].Add(new Member
                     {
-                        Piece = i, Start = start, Away = Away(piece, start), Width = Rules.Width(piece), Line = line, FirstEdge = first,
+                        Piece = i, Start = start, Away = Away(piece, start), Width = Rules.Width(piece), FirstEdge = first,
                         RaisedEnd = start ? piece.EndElevation : piece.StartElevation, Highway = Highway(piece),
                     });
                 }
@@ -259,9 +258,12 @@ namespace InterchangeArchitect.Core.Design
                         var y = members[b];
                         float apart = Degrees(x.Away, y.Away);
                         if (apart >= PartingDegrees) continue;
+                        // Only narrow branches need their centre lines followed beyond this piece.
+                        var lineX = x.Line ?? Line(pieces, tracks, x.Piece, x.Start);
+                        var lineY = y.Line ?? Line(pieces, tracks, y.Piece, y.Start);
                         float clear = (x.Width + y.Width) * 0.5f;
-                        float partX = Parting(x.Line, y.Line, clear), partY = Parting(y.Line, x.Line, clear);
-                        float2 headingX = Heading(x.Line, partX), headingY = Heading(y.Line, partY);
+                        float partX = Parting(lineX, lineY, clear), partY = Parting(lineY, lineX, clear);
+                        float2 headingX = Heading(lineX, partX), headingY = Heading(lineY, partY);
                         float later = Degrees(headingX, headingY);
                         // Curving away only helps when the other road carries a third one straight on (every built 5° ramp did),
                         // or between highways alone: a two-way highway parting into its halves 10° apart built, a street parting so

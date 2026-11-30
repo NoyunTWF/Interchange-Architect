@@ -54,7 +54,14 @@ namespace InterchangeArchitect.Core.Design
             float reach = 40f + Standards.FillLimit / Standards.BankGrade * 2f;
             var field = new Ground(minimum - reach, maximum + reach);
             int count = field.Original.Length;
-            for (int index = 0; index < count; index++) field.Original[index] = layout.Site.Ground(field.Position(index));
+            float highest = float.MinValue, lowest = float.MaxValue;
+            for (int index = 0; index < count; index++)
+            {
+                float height = layout.Site.Ground(field.Position(index));
+                field.Original[index] = height;
+                highest = math.max(highest, height);
+                lowest = math.min(lowest, height);
+            }
 
             // Corridors: the nearest graded road sample holds each node within its corridor.
             var nearest = new float[count];
@@ -83,19 +90,20 @@ namespace InterchangeArchitect.Core.Design
             float grade = Standards.BankGrade / 1.082f;
             float straight = grade * field.Cell, diagonal = straight * 1.41421356f;
             var upper = new float[count];
-            var lower = new float[count];
+            var invertedLower = new float[count];
             for (int index = 0; index < count; index++)
             {
                 bool isHeld = !float.IsNaN(held[index]);
-                upper[index] = isHeld ? held[index] : float.MaxValue;
-                lower[index] = isHeld ? held[index] : float.MinValue;
+                upper[index] = isHeld ? math.min(held[index], highest) : highest;
+                invertedLower[index] = isHeld ? math.min(-held[index], -lowest) : -lowest;
             }
-            Spread(upper, field.Columns, field.Rows, straight, diagonal, true);
-            Spread(lower, field.Columns, field.Rows, straight, diagonal, false);
+            Spread(upper, field.Columns, field.Rows, straight, diagonal, highest);
+            Spread(invertedLower, field.Columns, field.Rows, straight, diagonal, -lowest);
             float area = field.Cell * field.Cell;
             for (int index = 0; index < count; index++)
             {
-                float planned = !float.IsNaN(held[index]) ? held[index] : math.clamp(field.Original[index], lower[index], math.max(lower[index], upper[index]));
+                float lower = -invertedLower[index];
+                float planned = !float.IsNaN(held[index]) ? held[index] : math.clamp(field.Original[index], lower, math.max(lower, upper[index]));
                 field.Height[index] = planned;
                 float change = planned - field.Original[index];
                 if (change > 0f) field.Fill += change * area; else field.Cut -= change * area;
@@ -103,41 +111,34 @@ namespace InterchangeArchitect.Core.Design
             return field;
         }
 
-        /// <summary>Chamfer passes forward and back (twice), growing the cones from every held node.</summary>
-        private static void Spread(float[] values, int columns, int rows, float straight, float diagonal, bool upper)
+        /// <summary>A cone above the highest terrain cannot cut it, even farther uphill in the cone. Negating heights gives
+        /// the same limit for fill. Propagate only cones that can still change the terrain, in the same four grid passes.</summary>
+        private static void Spread(float[] values, int columns, int rows, float straight, float diagonal, float ceiling)
         {
-            float Pick(float current, float candidate) => upper ? math.min(current, candidate) : math.max(current, candidate);
-            float Step(float value, float step) => upper ? (value == float.MaxValue ? value : value + step) : (value == float.MinValue ? value : value - step);
-            for (int round = 0; round < 2; round++)
+            for (int pass = 0; pass < 4; pass++)
             {
-                for (int row = 0; row < rows; row++)
-                    for (int column = 0; column < columns; column++)
+                int direction = pass % 2 == 0 ? 1 : -1;
+                int firstColumn = direction > 0 ? 0 : columns - 1;
+                int firstRow = direction > 0 ? 0 : rows - 1;
+                for (int row = firstRow; row >= 0 && row < rows; row += direction)
+                {
+                    int nextRow = row + direction;
+                    for (int column = firstColumn; column >= 0 && column < columns; column += direction)
                     {
                         int index = row * columns + column;
-                        float best = values[index];
-                        if (column > 0) best = Pick(best, Step(values[index - 1], straight));
-                        if (row > 0)
-                        {
-                            best = Pick(best, Step(values[index - columns], straight));
-                            if (column > 0) best = Pick(best, Step(values[index - columns - 1], diagonal));
-                            if (column < columns - 1) best = Pick(best, Step(values[index - columns + 1], diagonal));
-                        }
-                        values[index] = best;
+                        float beside = values[index] + straight;
+                        if (beside >= ceiling) continue;
+                        int nextColumn = column + direction;
+                        if (nextColumn >= 0 && nextColumn < columns && beside < values[index + direction])
+                            values[index + direction] = beside;
+                        if (nextRow < 0 || nextRow >= rows) continue;
+                        int across = nextRow * columns + column;
+                        if (beside < values[across]) values[across] = beside;
+                        float corner = values[index] + diagonal;
+                        if (column > 0 && corner < values[across - 1]) values[across - 1] = corner;
+                        if (column + 1 < columns && corner < values[across + 1]) values[across + 1] = corner;
                     }
-                for (int row = rows - 1; row >= 0; row--)
-                    for (int column = columns - 1; column >= 0; column--)
-                    {
-                        int index = row * columns + column;
-                        float best = values[index];
-                        if (column < columns - 1) best = Pick(best, Step(values[index + 1], straight));
-                        if (row < rows - 1)
-                        {
-                            best = Pick(best, Step(values[index + columns], straight));
-                            if (column < columns - 1) best = Pick(best, Step(values[index + columns + 1], diagonal));
-                            if (column > 0) best = Pick(best, Step(values[index + columns - 1], diagonal));
-                        }
-                        values[index] = best;
-                    }
+                }
             }
         }
 

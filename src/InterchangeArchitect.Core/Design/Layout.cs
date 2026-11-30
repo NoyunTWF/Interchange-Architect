@@ -235,6 +235,7 @@ namespace InterchangeArchitect.Core.Design
         private const float StationStep = 12f;
 
         public readonly Site Site;
+        public bool SpaceStreetPillars;
         public readonly Standards Standards;
         public readonly List<LayoutNode> Nodes = new List<LayoutNode>();
         public readonly List<Strand> Strands = new List<Strand>();
@@ -1016,6 +1017,7 @@ namespace InterchangeArchitect.Core.Design
         public string Clear(Path path, float halfWidth, int startNode, int startHost, float startLead, int endNode, int endHost, float endLead, out int crossings,
             float climbStart = 0f, float climbEnd = 0f)
         {
+            Site.Request.LargeSearch?.Cancellation.ThrowIfCancellationRequested();
             crossings = 0;
             rampCrossings = 0;
             loopCrossings = 0;
