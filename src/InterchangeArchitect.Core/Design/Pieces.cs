@@ -284,7 +284,7 @@ namespace InterchangeArchitect.Core.Design
                     if (below > strand.Heights[k] - 2f) continue;
                     // As the rule measures it (Rules: the lower deck's width, the upper deck's beam), a little wider.
                     float lowerHalf = 0.5f * lower.WidthAt(math.lerp(lower.Stations[segment], lower.Stations[segment + 1], fraction)) + (elevationOf(lower, segment) > 0.75f ? 0.5f : 0f);
-                    if (distance >= GameShapes.PillarNeed(lowerHalf, strand.WidthAt(strand.Stations[k]) + 1f, heading, b - a) + 0.3f) continue;
+                    if (distance >= GameShapes.PillarNeed(lowerHalf, strand.WidthAt(strand.Stations[k]) + 1f, heading, b - a) + 0.3f + layout.PillarMargin) continue;
                     added.Add((strand.Stations[k] - Layout.Step * 0.55f, strand.Stations[k] + Layout.Step * 0.55f));
                     break;
                 }

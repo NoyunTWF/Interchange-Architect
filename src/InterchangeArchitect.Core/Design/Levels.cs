@@ -12,6 +12,8 @@ namespace InterchangeArchitect.Core.Design
         public float StationA, StationB;
         public float Sine;
         public int Decision = -1;
+        /// <summary>The upper deck of an approach braid whose fork and merge are built at different heights.</summary>
+        public bool? DesignedOrder;
 
         /// <summary>An existing road the plan may only pass over.</summary>
         public SiteObstacle Fixed;
@@ -148,7 +150,7 @@ namespace InterchangeArchitect.Core.Design
             var decisions = new Dictionary<long, int>();
             foreach (var crossing in crossings)
             {
-                if (crossing.Fixed != null || Settled(strands[crossing.A], strands[crossing.B], out _)) continue;
+                if (crossing.Fixed != null || crossing.DesignedOrder.HasValue || Settled(strands[crossing.A], strands[crossing.B], out _)) continue;
                 int p = strands[crossing.A].Corridor, q = strands[crossing.B].Corridor;
                 long key = ((long)math.min(p, q) << 32) | (uint)math.max(p, q);
                 if (!decisions.TryGetValue(key, out int decision)) decisions[key] = decision = decisions.Count;
@@ -292,6 +294,7 @@ namespace InterchangeArchitect.Core.Design
             foreach (var crossing in crossings)
             {
                 if (crossing.Fixed != null) continue;
+                if (crossing.DesignedOrder.HasValue) { crossing.AOver = crossing.DesignedOrder.Value; continue; }
                 if (Settled(layout.Strands[crossing.A], layout.Strands[crossing.B], out bool aOver)) { crossing.AOver = aOver; continue; }
                 int p = layout.Strands[crossing.A].Corridor, q = layout.Strands[crossing.B].Corridor;
                 bool flip = choice[crossing.Decision];
@@ -458,8 +461,17 @@ namespace InterchangeArchitect.Core.Design
                     if (!starts && !ends) continue;
                     foreach (var (from, to, required) in HeldStretches(layout, other, crossings, true))
                     {
-                        if (!(starts && from <= 0.01f) && !(ends && to >= other.Path.Length - 0.01f)) continue;
-                        for (int k = 0; k < count; k++) lower[k] = math.max(lower[k], required - grade * math.abs(stations[k] - attachment.Station));
+                        float atNode = required;
+                        if (!(starts && from <= 0.01f) && !(ends && to >= other.Path.Length - 0.01f))
+                        {
+                            // The collector can start climbing before the flyover leaves. Keep enough height at the nose
+                            // for the crossing to fit at the ramp's grade after the two roads have parted.
+                            if (!layout.GradeCollectorApproaches) continue;
+                            float run = starts ? from - other.LeadStart : float.MaxValue;
+                            if (ends) run = math.min(run, other.Path.Length - to - other.LeadEnd);
+                            atNode -= other.Grade * math.max(0f, run - Layout.Step);
+                        }
+                        for (int k = 0; k < count; k++) lower[k] = math.max(lower[k], atNode - grade * math.abs(stations[k] - attachment.Station));
                     }
                 }
             // A junction another road hosts holds this one at its height there, the grade either way.
@@ -708,7 +720,7 @@ namespace InterchangeArchitect.Core.Design
             float length = strand.Path.Length;
             // Past a lead's end by the road's own node offset too: the node there takes that much road with it, and the two
             // roads must have parted before it (GameShapes).
-            float offset = pieces ? GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 1f : 0f;
+            float offset = pieces || layout.GradeCollectorApproaches ? GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 1f : 0f;
             foreach (var other in layout.Strands)
             {
                 var start = layout.Nodes[other.StartNode];

@@ -171,6 +171,21 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var leg in site.Legs) Unconnected(site, plan, leg, "nothing else in the area to join");
                 return;
             }
+            if (HasCollectorApproaches(site))
+            {
+                var stack = TryCollectorStack(site, cancel, out int triedStacks, out int passedStacks);
+                plan.DesignsTried = triedStacks;
+                plan.DesignsPassed = passedStacks;
+                if (stack != null) UseNetwork(site, plan, stack, ends, site.Legs.Count, null);
+                else
+                {
+                    plan.Movements.Clear();
+                    plan.SummaryLine = ends + ": no collector stack fits at this size.";
+                    plan.Messages.Add("The collectors and their flyovers need more room to separate before the crossing.");
+                    foreach (var leg in site.Legs) Unconnected(site, plan, leg, "its fan does not fit at this spacing");
+                }
+                return;
+            }
             var weights = Weights.For(request.Priority);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             // The grammar's interchange when it can take every road leg (its designs are the best for up to four highways);
@@ -284,6 +299,11 @@ namespace InterchangeArchitect.Core.Design
                 plan.Unconnected.AddRange(best.Unconnected);
                 return;
             }
+            UseNetwork(site, plan, best, ends, highways, coreFailure);
+        }
+
+        private static void UseNetwork(Site site, InterchangePlan plan, InterchangePlan best, string ends, int highways, string coreFailure)
+        {
             plan.Pieces.AddRange(best.Pieces);
             plan.Joints.AddRange(best.Joints);
             plan.Movements.Clear();
@@ -646,6 +666,12 @@ namespace InterchangeArchitect.Core.Design
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 attempt.Layout.ExtraDeckGap = openBanks ? 1.5f : 0f;
                 attempt.Crossings = Levels.Find(attempt.Layout);
+                if (site.DirectionalFans && site.Legs.Count == 8 &&
+                    (ShallowFanCrossing(attempt.Layout, attempt.Crossings) || CutsAcrossQuadrant(attempt.Layout, site)))
+                {
+                    why = "the ramps would cross at a shallow angle or cut straight across an approach";
+                    return null;
+                }
                 string levels = null;
                 int steeper = 0;
                 for (; steeper < 3; steeper++)

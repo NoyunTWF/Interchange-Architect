@@ -66,7 +66,7 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
-        public static float[] Measure(Layout layout, List<Crossing> crossings, Design design)
+        public static float[] Measure(Layout layout, List<Crossing> crossings, Design design, List<Leg> approaches = null)
         {
             var site = layout.Site;
             var standards = layout.Standards;
@@ -130,8 +130,9 @@ namespace InterchangeArchitect.Core.Design
             // Travel: how much longer than the straight line between the ends each movement drives.
             float detour = 0f;
             int movements = 0;
-            foreach (var source in site.Legs)
-                foreach (var destination in site.Legs)
+            var ends = approaches ?? site.Legs;
+            foreach (var source in ends)
+                foreach (var destination in ends)
             {
                 if (source == destination) continue;
                 int from = layout.EndNode(source.In), to = layout.EndNode(destination.Out);
