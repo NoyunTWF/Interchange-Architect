@@ -30,17 +30,47 @@ namespace InterchangeArchitect.Core.Design
             public float Score;
             public string Failure;
             public uint Tie;
+
+            /// <summary>Turns the design leaves out (design movement indices) and why.</summary>
+            public List<(int Movement, string Reason)> LeftOut = new List<(int, string)>();
+
+            /// <summary>The design built in full and the rules it breaks, kept once something needed them (<see cref="Checked"/>).</summary>
+            public InterchangePlan Built;
+            public List<string> Broken;
         }
+
+        /// <summary>A solved design built in full and checked against every rule, once: the picker and the choice share it.</summary>
+        internal static InterchangePlan Checked(Site site, PlanRequest request, Result result, List<Movement> movements, out List<string> broken)
+        {
+            if (result.Built == null)
+            {
+                var built = Materialise(site, result, movements);
+                result.Broken = Rules.Check(request, built);
+                result.Built = built;
+            }
+            broken = result.Broken;
+            return result.Built;
+        }
+
+        /// <summary>What a left-out turn costs in the score: a design that serves every turn always wins.</summary>
+        private const float LeftOutCost = 500f;
 
         public static void Run(PlanRequest request, InterchangePlan plan, CancellationToken cancel)
         {
             var site = new Site(request);
             site.ReadLegs();
-            if (Network.Needed(request, site)) { Network.Run(request, plan, cancel); return; }
+            bool picking = Picker.Picking(request);
+            if (Network.Needed(request, site))
+            {
+                Picker.Record(site, request, plan, null, null);
+                if (picking) Picker.Refuse(plan, request); else Network.Run(request, plan, cancel);
+                return;
+            }
             plan.Messages.AddRange(site.Messages);
             plan.Movements.Clear();
             plan.Movements.AddRange(Served(site));
             string ends = Planner.Count(request.Ends.Length, "open road end");
+            if (site.Kind == SiteKind.None || site.Kind == SiteKind.Unsupported) Picker.Record(site, request, plan, null, null);
             switch (site.Kind)
             {
                 case SiteKind.None:
@@ -52,17 +82,92 @@ namespace InterchangeArchitect.Core.Design
                     plan.Messages.Add("This version joins three highways, two highways crossing, or a highway crossing a two-way road. Draw the area over those ends.");
                     return;
             }
+            // A pick this kind of site can't take is settled on the first try: the tight and rebuilt tries needn't search again.
+            if (picking && Picker.Settled(request)) { Picker.Fail(site, request, plan, ends, null, new List<string>()); return; }
             var results = Evaluate(site, cancel);
             plan.DesignsTried = results.Count;
             var solved = new List<Result>();
             foreach (var result in results) if (result.Failure == null) solved.Add(result);
             solved.Sort(Compare);
             plan.DesignsPassed = solved.Count;
-
-            // The best that passes every rule; then the next ones, each a different kind where there are enough kinds (Next
-            // design should show something new), filled up with the next best of any kind.
-            InterchangePlan best = null;
+            // The design picker: what fits here, then only the picked family's or recipe's designs from here on.
+            Picker.Record(site, request, plan, results, solved, cancel);
+            if (picking) solved = Picker.Picked(request, solved);
             var refused = new List<string>();
+            var best = Choose(site, request, plan, solved, refused, cancel);
+            // Nothing serves every turn within the rules: on the tight try, the designs again, each allowed to leave out a turn
+            // (then two) whose ramp can't fit.
+            for (int leaveOut = 1; leaveOut <= 2 && best == null && site.Tight && !picking && (site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4); leaveOut++)
+            {
+                site.MayLeaveOut = leaveOut;
+                site.FourLegs = null;
+                // The shapes real ones have (opposite left turns alike: stack, turbine, cloverleaf and their halves): a tenth of the designs.
+                var partial = Evaluate(site, cancel, site.Kind == SiteKind.System4 ? Network.Symmetric : (Predicate<Design>)null);
+                plan.DesignsTried += partial.Count;
+                var partialSolved = new List<Result>();
+                foreach (var result in partial) if (result.Failure == null && result.LeftOut.Count > 0) partialSolved.Add(result);
+                partialSolved.Sort(Compare);
+                best = Choose(site, request, plan, partialSolved, refused, cancel);
+                if (best != null) { solved = partialSolved; plan.DesignsPassed += partialSolved.Count; }
+                else if (partialSolved.Count == 0) results = partial;
+            }
+
+            if (best == null && site.Tight && !picking)
+            {
+                // None of the one-interchange designs fits all the legs at once, even on the tight try: the network's builder
+                // tries smaller cores with the other legs joined by ramps of their own before anything is given up.
+                var network = new InterchangePlan();
+                network.Movements.AddRange(plan.Movements);
+                Network.Run(request, network, cancel);
+                // Only when it joins the highways: highways crossing with no way between them help nobody.
+                int highwayLegs = 0;
+                foreach (var leg in site.Legs) if (leg.Highway) highwayLegs++;
+                bool joins = highwayLegs < 3 || (network.Metrics.TryGetValue("interchange", out float joined) && joined > 0f);
+                if (network.Buildable && joins)
+                {
+                    plan.Movements.Clear();
+                    Copy(network, plan);
+                    plan.Movements.AddRange(network.Movements);
+                    plan.Messages.AddRange(network.Messages);
+                    plan.Unconnected.AddRange(network.Unconnected);
+                    plan.LeftOut.AddRange(network.LeftOut);
+                    plan.Reason = network.Reason;
+                    plan.SummaryLine = network.SummaryLine;
+                    plan.DesignsTried = results.Count + network.DesignsTried;
+                    plan.DesignsPassed = network.DesignsPassed;
+                    return;
+                }
+            }
+            if (best == null && picking) { Picker.Fail(site, request, plan, ends, Short(site), refused); return; }
+            if (best == null)
+            {
+                plan.SummaryLine = ends + ": no design fits.";
+                plan.Messages.Add(Short(site) ?? Explain(results, refused));
+                return;
+            }
+            Copy(best, plan);
+            plan.Movements.Clear();
+            plan.Movements.AddRange(best.Movements);
+            plan.LeftOut.AddRange(best.LeftOut);
+            plan.Messages.AddRange(best.Messages);
+            plan.Reason = Reason(site, best, solved, request.Priority);
+            plan.SummaryLine = Summary(ends, plan);
+            // Next design shows an alternative's own text, so each carries the site's messages and its own summary.
+            foreach (var alternative in plan.Alternatives)
+            {
+                alternative.Reason = Reason(site, alternative, solved, request.Priority);
+                alternative.SummaryLine = Summary(ends, alternative);
+                alternative.Messages.InsertRange(0, site.Messages);
+            }
+        }
+
+        /// <summary>
+        /// The best design that passes every rule built in full; then the next ones, each a different kind where there are
+        /// enough kinds (Next design should show something new), filled up with the next best of any kind.
+        /// </summary>
+        private static InterchangePlan Choose(Site site, PlanRequest request, InterchangePlan plan, List<Result> solved, List<string> refused, CancellationToken cancel)
+        {
+            InterchangePlan best = null;
             var spare = new List<InterchangePlan>();
             var labels = new HashSet<string>();
             int looked = 0;
@@ -73,8 +178,7 @@ namespace InterchangeArchitect.Core.Design
                 if (best != null && (best.Alternatives.Count >= Alternatives || looked >= 12)) break;
                 string label = Label.Name(result.Layout, result.Design, (int)result.Metrics[(int)Term.Levels]);
                 if (best != null && labels.Contains(label) && spare.Count >= Alternatives) continue;
-                var built = Materialise(site, result, plan.Movements);
-                var broken = Rules.Check(request, built);
+                var built = Checked(site, request, result, plan.Movements, out var broken);
                 if (broken.Count > 0) { refused.Add(result.Design.Key + ": " + broken[0]); if (best == null) gameRefused ??= broken.Find(GameRefusal.Said); continue; }
                 if (best != null) looked++;
                 if (best == null) best = built;
@@ -85,23 +189,9 @@ namespace InterchangeArchitect.Core.Design
             if (best != null)
                 for (int i = 0; i < spare.Count && best.Alternatives.Count < Alternatives; i++) best.Alternatives.Add(spare[i]);
             if (best != null) best.Alternatives.Sort((a, b) => a.Score.CompareTo(b.Score));
-            if (best == null)
-            {
-                plan.SummaryLine = ends + ": no design fits.";
-                plan.Messages.Add(Explain(results, refused));
-                return;
-            }
-            Copy(best, plan);
-            if (gameRefused != null) plan.Messages.Add("A design that scored better was left out: " + gameRefused + ".");
-            plan.Reason = Reason(site, best, solved, request.Priority);
-            plan.SummaryLine = Summary(ends, plan);
-            // Next design shows an alternative's own text, so each carries the site's messages and its own summary.
-            foreach (var alternative in plan.Alternatives)
-            {
-                alternative.Reason = Reason(site, alternative, solved, request.Priority);
-                alternative.SummaryLine = Summary(ends, alternative);
-                alternative.Messages.InsertRange(0, site.Messages);
-            }
+            // The plan says in plain words when a better-scoring design was left out because the game would refuse it.
+            if (best != null && gameRefused != null) best.Messages.Add("A design that scored better was left out: " + gameRefused + ".");
+            return best;
         }
 
         internal static string Summary(string ends, InterchangePlan plan) =>
@@ -127,7 +217,7 @@ namespace InterchangeArchitect.Core.Design
             if (keep != null) designs = designs.FindAll(keep);
             var weights = Weights.For(site.Request.Priority);
             if (site.Kind == SiteKind.Service4 && site.Parts == null) site.Parts = Grammar.PrepareService(site, cancel);
-            if (site.Kind == SiteKind.System4 && site.FourLegs == null && designs.Count > 0) site.FourLegs = Grammar.PrepareFourLegs(site, designs[0], cancel);
+            if (site.Kind == SiteKind.System4 && site.FourLegs == null && designs.Count > 0 && site.MayLeaveOut == 0) site.FourLegs = Grammar.PrepareFourLegs(site, designs[0], cancel);
             var results = new Result[designs.Count];
             var options = new ParallelOptions { CancellationToken = cancel };
             Parallel.For(0, designs.Count, options, index => results[index] = Solve(site, designs[index], weights, cancel));
@@ -165,12 +255,13 @@ namespace InterchangeArchitect.Core.Design
                 if (steeper == 3) { result.Failure = why; return result; }
                 Levels.MarkBridges(layout, crossings);
                 result.Crossings = crossings;
+                result.LeftOut.AddRange(layout.LeftOut);
                 result.Metrics = Score.Measure(layout, crossings, design);
                 // Never more levels than the cap (fewer under Low profile).
                 int most = Standards.MostLevelsFor(site.Request.Priority);
                 if (result.Metrics[(int)Term.Levels] > most) { result.Failure = "it would stack " + (int)result.Metrics[(int)Term.Levels] + " levels (the most is " + most + ")"; return result; }
                 result.Metrics[(int)Term.Safety] += steeper;
-                result.Score = Score.Total(result.Metrics, weights);
+                result.Score = Score.Total(result.Metrics, weights) + LeftOutCost * result.LeftOut.Count;
             }
             catch (Exception exception) when (!(exception is OperationCanceledException))
             {
@@ -199,8 +290,27 @@ namespace InterchangeArchitect.Core.Design
         internal static InterchangePlan Materialise(Site site, Result result, List<Movement> movements)
         {
             var built = new InterchangePlan();
-            built.Movements.AddRange(movements);
             var layout = result.Layout;
+            var ends = site.Request.Ends;
+            var legOf = new int[ends.Length];
+            for (int i = 0; i < legOf.Length; i++) legOf[i] = -1;
+            foreach (var leg in site.Legs) { legOf[leg.In.End] = leg.Index; legOf[leg.Out.End] = leg.Index; }
+            foreach (var movement in movements)
+            {
+                bool dropped = false;
+                foreach (var (index, _) in result.LeftOut)
+                    if (legOf[movement.From] == result.Design.Movements[index].From && legOf[movement.To] == result.Design.Movements[index].To) dropped = true;
+                if (!dropped) built.Movements.Add(movement);
+            }
+            foreach (var (index, reason) in result.LeftOut)
+            {
+                var turn = result.Design.Movements[index];
+                string why = reason == null ? "no curve fits" : reason.Substring(reason.IndexOf(": ", StringComparison.Ordinal) + 2);
+                built.LeftOut.Add(string.Format(CultureInfo.InvariantCulture,
+                    "Left out: the highway from the {0} to the highway to the {1}. Its ramp doesn't fit beside the others here ({2}); draw a bigger area round those two ends.",
+                    Network.Compass(site, site.Legs[turn.From]), Network.Compass(site, site.Legs[turn.To]), why));
+            }
+            built.Messages.AddRange(built.LeftOut);
             Ground ground = site.Request.ShapeGround ? Ground.Build(layout) : null;
             Pieces.Emit(layout, result.Crossings, ground, built);
             var metrics = (float[])result.Metrics.Clone();
@@ -217,6 +327,7 @@ namespace InterchangeArchitect.Core.Design
             built.Label = Label.Name(layout, result.Design, (int)metrics[(int)Term.Levels]);
             built.Description = Label.Describe(layout, (int)metrics[(int)Term.Levels]);
             built.DesignsTried = 1;
+            Picker.Describe(site, result, built);
             return built;
         }
 
@@ -233,6 +344,8 @@ namespace InterchangeArchitect.Core.Design
             to.Label = from.Label;
             to.Description = from.Description;
             to.Alternatives.AddRange(from.Alternatives);
+            to.Recipe = from.Recipe;
+            to.RecipeTurns.AddRange(from.RecipeTurns);
         }
 
         /// <summary>
@@ -301,6 +414,39 @@ namespace InterchangeArchitect.Core.Design
                 case Priority.RoomToGrow: return "Room to grow";
                 default: return priority.ToString();
             }
+        }
+
+        /// <summary>
+        /// Highway the designs' ramps need on every side of the middle at the most compact size, measured on square sites of
+        /// three-lane highways (tests, 28 November 2026): two highways crossing plan with legs 300 m long, not 250 m; a T plans a
+        /// trumpet with legs 254 m long, only a ring with 204 m.
+        /// </summary>
+        private const float FourWayRoom = 300f, ThreeWayRoom = 250f;
+
+        /// <summary>A highway that ends too near the middle for any design of its site, named, with what to change.</summary>
+        private static string Short(Site site)
+        {
+            if (site.Kind != SiteKind.System4 && site.Kind != SiteKind.System3) return null;
+            float need = site.Kind == SiteKind.System4 ? FourWayRoom : ThreeWayRoom;
+            // Every leg that is short, the shortest first, with how much further out it must start.
+            bool rebuilt = site.Request.Rebuilt;
+            var shorts = new List<(float Room, string Words)>();
+            foreach (var leg in site.Legs)
+            {
+                float room = math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre);
+                if (room < need) shorts.Add((room, string.Format(CultureInfo.InvariantCulture, rebuilt
+                    ? "the highway from the {0} reaches only {1:0} m from the middle inside the area, about {2:0} m short"
+                    : "the highway from the {0} ends {1:0} m from the middle, about {2:0} m short",
+                    Network.Compass(site, leg), room, math.ceil((need - room) / 10f) * 10f)));
+            }
+            if (shorts.Count == 0) return null;
+            shorts.Sort((a, b) => a.Room.CompareTo(b.Room));
+            string those = shorts.Count == 1 ? "that highway" : "those highways";
+            return string.Format(CultureInfo.InvariantCulture,
+                "Not enough room for a {0} interchange: its ramps need about {1:0} m of highway on every side of the middle, even at the most compact size, and {2}. {3}",
+                site.Kind == SiteKind.System4 ? "four-way" : "three-way", need, string.Join("; ", shorts.ConvertAll(x => x.Words)),
+                rebuilt ? "Draw the area further out along " + those + ": the last stretch inside it is rebuilt to make room."
+                    : "End " + those + " further out, then draw the area again.");
         }
 
         /// <summary>Why nothing fits, in plain words: the most common reason, with what to do about it.</summary>

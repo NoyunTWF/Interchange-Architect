@@ -165,6 +165,8 @@ namespace InterchangeArchitect.Tool
                 State.Summary = "Building the roads...";
                 Touch();
                 var order = new NetBuildOrder { Pieces = run.Plan.Pieces, Joints = run.Plan.Joints };
+                // A design made with roads' last stretches rebuilt takes up, in the same Apply, those it rebuilds and no others.
+                order.Stretches = LastStretch.TakenUp(run.Plan, run.Snapshot);
                 // The legs' own prefabs by entity: Road Builder renames a road when the player edits it.
                 for (int index = 0; index < run.Snapshot.Ends.Length; index++)
                     if (run.Snapshot.Ends[index].Prefab.Length > 0) order.Prefabs[run.Snapshot.Ends[index].Prefab] = run.Snapshot.EndPrefabs[index];
@@ -221,8 +223,7 @@ namespace InterchangeArchitect.Tool
                 foreach (var line in roads.Allowed) Log("allowed: " + line);
                 if (!roads.Applied)
                 {
-                    string why = roads.Refused > 0 ? "The game refused parts of it: " + roads.Refusals + "." : "It stopped: " + roads.Summary;
-                    run.Report.Insert(0, "Nothing was built. " + why);
+                    run.Report.Insert(0, "Nothing was built. " + Refusal(roads, Middle(run.Boundary)));
                     if (run.Undo != null)
                     {
                         State.Summary = "Putting the ground back...";
@@ -237,7 +238,10 @@ namespace InterchangeArchitect.Tool
                     FinishBuild(false, "Not built: the game refused parts of this design. Nothing changed.");
                     return;
                 }
-                var checks = AfterBuildCheck.Run(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), run.Plan, run.Snapshot.Ends, run.Snapshot.EndClasses, roads);
+                // The ends the design joined: where the rebuilt roads start, for those it rebuilt.
+                var rebuilt = run.Plan.RebuildsEnds(run.Snapshot.Ends);
+                var ends = run.Snapshot.Ends.Select((end, index) => rebuilt[index] ? end.Back : end).ToArray();
+                var checks = AfterBuildCheck.Run(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>(), run.Plan, ends, run.Snapshot.EndClasses, roads);
                 LastChecks = checks;
                 var (ramps, bridges, levels) = BuildChecks.Count(run.Plan);
                 string summary = $"Built: {BuildChecks.Words(ramps, "ramp")}{BuildChecks.Links(run.Plan)}, {BuildChecks.Words(bridges, "bridge")}, {BuildChecks.Words(levels, "level")}.";
@@ -250,6 +254,7 @@ namespace InterchangeArchitect.Tool
                 record.Merged.AddRange(roads.Merged);
                 LastBuild = record;
                 run.Report.Insert(0, summary);
+                run.Report.AddRange(LastStretch.Words(run.Order.Stretches).Take(1));
                 run.Report.AddRange(checks.Lines);
                 if (run.GroundLine.Length > 0) run.Report.Add(run.GroundLine);
                 if (run.RoadBuilderStyle.Length > 0)
@@ -424,6 +429,24 @@ namespace InterchangeArchitect.Tool
             State.RemoveSummary = "";
             State.Report = new string[0];
             State.Progress = 0f;
+        }
+
+        /// <summary>The middle of the drawn area, for saying where things are.</summary>
+        private static float2 Middle(float2[] boundary)
+        {
+            if (boundary == null || boundary.Length == 0) return float2.zero;
+            float2 low = boundary[0], high = boundary[0];
+            foreach (var corner in boundary) { low = math.min(low, corner); high = math.max(high, corner); }
+            return (low + high) * 0.5f;
+        }
+
+        /// <summary>Why nothing was built, in plain words, with the places the game said no.</summary>
+        private static string Refusal(NetBuildReport roads, float2 middle)
+        {
+            if (roads.RefusedMarks.Count > 0)
+                return ErrorGate.Why(roads.RefusedMarks) + " Where: " + string.Join("; ", ErrorGate.Lines(roads.RefusedMarks, middle)) + ".";
+            if (roads.RefusalWords.Length > 0) return roads.RefusalWords;
+            return "It stopped: " + roads.Summary;
         }
     }
 }

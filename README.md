@@ -23,8 +23,8 @@ ends with engineering rules and a score, shows it as a preview, and builds it wi
 - An undo for the last build
 - Simple to use: draw, look, build
 
-Named types such as trumpet, parclo, cloverleaf, turbine and stack will only describe what the planner found; you don't pick
-one from a list.
+The planner picks the design and names it (trumpet, parclo, cloverleaf, turbine, stack and more); you can also pick a type
+yourself, or change a design and save it as your own.
 
 ## How to use it
 
@@ -36,18 +36,32 @@ one from a list.
    where traffic comes in, orange where it goes out, blue where it does both.
 4. A moment later the design appears on the map, every piece at its planned height and coloured by level, with a ring where
    two roads cross, a line under each pillar and the ground it will reshape. The panel names it ("Turbine", "Trumpet",
-   "Diamond") and says why it was chosen. **Next design** shows the next best.
+   "Diamond") and says why it was chosen. **Next design** shows the next best. When your road ends are too close together
+   for a proper interchange, the mod takes up the last stretch of each road inside your area and rebuilds it as part of the
+   interchange: that stretch shows in red and the panel says so, for example "Rebuilds 420 m of Meadow Highway inside your
+   area". It never takes up a piece with buildings, zoning, transit stops or another road joined to it. If there still isn't
+   room, the panel names each short highway and how much further out the area needs to reach.
 5. **Priority** says what matters most (Balanced, Traffic flow, Looks, Compact, Cheapest, Low profile, Quiet, Fits the land,
    Room to grow, Safety), **Size** goes from compact to full real-world lengths, and **Shape the ground** cuts and fills so
    ramps sit on the ground instead of tall bridges. Each change designs again.
 6. **Build**. The ground is shaped first, then every road goes in at once through the game's own road tools. If the game
    refuses any part, nothing is built and the panel says what and where. Afterwards the panel reports what it checked:
    every piece built, no ramp joined to a road it should cross, every crossing high enough, every way through drivable.
-7. **Remove last interchange** takes away exactly what the build made, puts your road ends back as they were, and puts the
-   ground back.
+7. **Remove last interchange** takes away exactly what the build made, puts your road ends and any stretch it rebuilt back
+   as they were, and puts the ground back.
+
+**Design type** at the top of the Design section is Auto by default: the planner picks the best design for the site. Open
+it to choose one yourself from every named design (trumpet, directional T, diamond, parclo, single-point, diverging
+diamond, dumbbell, cloverleaf, cloverstack, turbine, stack, pretzel and more), with a search box. The ones that fit come
+first; the others are greyed with a short reason. Pick one and the planner designs exactly that type for your site. If it
+can't be built there, the panel says why and offers the ones that fit with one click; if it would look cramped, it says
+so and you can still build it. **Change this design** sets each turn to a loop or a flyover, collector roads, and the most
+levels, and **Save** keeps it under a name in the Custom part of the list. Saved designs keep their parts, not their shape,
+so they fit any site of the same kind in any city. A new area starts on Auto again.
 
 If your highways are Road Builder roads and Road Builder is installed, the ramps are made in the same style. If you use the
-Traffic mod, the panel warns you when building would reset lane connections you set on those road ends.
+Traffic mod, the panel warns you when building would reset lane connections you set on those road ends or on a stretch it
+rebuilds.
 
 ## Found a bug?
 

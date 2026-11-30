@@ -1,0 +1,272 @@
+/* Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
+   The design picker: its button and inline list follow Stepped Streets' layout picker; colours are the panel's own.
+   Gameface rules (tools/css-lint.js): flexbox without gap, rgba not hsla, var() only in longhands, rem units. */
+
+/* ── the pick's button ── */
+.picker {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    height: 30rem;
+    padding: 0 12rem;
+    border-radius: 15rem;
+    border: 1rem solid rgba(255, 255, 255, 0.18);
+    background-color: rgba(0, 0, 0, 0.28);
+}
+
+.pickerLabel {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+    font-weight: bold;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.chevron {
+    width: 12rem;
+    height: 12rem;
+    margin-left: 8rem;
+    flex-shrink: 0;
+}
+
+/* ── the list under it ── */
+.list {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    max-height: 320rem;
+    margin-bottom: 6rem;
+    padding: 3rem;
+    border-radius: 10rem;
+    border: 1rem solid rgba(255, 255, 255, 0.1);
+    background-color: rgba(0, 0, 0, 0.32);
+}
+
+/* The game's text box sizes itself to its text, so it fills a row instead (Gameface doesn't stretch an input in a column). */
+.searchRow {
+    display: flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    margin-bottom: 4rem;
+}
+
+.search {
+    flex: 1;
+    width: 100%;
+    box-sizing: border-box;
+    height: 28rem;
+    line-height: 26rem;
+    padding: 0 12rem;
+    border: 1rem solid rgba(255, 255, 255, 0.22);
+    border-radius: 14rem;
+    background-color: rgba(0, 0, 0, 0.35);
+    color: #ffffff;
+    font-family: var(--fontFamily);
+    font-size: 13rem;
+}
+
+/* The rows under the search box take what the list's height leaves and scroll inside it. */
+.scroll {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+}
+
+/* The game's scroll area scrolls its first child: letting it shrink to the box makes a long list scroll instead of spill. */
+.gameScroll > div:first-child {
+    flex: 0 1 auto;
+    min-height: 0;
+}
+
+.plainScroll { overflow-y: auto; }
+
+.listInner {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+}
+
+.groupTitle {
+    flex-shrink: 0;
+    padding: 8rem 10rem 3rem 10rem;
+    font-size: 11rem;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: rgba(240, 251, 255, 0.5);
+}
+
+.entryCell {
+    display: flex;
+    flex-direction: row;
+    flex-shrink: 0;
+}
+
+.entry {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 28rem;
+    padding: 4rem 10rem;
+    justify-content: space-between;
+    border-radius: 13rem;
+    background-color: transparent;
+    white-space: normal;
+}
+
+.entrySelected { background-color: rgba(255, 255, 255, 0.16); }
+
+/* A design that doesn't fit is greyed but can still be picked, to see why and what fits instead. */
+.entryShort { opacity: 0.6; }
+
+.entryText {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.entryName {
+    font-size: 13rem;
+    text-align: left;
+}
+
+.entryNote {
+    margin-top: 1rem;
+    font-size: 11rem;
+    line-height: 1.3;
+    text-align: left;
+    color: rgba(240, 251, 255, 0.6);
+}
+
+.entryTick {
+    width: 14rem;
+    height: 14rem;
+    margin-left: 8rem;
+    flex-shrink: 0;
+}
+
+/* A saved design's row: the entry and its delete button. */
+.entryRow {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.entryRowMain {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.remove {
+    width: 26rem;
+    height: 26rem;
+    padding: 0;
+    margin-left: 4rem;
+    flex-shrink: 0;
+    border-radius: 13rem;
+}
+
+.noMatch {
+    flex-shrink: 0;
+    padding: 6rem 10rem;
+    font-size: 12rem;
+    color: rgba(240, 251, 255, 0.6);
+}
+
+/* ── the planner's advice on the pick ── */
+.adviceBody {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.adviceTitle {
+    margin-top: 6rem;
+    font-size: 11rem;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: rgba(255, 215, 154, 0.75);
+}
+
+.adviceAction {
+    display: flex;
+    flex-direction: row;
+    margin-top: 4rem;
+}
+
+.advicePill {
+    flex: 1 1 auto;
+    height: 26rem;
+    border-radius: 13rem;
+}
+
+/* ── changing and saving the design on show ── */
+.hint {
+    margin-top: 8rem;
+    font-size: 12rem;
+    line-height: 1.4;
+    color: rgba(234, 242, 246, 0.7);
+}
+
+.editorBox {
+    display: flex;
+    flex-direction: column;
+    margin-top: 10rem;
+    padding: 6rem 8rem;
+    border-radius: 8rem;
+    border: 1rem solid rgba(255, 255, 255, 0.1);
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+/* A turn's name is long ("From the north-west to the south"): it sits above its stepper. */
+.turn {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 4rem;
+}
+
+.turnLabel {
+    font-size: 12rem;
+    color: rgba(234, 242, 246, 0.7);
+}
+
+.turnControl {
+    height: 28rem;
+    margin-right: 0;
+}
+
+/* The name box: the search box's look, filling the row beside its Save button. */
+.nameCell {
+    display: flex;
+    flex-direction: row;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.name {
+    flex: 1;
+    width: 100%;
+    box-sizing: border-box;
+    height: 28rem;
+    line-height: 26rem;
+    padding: 0 12rem;
+    border: 1rem solid rgba(255, 255, 255, 0.22);
+    border-radius: 14rem;
+    background-color: rgba(0, 0, 0, 0.35);
+    color: #ffffff;
+    font-family: var(--fontFamily);
+    font-size: 13rem;
+}
+
+.save {
+    flex-shrink: 0;
+    margin-left: 6rem;
+}

@@ -145,6 +145,7 @@ namespace InterchangeArchitect.Tool
             if (State.Stage == ToolStage.Building) return;
             State.Report = new string[0];
             if (corners.Count > 0) Remember();
+            ResetPick();
             corners.Clear();
             areaClosed = false;
             dragging = -1;
@@ -437,9 +438,7 @@ namespace InterchangeArchitect.Tool
             Snapshot = snapshot;
             State.OpenEnds = snapshot.Ends.Length;
             State.EndsLine = SiteWords.Describe(snapshot.Ends);
-            State.Warning = snapshot.CustomisedEnds > 0
-                ? Invariant($"Traffic mod: {snapshot.CustomisedEnds} of these road ends have your own lane connections or priorities. Building here resets them.")
-                : "";
+            State.Warning = Warning(snapshot, false);
             var settings = Mod.Settings;
             var request = new PlanRequest
             {
@@ -449,6 +448,7 @@ namespace InterchangeArchitect.Tool
                 Size = math.saturate(settings?.Size ?? 0.5f),
                 ShapeGround = settings?.ShapeGround ?? true,
             };
+            ApplyPick(request);
             var cancel = new CancellationTokenSource();
             planCancel = cancel;
             taskVersion = ++requestedVersion;
@@ -460,6 +460,18 @@ namespace InterchangeArchitect.Tool
             Touch();
             Log(Invariant($"planning an area of {State.AreaSquareMetres / 10000f:0.0} ha with {boundary.Length} corners; snapshot {captureMilliseconds:0} ms, {snapshot.RoadEdges} road edges, {snapshot.Ends.Length} open ends, {snapshot.Obstacles.Length} obstacles, ground {snapshot.Terrain.Columns}x{snapshot.Terrain.Rows} at {snapshot.Terrain.Cell:0.#} m, {(snapshot.LeftHandTraffic ? "left" : "right")}-hand traffic, {request.Priority}, size {request.Size:0.00}, ground shaping {(request.ShapeGround ? "on" : "off")}, fingerprint {snapshot.Fingerprint}"));
             foreach (var end in snapshot.Ends) Log(Describe(end));
+        }
+
+        /// <summary>The Traffic mod's settings a build here resets: on the ends it joins and, when it rebuilds roads, on their stretches.</summary>
+        private static string Warning(SiteSnapshot snapshot, bool rebuilt)
+        {
+            if (snapshot == null) return "";
+            var lines = new List<string>();
+            if (snapshot.CustomisedEnds > 0)
+                lines.Add(Invariant($"Traffic mod: {snapshot.CustomisedEnds} of these road ends have your own lane connections or priorities. Building here resets them."));
+            if (rebuilt && snapshot.CustomisedStretchNodes > 0)
+                lines.Add(Invariant($"Traffic mod: {snapshot.CustomisedStretchNodes} of the junctions on the roads this design rebuilds have your own lane connections or priorities. Building here removes them."));
+            return string.Join(" ", lines);
         }
 
         internal static string Describe(OpenEnd end) => Invariant(
@@ -551,7 +563,9 @@ namespace InterchangeArchitect.Tool
             {
                 // An alternative can leave out other ends or ramps than the best: its own text, not the best's.
                 State.Summary = shown.SummaryLine;
-                State.Messages = shown.Messages.Concat(shown.LeftOut).Distinct().ToArray();
+                var rebuilds = LastStretch.Words(LastStretch.TakenUp(shown, PlannedSnapshot));
+                State.Messages = rebuilds.Concat(shown.Messages).Concat(shown.LeftOut).Distinct().ToArray();
+                State.Warning = Warning(PlannedSnapshot, shown.Rebuilt);
                 var (ramps, bridges, levels) = InterchangeArchitect.Build.BuildChecks.Count(shown);
                 State.Ramps = ramps;
                 State.Bridges = bridges;
@@ -559,7 +573,7 @@ namespace InterchangeArchitect.Tool
             }
             else State.Ramps = State.Bridges = State.Levels = 0;
             State.CanBuild = buildable && State.Stage == ToolStage.Planned;
-            Touch();
+            ShowPicker();
         }
 
         protected override void OnGamePreload(Purpose purpose, GameMode mode)
@@ -581,6 +595,7 @@ namespace InterchangeArchitect.Tool
                 Snapshot = null;
                 PlannedSnapshot = null;
                 ClearPlanState();
+                ResetPick();
                 ResetBuild();
                 State.Stage = ToolStage.Closed;
                 rightClick.Reset();

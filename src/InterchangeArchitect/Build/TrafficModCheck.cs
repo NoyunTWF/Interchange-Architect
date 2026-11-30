@@ -1,6 +1,7 @@
 // Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using InterchangeArchitect.Core;
 using InterchangeArchitect.Tool;
 using Unity.Entities;
@@ -41,14 +42,17 @@ namespace InterchangeArchitect.Build
         }
 
         /// <summary>How many of these open ends' nodes carry the Traffic mod's own settings.</summary>
-        public static int CustomisedNodes(EntityManager entities, OpenEnd[] ends)
+        public static int CustomisedNodes(EntityManager entities, OpenEnd[] ends) =>
+            CustomisedNodes(entities, ends.Select(end => SiteSnapshot.Unpack(end.Node)));
+
+        /// <summary>How many of these nodes carry the Traffic mod's own settings.</summary>
+        public static int CustomisedNodes(EntityManager entities, IEnumerable<Entity> nodes)
         {
             var types = Types();
             if (types.Count == 0) return 0;
             int count = 0;
-            foreach (var end in ends)
+            foreach (var node in nodes)
             {
-                var node = SiteSnapshot.Unpack(end.Node);
                 if (!entities.Exists(node)) continue;
                 foreach (var type in types)
                     if (entities.HasComponent(node, type)) { count++; break; }

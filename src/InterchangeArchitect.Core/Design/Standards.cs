@@ -113,7 +113,18 @@ namespace InterchangeArchitect.Core.Design
 
         public readonly float Size;
 
-        public Standards(float size) { Size = math.saturate(size); }
+        /// <summary>
+        /// A site too tight for the Compact spacing: ramp noses sit closer (a city interchange's, not a motorway's). Guess, to
+        /// tune in game; the rules check a tight plan by the same numbers.
+        /// </summary>
+        public readonly bool Tight;
+
+        private float Spacing => Tight ? TightSpacing : 1f;
+
+        /// <summary>Nose spacing on a tight site, as a share of the Compact one. Guess.</summary>
+        public const float TightSpacing = 0.6f;
+
+        public Standards(float size, bool tight = false) { Size = math.saturate(size); Tight = tight; }
 
         private float Scale(float compact, float realistic) => math.lerp(compact, realistic, Size);
 
@@ -145,22 +156,22 @@ namespace InterchangeArchitect.Core.Design
         public float TerminalLead => Scale(18f, 45f);
 
         /// <summary>Exit to exit or entry to entry, nose to nose: WSDOT Exh. 1360-3 (the AASHTO figure), 1,000 ft.</summary>
-        public float SpacingSame => Scale(80f, 305f);
+        public float SpacingSame => Spacing * Scale(80f, 305f);
 
         /// <summary>Exit then entry: 500 ft (same figure).</summary>
-        public float SpacingExitEntry => Scale(30f, 150f);
+        public float SpacingExitEntry => Spacing * Scale(30f, 150f);
 
         /// <summary>
         /// Branch to branch along a ramp (a ramp that splits again, a fan's spine): its traffic is slow and already sorted, so
         /// about 0.8 of the main line's exit-to-exit spacing (guess, after WSDOT's shorter C-D road figure).
         /// </summary>
-        public float SpacingOnRamp => Scale(60f, 240f);
+        public float SpacingOnRamp => Spacing * Scale(60f, 240f);
 
         /// <summary>Entry then exit, a weave: 2,000 ft system, 1,600 ft service (same figure).</summary>
-        public float SpacingWeave(bool system) => Scale(100f, system ? 610f : 490f);
+        public float SpacingWeave(bool system) => Spacing * Scale(100f, system ? 610f : 490f);
 
         /// <summary>Between the two loops of a cloverleaf (entry then exit): WSDOT Exh. 1360-3 turning roadways, 800 ft system, 600 ft service.</summary>
-        public float SpacingLoops(bool system) => Scale(60f, system ? 244f : 183f);
+        public float SpacingLoops(bool system) => Spacing * Scale(60f, system ? 244f : 183f);
 
         /// <summary>A lane is dropped or added over this length, one lane at a time. Guess.</summary>
         public float LaneChangeSpacing => Scale(60f, 200f);

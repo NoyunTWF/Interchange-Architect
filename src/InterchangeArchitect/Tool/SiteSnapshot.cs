@@ -3,6 +3,7 @@
 // before a build) follows Stepped Streets' SiteSnapshot, itself adapted from Placemaker's SiteCapture.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Colossal.Mathematics;
 using Game.City;
@@ -56,6 +57,12 @@ namespace InterchangeArchitect.Tool
         /// <summary>Open ends whose node carries the Traffic mod's own lane connections or priorities, which a join resets.</summary>
         public readonly int CustomisedEnds;
 
+        /// <summary>Each road's last stretch inside the area that a build may take up for room (its end's Back), by end.</summary>
+        public readonly LastStretch[] Stretches;
+
+        /// <summary>Nodes on those stretches that carry the Traffic mod's own lane connections or priorities.</summary>
+        public readonly int CustomisedStretchNodes;
+
         /// <summary>Changes when a road reaching into the area is added, removed, moved, replaced or changes prefab.</summary>
         public readonly long Fingerprint;
 
@@ -108,8 +115,36 @@ namespace InterchangeArchitect.Tool
             EndPrefabs = new Entity[ends.Count];
             EndClasses = new string[ends.Count];
             for (int index = 0; index < ends.Count; index++) { Ends[index] = ends[index].End; EndPrefabs[index] = ends[index].Prefab; EndClasses[index] = ends[index].Class; }
-            Fingerprint = fingerprint;
             CustomisedEnds = TrafficModCheck.CustomisedNodes(entities, Ends);
+            var names = world.GetOrCreateSystemManaged<Game.UI.NameSystem>();
+            string Name(Entity edge)
+            {
+                try
+                {
+                    if (entities.HasComponent<Aggregated>(edge))
+                    {
+                        string label = names.GetRenderedLabelName(entities.GetComponentData<Aggregated>(edge).m_Aggregate);
+                        if (!string.IsNullOrEmpty(label)) return label;
+                    }
+                }
+                catch (Exception) { }
+                return prefabs.TryGetPrefab<PrefabBase>(entities.GetComponentData<PrefabRef>(edge), out var prefab) && prefab != null ? prefab.name : "the road";
+            }
+            var stretches = new List<LastStretch>();
+            for (int index = 0; index < Ends.Length; index++)
+            {
+                var stretch = LastStretch.Walk(entities, ref heights, boundary, Ends[index], index, Name);
+                if (stretch == null) continue;
+                Ends[index].Back = stretch.Back;
+                stretches.Add(stretch);
+            }
+            Stretches = stretches.ToArray();
+            // The stretches too: zoning painted or a stop placed on one after the preview stops its walk earlier, and the plan's
+            // roads start from where it stopped.
+            foreach (var stretch in Stretches)
+                fingerprint += SiteGeometry.StretchPrint(stretch.End, stretch.Edges.Select(old => (old.Edge.Index, old.Edge.Version)), stretch.Back.Position);
+            Fingerprint = fingerprint;
+            CustomisedStretchNodes = TrafficModCheck.CustomisedNodes(entities, stretches.SelectMany(stretch => stretch.Nodes()).Distinct());
 
             Terrain = Ground(ref heights, low - Margin, high + Margin);
             var obstacles = new List<Obstacle>();

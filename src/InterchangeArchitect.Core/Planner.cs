@@ -107,6 +107,46 @@ namespace InterchangeArchitect.Core
 
         /// <summary>Breaks exact ties between designs; the same request and seed always give the same plan.</summary>
         public uint Seed;
+
+        /// <summary>The design picker: empty plans the best design (Auto); a family's name (as the plan's <see cref="InterchangePlan.Fits"/> list them) plans only that family.</summary>
+        public string Family = "";
+
+        /// <summary>A recipe to plan exactly (a saved design, or one changed in the editor); null for none. Wins over <see cref="Family"/>.</summary>
+        public Recipe Recipe;
+
+        /// <summary>The saved design <see cref="Recipe"/> came from, for the plan's words; empty for an unsaved one.</summary>
+        public string RecipeName = "";
+
+        /// <summary>The player's saved designs, so the plan can say which of them fit here.</summary>
+        public SavedDesign[] Saved = new SavedDesign[0];
+
+        /// <summary>What every try of one planning run found for the picker (copies of the request share it).</summary>
+        internal Design.Picker.Survey Survey;
+
+        /// <summary>The planner's last try on a tight site: the tightest curves, short tapers and closer nose spacing the rules allow.</summary>
+        internal bool Tight;
+
+        /// <summary>Each road that can start further back starts there (<see cref="OpenEnd.Back"/>): its last stretch is rebuilt.</summary>
+        internal bool Rebuilt;
+
+        /// <summary>The same request with every road that can start further back starting there; null when none can.</summary>
+        internal PlanRequest Back()
+        {
+            if (Ends == null || !System.Array.Exists(Ends, end => end.Back != null)) return null;
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Ends = System.Array.ConvertAll(Ends, end => end.Back ?? end);
+            copy.Rebuilt = true;
+            return copy;
+        }
+
+        /// <summary>The same request at another Size (and tightness).</summary>
+        internal PlanRequest At(float size, bool tight)
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Size = size;
+            copy.Tight = tight;
+            return copy;
+        }
     }
 
     /// <summary>Junction: an at-grade crossing or T of streets or paths, every road through it breaking there.</summary>
@@ -237,7 +277,55 @@ namespace InterchangeArchitect.Core
         /// <summary>The next-best designs, best first, each a whole plan (for Next design).</summary>
         public readonly List<InterchangePlan> Alternatives = new List<InterchangePlan>();
 
+        /// <summary>The design picker's list: every named family, then the saved designs, each with whether it fits here and why not.</summary>
+        public readonly List<DesignFit> Fits = new List<DesignFit>();
+
+        /// <summary>The picked design can't be built here: why, in plain words (empty otherwise).</summary>
+        public string PickFailed = "";
+
+        /// <summary>Families to try instead: ones that fit when the pick doesn't, or a roomier one when it would look cramped.</summary>
+        public readonly List<string> Others = new List<string>();
+
+        /// <summary>The picked design would look cramped here: why and what to do (empty when it looks fine, and under Auto).</summary>
+        public string Cramped = "";
+
+        /// <summary>The design as a recipe, to save or change; null for a network.</summary>
+        public Recipe Recipe;
+
+        /// <summary>The recipe's turns in words for this site, e.g. "From the west to the north", one per <see cref="Recipe.Turns"/>.</summary>
+        public readonly List<string> RecipeTurns = new List<string>();
+
         public bool Buildable => Pieces.Count > 0;
+
+        /// <summary>The Size the plan was made at: below the one asked for when the area was too tight for it (−1: not planned).</summary>
+        public float Size = -1f;
+
+        /// <summary>Made with a tight site's closer ramp spacing and shorter tapers.</summary>
+        public bool Tight;
+
+        /// <summary>
+        /// Made with the roads that could start further back starting there (<see cref="OpenEnd.Back"/>): the build takes up their
+        /// last stretches inside the area and the interchange rebuilds them.
+        /// </summary>
+        public bool Rebuilt;
+
+        /// <summary>
+        /// Which of these ends the plan builds from their <see cref="OpenEnd.Back"/>, by index: a rebuilt plan's pieces reach that
+        /// point. Only those roads' last stretches are taken up; an end the plan leaves unconnected keeps its road.
+        /// </summary>
+        public bool[] RebuildsEnds(OpenEnd[] ends)
+        {
+            var rebuilt = new bool[ends?.Length ?? 0];
+            if (!Rebuilt) return rebuilt;
+            for (int index = 0; index < rebuilt.Length; index++)
+            {
+                var back = ends[index].Back;
+                if (back == null) continue;
+                foreach (var piece in Pieces)
+                    if (math.distance(piece.Start.xz, back.Position.xz) < 1f || math.distance(piece.End.xz, back.Position.xz) < 1f) { rebuilt[index] = true; break; }
+            }
+            return rebuilt;
+        }
     }
 
     /// <summary>Designs the interchange for a site. Pure and deterministic: the same request always gives the same plan.</summary>
@@ -246,7 +334,53 @@ namespace InterchangeArchitect.Core
         public static InterchangePlan Plan(PlanRequest request, CancellationToken cancel)
         {
             var clock = Stopwatch.StartNew();
+            Design.Picker.Start(request);
+            var plan = PlanAt(request, cancel);
+            // No room as the roads are: first with their last stretches inside the area rebuilt (a proper interchange at the
+            // Size asked), then at the Compact lengths with the tightest curves, tapers and nose spacing the rules allow (and a
+            // turn left out where its ramp still can't fit), as they are and rebuilt. Each kept only when it joins more.
+            if (request != null && request.Ends != null && request.Ends.Length > 0 && Shortfall(plan) > 0)
+            {
+                var back = request.Back();
+                var rebuilt = back != null ? PlanAt(back, cancel) : null;
+                if (rebuilt != null) plan = Keep(plan, rebuilt);
+                if (Shortfall(plan) > 0) plan = Keep(plan, Tight(PlanAt(request.At(0f, true), cancel), request.Size));
+                if (Shortfall(plan) > 0 && back != null) plan = Keep(plan, Tight(PlanAt(back.At(0f, true), cancel), request.Size));
+                // Nothing fits even rebuilt: say why, measured to where the roads could start.
+                if (!plan.Buildable && rebuilt != null) plan = rebuilt;
+            }
+            Design.Picker.Finish(request, plan);
+            plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
+            return plan;
+        }
+
+        private static InterchangePlan Keep(InterchangePlan best, InterchangePlan other) => Shortfall(other) < Shortfall(best) ? other : best;
+
+        private static InterchangePlan Tight(InterchangePlan plan, float size)
+        {
+            if (!plan.Buildable) return plan;
+            string tight = string.Format(CultureInfo.InvariantCulture,
+                "The area is tight for Size {0:0.0} here, so this design uses Compact lengths with the shortest ramps and tightest curves the rules allow. Draw a bigger area for a roomier one.", size);
+            plan.Messages.Insert(0, tight);
+            foreach (var alternative in plan.Alternatives) alternative.Messages.Insert(0, tight);
+            return plan;
+        }
+
+        /// <summary>How far a plan falls short of joining every end at one interchange: 0 when it does.</summary>
+        private static int Shortfall(InterchangePlan plan)
+        {
+            if (!plan.Buildable) return 1000;
+            bool ring = plan.DesignKey.StartsWith("Hub", System.StringComparison.Ordinal) && plan.Label.Contains("otary");
+            // Highways that cross with no interchange between them serve nobody who wants to change highway.
+            bool none = plan.Metrics.TryGetValue("interchange", out float joined) && joined == 0f && plan.Messages.Exists(m => m.StartsWith("The highways cross without", System.StringComparison.Ordinal));
+            // A ring for highway traffic is the last resort: it weighs more than a few ways left out.
+            return 10 * plan.Unconnected.Count + (ring ? 50 : 0) + (none ? 100 : 0) + 2 * plan.LeftOut.Count;
+        }
+
+        private static InterchangePlan PlanAt(PlanRequest request, CancellationToken cancel)
+        {
             var plan = new InterchangePlan();
+            if (request != null) { plan.Size = request.Size; plan.Tight = request.Tight; plan.Rebuilt = request.Rebuilt; }
             var ends = request?.Ends ?? new OpenEnd[0];
             cancel.ThrowIfCancellationRequested();
             plan.SiteLine = Design.SiteLine.Describe(request);
@@ -260,7 +394,7 @@ namespace InterchangeArchitect.Core
                 plan.Movements.AddRange(Core.Movements.Between(ends));
                 Search.Run(request, plan, cancel);
             }
-            plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
+            foreach (var alternative in plan.Alternatives) { alternative.Size = plan.Size; alternative.Tight = plan.Tight; alternative.Rebuilt = plan.Rebuilt; }
             return plan;
         }
 
