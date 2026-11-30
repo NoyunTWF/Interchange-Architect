@@ -48,6 +48,7 @@ namespace InterchangeArchitect.Core.Design
     ///   of each other) inside the game's first piece from the node, with the next node's room at its other end, and 0.75 m to
     ///   spare (a 60 m ramp parting at 58.5 m built, at 59.8 m it didn't). A branch of a wedge under 12° whose first piece ends
     ///   1.25 m or more up was refused (1.4 m; 0.9 and 1.1 m built).
+    ///   A straight one-lane ramp arriving 20° off a three-lane highway folded just before the fourth lane began.
     /// - The game's split: it cuts a piece that rises to a bridge (6 m and up; one coming off a 4.3 m split built uncut)
     ///   between ground and bridge, the 2-4 m stretch joining the bridge for up to 8 m. The part beyond shares no node with the
     ///   roads at the joint, so it must part from them first and keep clear of them after. A raised split between highways
@@ -61,7 +62,8 @@ namespace InterchangeArchitect.Core.Design
     ///   (OverlapExisting). From 5.6 m the game lifts the deck and builds; from 7.5 m (8 m over a street) as planned.
     /// - Pillars: a raised node's pillar stands half the lower road's width and 1.75 m from its middle (7.5 m refused, 8 m
     ///   clear over a 12 m road); the 16 m cap under a 3-lane deck was refused hanging 8.9 m over a road, while the 8 m caps of
-    ///   1-2 lane decks built over roads 8.2-9.2 m below: OverlapExisting.
+    ///   1-2 lane decks built over roads 8.2-9.2 m below: OverlapExisting. A road laid on the ground at both ends that
+    ///   crosses another road at least 5 m above it also puts a pillar on the lower road between the planned nodes.
     /// - SteepSlope over 20 % (30 % for an alley); TightCurve under 35 m radius for a train track (30 m refused, 40 m built);
     ///   a road folds tighter than half its width and half a metre; an end past the prefab's ±50 m (±100 m for Road Builder's)
     ///   from the ground is cut back (ElevationRange, the prefabs' range, not measured).
@@ -75,6 +77,7 @@ namespace InterchangeArchitect.Core.Design
         public const float SplitHeight = 2f, BridgeHeight = 4f, CutReach = 6f, CapReach = 9.5f, RaisedJoint = 7f;
         public const float JoinedBelow = 3.6f, TaperGap = 1f, NodeArea = 4f;
         public const float HighwayRefusedBelow = 5.6f, StreetRefusedBelow = 6f;
+        private const float GroundSpanGap = 5f;
         private const float Step = 2f;
 
         private sealed class Track
@@ -232,6 +235,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 var members = at[j];
                 if (members.Count < 2) continue;
+                if (members.Count == 3) CheckRampMerge(members, pieces, found);
                 // A raised split between highways with a branch that comes down to the ground in one piece: refused at every
                 // such split of the cloverleaf on 10 % (7.2-11.2 m up, three planner versions); no built design had one, and
                 // lower splits weren't seen either way.
@@ -320,6 +324,25 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
+        private static void CheckRampMerge(List<Member> members, List<PlannedPiece> pieces, List<GameRefusal> found)
+        {
+            Member OneWayHighway(bool start, int lanes) => members.Find(member => member.Piece >= 0 && member.Highway &&
+                member.Start == start && !pieces[member.Piece].TwoWay && pieces[member.Piece].Lanes == lanes);
+            var ramp = OneWayHighway(false, 1);
+            var mainline = OneWayHighway(false, 3);
+            var outgoing = OneWayHighway(true, 4);
+            if (ramp.Line == null || mainline.Line == null || outgoing.Line == null) return;
+            if (Degrees(mainline.Away, -outgoing.Away) > StraightOnDegrees) return;
+
+            // The recorded 20° merge measures 20.004° from its controls. The ramp was still straight at the mark.
+            float angle = Degrees(ramp.Away, mainline.Away);
+            float approach = math.min(10f, ramp.FirstEdge);
+            if (angle > 20.01f || Degrees(ramp.Away, Heading(ramp.Line, approach)) > StraightOnDegrees) return;
+            var position = ramp.Line[0] + new float3(ramp.Away.x, 0f, ramp.Away.y) * approach;
+            found.Add(new GameRefusal(GameError.InvalidShape, position, ramp.Piece, mainline.Piece, string.Format(CultureInfo.InvariantCulture,
+                "a straight one-lane ramp meets a three-lane highway at {0:0.0}° and the game folds the approach to the four-lane road", angle)));
+        }
+
         /// <summary>
         /// A road's centre line outward from one end of a piece, carried on through the plain joints of its own strand for as
         /// far as two roads may take to part.
@@ -393,6 +416,11 @@ namespace InterchangeArchitect.Core.Design
                     float pad = (Rules.Width(a) + Rules.Width(b)) * 0.5f;
                     if (math.any(tracks[i].Max + pad < tracks[j].Min) || math.any(tracks[j].Max + pad < tracks[i].Min)) continue;
                     bool shared = a.StartJoint == b.StartJoint || a.StartJoint == b.EndJoint || a.EndJoint == b.StartJoint || a.EndJoint == b.EndJoint;
+                    if (!shared && Modes.FamilyOf(a.Class) == Family.Motor && Modes.FamilyOf(b.Class) == Family.Motor)
+                    {
+                        GroundSpanPillar(pieces, tracks, i, j, found);
+                        GroundSpanPillar(pieces, tracks, j, i, found);
+                    }
                     for (int pa = 0; pa + 1 < tracks[i].Cuts.Length; pa++)
                         for (int pb = 0; pb + 1 < tracks[j].Cuts.Length; pb++)
                         {
@@ -414,6 +442,34 @@ namespace InterchangeArchitect.Core.Design
                         }
                     next:;
                 }
+        }
+
+        private static void GroundSpanPillar(List<PlannedPiece> pieces, Track[] tracks, int upper, int lower, List<GameRefusal> found)
+        {
+            var span = pieces[upper];
+            var road = pieces[lower];
+            if (math.max(span.StartElevation, span.EndElevation) >= 1f ||
+                math.max(span.Start.y, span.End.y) - math.min(road.Start.y, road.End.y) < GroundSpanGap) return;
+            var top = tracks[upper];
+            var bottom = tracks[lower];
+            for (int i = 1; i < top.Points.Length; i++)
+            {
+                var start = top.Points[i - 1];
+                var end = top.Points[i];
+                if (math.any(math.max(start.xz, end.xz) < bottom.Min) || math.any(math.min(start.xz, end.xz) > bottom.Max)) continue;
+                for (int j = 1; j < bottom.Points.Length; j++)
+                {
+                    var from = bottom.Points[j - 1];
+                    var to = bottom.Points[j];
+                    if (!Plan.Intersect(start.xz, end.xz, from.xz, to.xz, out float alongSpan, out float alongRoad)) continue;
+                    var crossing = math.lerp(start, end, alongSpan);
+                    float gap = crossing.y - math.lerp(from.y, to.y, alongRoad);
+                    if (gap < GroundSpanGap) continue;
+                    found.Add(new GameRefusal(GameError.OverlapExisting, crossing, upper, lower, string.Format(CultureInfo.InvariantCulture,
+                        "a {0} laid on the ground at both ends crosses {1:0.0} m above a {2} and puts a pillar on it", span.Role, gap, road.Role)));
+                    return;
+                }
+            }
         }
 
         /// <summary>
