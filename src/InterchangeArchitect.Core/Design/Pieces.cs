@@ -62,8 +62,15 @@ namespace InterchangeArchitect.Core.Design
                 for (int k = 0; k < count; k++) elevation[k] = strand.Heights[k] - GroundAt(strand.Points[k]);
                 float length = strand.Path.Length;
                 // A road's own node offset at both ends (a crossroad carriageway may be a one-way highway, with a highway's offset).
-                float minimum = math.max(strand.Role == Role.Crossroad ? 8f : Standards.MinimumPiece(strand.Width),
-                    2f * GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab) + 0.2f);
+                float widest = strand.Width;
+                if (strand.WidthFollowsLanes)
+                {
+                    int start = layout.Nodes[strand.StartNode].End, end = layout.Nodes[strand.EndNode].End;
+                    if (start >= 0) widest = math.max(widest, Standards.OneWayWidth(site.Request.Ends[start].LanesIn));
+                    if (end >= 0) widest = math.max(widest, Standards.OneWayWidth(site.Request.Ends[end].LanesOut));
+                }
+                float minimum = math.max(strand.Role == Role.Crossroad ? 8f : Standards.MinimumPiece(widest),
+                    2f * GameShapes.NodeOffset(strand.Role, strand.Class, widest, strand.Prefab) + 0.2f);
 
                 // On a steep street a short bridge approach can put its pillar over the preceding road piece.
                 if (layout.SpaceStreetPillars && Modes.IsStreet(strand.Class) && System.Array.Exists(elevation, height => height > 0.75f))
@@ -73,7 +80,7 @@ namespace InterchangeArchitect.Core.Design
                 hard.Sort();
                 // How far the next piece end must keep from each node: the node's cut on this road (a junction's corner and the
                 // largest node offset of the roads meeting it, GameShapes) plus this road's own offset at the far end.
-                float own = GameShapes.NodeOffset(strand.Role, strand.Class, strand.Width, strand.Prefab);
+                float own = GameShapes.NodeOffset(strand.Role, strand.Class, widest, strand.Prefab);
                 var rooms = new Dictionary<float, float>();
                 void Room(float station, int node)
                 {
@@ -276,8 +283,8 @@ namespace InterchangeArchitect.Core.Design
                     float below = math.lerp(lower.Heights[segment], lower.Heights[segment + 1], fraction);
                     if (below > strand.Heights[k] - 2f) continue;
                     // As the rule measures it (Rules: the lower deck's width, the upper deck's beam), a little wider.
-                    float lowerHalf = lower.HalfWidth + (elevationOf(lower, segment) > 0.75f ? 0.5f : 0f);
-                    if (distance >= GameShapes.PillarNeed(lowerHalf, strand.Width + 1f, heading, b - a) + 0.3f) continue;
+                    float lowerHalf = 0.5f * lower.WidthAt(math.lerp(lower.Stations[segment], lower.Stations[segment + 1], fraction)) + (elevationOf(lower, segment) > 0.75f ? 0.5f : 0f);
+                    if (distance >= GameShapes.PillarNeed(lowerHalf, strand.WidthAt(strand.Stations[k]) + 1f, heading, b - a) + 0.3f + layout.PillarMargin) continue;
                     added.Add((strand.Stations[k] - Layout.Step * 0.55f, strand.Stations[k] + Layout.Step * 0.55f));
                     break;
                 }
@@ -499,19 +506,27 @@ namespace InterchangeArchitect.Core.Design
                 StartElevation = math.max(0f, start.Elevation), EndElevation = math.max(0f, end.Elevation),
                 StartNode = start.Node, EndNode = end.Node, Class = strand.Class,
             };
+            if (site.DivideWideArterials && strand.LaneChanges.Count > 0 && prefab == Layout.OneWayPrefab(lanes))
+                piece.Width = Standards.OneWayWidth(lanes);
             // The build forces every end over 0.75 m elevated (NetBuildSystem), so that is what makes a piece a bridge.
             piece.Elevated = math.max(piece.StartElevation, piece.EndElevation) > 0.75f;
+            piece.MergesWithEnd = MergesWithEnd(piece, start, end, site);
+            return piece;
+        }
+
+        internal static bool MergesWithEnd(PlannedPiece piece, PlanJoint start, PlanJoint end, Site site)
+        {
             // A same-prefab piece carrying straight on from an open end merges with the old edge (GAME-FACTS 9): mark it.
             var request = site.Request;
             int endIndex = start.End >= 0 ? start.End : end.End;
-            if (endIndex >= 0 && string.Equals(request.Ends[endIndex].Prefab, prefab, System.StringComparison.OrdinalIgnoreCase))
+            if (endIndex >= 0 && string.Equals(request.Ends[endIndex].Prefab, piece.Prefab, System.StringComparison.OrdinalIgnoreCase))
             {
                 float2 road = math.normalizesafe(request.Ends[endIndex].Direction.xz);
                 float2 along = math.normalizesafe((start.End >= 0 ? piece.StartControl - piece.Start : piece.End - piece.EndControl).xz);
                 // Inbound ends point into the gap along the piece; outbound ends point into the gap against it.
-                piece.MergesWithEnd = math.abs(math.dot(road, along)) > math.cos(math.radians(20f));
+                return math.abs(math.dot(road, along)) > math.cos(math.radians(20f));
             }
-            return piece;
+            return false;
         }
     }
 }

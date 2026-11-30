@@ -66,7 +66,7 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
-        public static float[] Measure(Layout layout, List<Crossing> crossings, Design design)
+        public static float[] Measure(Layout layout, List<Crossing> crossings, Design design, List<Leg> approaches = null)
         {
             var site = layout.Site;
             var standards = layout.Standards;
@@ -91,13 +91,15 @@ namespace InterchangeArchitect.Core.Design
                     if (k == 0) continue;
                     float step = strand.Stations[k] - strand.Stations[k - 1];
                     // The game's price: bridges by their height, ground by lanes; upkeep counted ten times (guess).
+                    int lanes = strand.LanesAt(strand.Stations[k]);
+                    float width = strand.WidthFollowsLanes ? Standards.OneWayWidth(lanes) : strand.Width;
                     // A street interchange's own streets go over and under each other, so they are priced as built.
                     float price = strand.Role == Role.Crossroad && strand.Tier == 0 ? 8f * strand.Lanes
-                        : Standards.PricePer8(strand.LanesAt(strand.Stations[k]), strand.Bridge[k], rise) + 10f * Standards.UpkeepPer8(strand.LanesAt(strand.Stations[k]), strand.Bridge[k]);
+                        : Standards.PricePer8(lanes, strand.Bridge[k], rise) + 10f * Standards.UpkeepPer8(lanes, strand.Bridge[k]);
                     metrics[(int)Term.Cost] += price * step / 8f;
                     if (strand.Bridge[k])
                     {
-                        metrics[(int)Term.BridgeArea] += step * strand.Width;
+                        metrics[(int)Term.BridgeArea] += step * width;
                         run += step;
                         if (!inRun) inRun = true;
                     }
@@ -106,7 +108,7 @@ namespace InterchangeArchitect.Core.Design
                         if (inRun && run >= 10f) metrics[(int)Term.Bridges]++;
                         inRun = false;
                         run = 0f;
-                        metrics[(int)Term.Earthwork] += math.abs(rise) * (strand.Width + 2f * Standards.Shoulder + math.abs(rise) / Standards.BankGrade) * step;
+                        metrics[(int)Term.Earthwork] += math.abs(rise) * (width + 2f * Standards.Shoulder + math.abs(rise) / Standards.BankGrade) * step;
                     }
                     // Homes within 100 m hear the road, more so when it is up in the air (roads make noise in CS2).
                     foreach (var obstacle in site.Obstacles)
@@ -129,8 +131,9 @@ namespace InterchangeArchitect.Core.Design
             // Travel: how much longer than the straight line between the ends each movement drives.
             float detour = 0f;
             int movements = 0;
-            foreach (var source in site.Legs)
-                foreach (var destination in site.Legs)
+            var ends = approaches ?? site.Legs;
+            foreach (var source in ends)
+                foreach (var destination in ends)
             {
                 if (source == destination) continue;
                 int from = layout.EndNode(source.In), to = layout.EndNode(destination.Out);
@@ -220,8 +223,11 @@ namespace InterchangeArchitect.Core.Design
             if (site.Boundary.Length < 3) return 1000f;
             float nearest = float.MaxValue;
             for (int k = 0; k < strand.Points.Length; k += 3)
+            {
+                float halfWidth = strand.WidthAt(strand.Stations[k]) * 0.5f;
                 for (int i = 0, previous = site.Boundary.Length - 1; i < site.Boundary.Length; previous = i++)
-                    nearest = math.min(nearest, Plan.DistanceToSegment(strand.Points[k], site.Boundary[previous], site.Boundary[i], out _) - strand.HalfWidth);
+                    nearest = math.min(nearest, Plan.DistanceToSegment(strand.Points[k], site.Boundary[previous], site.Boundary[i], out _) - halfWidth);
+            }
             return nearest;
         }
 
