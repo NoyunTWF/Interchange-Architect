@@ -124,6 +124,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Exit or entry: the lead turns back alongside the host once clear of it (a collector road), instead of running off.</summary>
         public bool Parallel;
 
+        /// <summary>Exit or entry: minimum lead length along the host (0: the standard exit or entry lead; used by parallel runs through a crossing).</summary>
+        public float LeadLength;
+
         /// <summary>Exit or entry: this much more room between the host and a lead that turns back alongside it.</summary>
         public float Apart;
 
@@ -221,6 +224,12 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>The longest the ramp may be, leads included (0: any length): no detours round the whole structure.</summary>
         public float MostLength;
+
+        /// <summary>The radius of its first arc where that differs from <see cref="Radius"/> (0: the same).</summary>
+        public float FirstRadius;
+
+        /// <summary>Corridor id for the placed strand (−1: its own new corridor; a non-negative id shares a highway's over/under choice).</summary>
+        public int Corridor = -1;
     }
 
     /// <summary>
@@ -696,7 +705,11 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var host = Strands[anchor.Host];
                     bool exit = anchor.Kind == AnchorKind.Exit;
-                    float total = exit ? Standards.ExitLead : Standards.EntryLead;
+                    // On a service collector road traffic has already decelerated off the highway, so diagonal ramps peel away
+                    // on a fork-length lead instead of a full highway taper that would overshoot into the inner loops.
+                    bool serviceCollector = host.Role == Role.Collector && Site.Kind == SiteKind.Service4;
+                    float standardLead = serviceCollector ? Standards.ForkLead : exit ? Standards.ExitLead : Standards.EntryLead;
+                    float total = math.max(standardLead, anchor.LeadLength);
                     float clear = host.HalfWidth + clearHalfWidth + 1.5f + anchor.Apart;
                     float margin = Standards.MinimumPiece(host.Width) + 2f;
                     float from = math.max(anchor.From, host.SplitStart + margin), to = math.min(anchor.To, host.Path.Length - host.SplitEnd - margin);
@@ -814,7 +827,7 @@ namespace InterchangeArchitect.Core.Design
                         {
                             var (s0, s1) = AllKinds[kind];
                             if (!KindAllowed(spec.Form, s0, s1)) continue;
-                            if (!CscLength(a.Point, a.Angle, b.Point, b.Angle, s0 * radii[r], s1 * radii[r], out float length, out float turn, out float first, out float second)) continue;
+                            if (!CscLength(a.Point, a.Angle, b.Point, b.Angle, s0 * First(spec, radii[r]), s1 * radii[r], out float length, out float turn, out float first, out float second)) continue;
                             if (math.abs(turn - expected) > 0.05f) continue;
                             // A loop is one tight circle: its two arcs both turn right, with little straight between.
                             if (spec.Form == RampForm.Loop && (first > -0.3f || second > -0.3f)) continue;
@@ -835,14 +848,17 @@ namespace InterchangeArchitect.Core.Design
             Strand best = null;
             Path bestPath = null;
             float bestCost = float.MaxValue;
-            int bestCandidate = -1, passed = 0;
+            int bestCandidate = -1, passed = 0, clean = 0;
             string reason = null;
             // A candidate next to one that failed (start and end a step or two away, same curve kind and radius) almost always
             // fails the same way: skip those, so the check reaches further down the list instead of repeating itself.
             var failed = new HashSet<long>();
             long Neighbourhood(Candidate candidate) => ((long)(candidate.Start / 3) << 40) ^ ((long)(candidate.End / 3) << 16) ^ ((long)candidate.Kind << 8) ^ (long)(candidate.Radius * 4f);
             int checkedCount = 0;
-            for (int c = 0; c < candidates.Count && checkedCount < 250 && passed < spec.Candidates; c++)
+            // When crossing avoidance is weighted strongly (CrossingCost >= 500, e.g. outer ramps around loops or windmill
+            // blades), keep scanning past crossing candidates until a zero-crossing path is found.
+            bool seekClean = spec.CrossingCost >= 500f;
+            for (int c = 0; c < candidates.Count && checkedCount < 250 && (seekClean ? clean == 0 && (passed < spec.Candidates || checkedCount < 90) : passed < spec.Candidates); c++)
             {
                 var candidate = candidates[c];
                 if (candidate.Cost > bestCost) break;
@@ -852,7 +868,7 @@ namespace InterchangeArchitect.Core.Design
                 var a = starts[candidate.Start];
                 var b = ends[candidate.End];
                 var (s0, s1) = AllKinds[candidate.Kind];
-                var csc = Path.Csc(a.Point, a.Angle, b.Point, b.Angle, s0 * candidate.Radius, s1 * candidate.Radius);
+                var csc = Path.Csc(a.Point, a.Angle, b.Point, b.Angle, s0 * First(spec, candidate.Radius), s1 * candidate.Radius);
                 if (csc == null) continue;
                 var path = Path.From(a.NodePoint, a.LeadPath.StartAngle).Then(a.LeadPath).Then(csc).Then(b.LeadPath);
                 string why = Check(path, halfWidth, spec, a, b, out int crossings);
@@ -865,6 +881,7 @@ namespace InterchangeArchitect.Core.Design
                 }
                 // One that crosses another ramp where that is dear doesn't end the search: a dearer way round may be cheaper in all.
                 if (rampCrossings == 0 || spec.RampCrossingCost == 0f) passed++;
+                if (crossings == 0) clean++;
                 float cost = candidate.Cost + crossings * spec.CrossingCost + rampCrossings * spec.RampCrossingCost + (spec.CentreCost > 0f ? CrossingSpread(path) * spec.CentreCost : 0f);
                 if (cost < bestCost) { bestCost = cost; bestPath = path; bestCandidate = c; }
             }
@@ -876,7 +893,7 @@ namespace InterchangeArchitect.Core.Design
                 var b = ends[candidate.End];
                 int startNode = NodeFor(spec.Start, a, true);
                 int endNode = NodeFor(spec.End, b, false);
-                best = AddStrand(spec.Role, bestPath, startNode, endNode, lanes, halfWidth * 2f, OneWayPrefab(lanes), Strands.Count + 100);
+                best = AddStrand(spec.Role, bestPath, startNode, endNode, lanes, halfWidth * 2f, OneWayPrefab(lanes), spec.Corridor >= 0 ? spec.Corridor : Strands.Count + 100);
                 best.LeadStart = a.Lead;
                 best.LeadEnd = b.Lead;
                 // A two-way road's halves part on their own approach: built as Split pieces, never cut.
@@ -904,6 +921,9 @@ namespace InterchangeArchitect.Core.Design
             if (form == RampForm.Loop) cost += 2f * math.max(0f, straight - 0.3f * radius);
             return cost;
         }
+
+        /// <summary>The radius of a ramp's first arc: its own, or a gentler one where the spec asks (a windmill swings out wide before its tight turn).</summary>
+        private static float First(RampSpec spec, float radius) => spec.FirstRadius > 0f ? spec.FirstRadius : radius;
 
         private static bool KindAllowed(RampForm form, int first, int second)
         {
@@ -997,7 +1017,7 @@ namespace InterchangeArchitect.Core.Design
         {
             crossings = 0;
             // Cheapest checks first: noses' spacing needs no geometry at all.
-            bool isLoop = spec.Form == RampForm.Loop;
+            bool isLoop = spec.Role == Role.Loop;
             if (spec.Start.Kind == AnchorKind.Exit && !Spacing(spec.Start.Host, start.Station, true, isLoop, start.Lead)) return "too close to another ramp";
             if (spec.End.Kind == AnchorKind.Entry && !Spacing(spec.End.Host, end.Station, false, isLoop, end.Lead)) return "too close to another ramp";
             if (spec.Start.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.Start.Host, start)) return "too close to another junction";
@@ -1054,7 +1074,7 @@ namespace InterchangeArchitect.Core.Design
                         float station = math.lerp(stations[i], stations[i + 1], along);
                         crossingsAt.Add((station, (halfWidth + strand.HalfWidth + 1f) / sine + Step));
                         if (strand.Role != Role.Mainline && strand.Role != Role.Trunk && strand.Role != Role.Collector && strand.Role != Role.Split) rampCrossings++;
-                        if (strand.Role == Role.Loop) loopCrossings++;
+                        if (strand.Role == Role.Loop && math.abs(strand.Path.Turn) >= 2.4f) loopCrossings++;
                         if ((climbStart > 0f && station < climbStart) || (climbEnd > 0f && station > length - climbEnd))
                         {
                             // Low here, so the other road must be the one above: not a main line, nor a ramp near its own ends.

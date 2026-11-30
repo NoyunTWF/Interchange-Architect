@@ -179,6 +179,7 @@ namespace InterchangeArchitect.Core.Design
             for (int j = 0; j < joints.Count; j++) { incoming[j] = new List<int>(); outgoing[j] = new List<int>(); }
             for (int i = 0; i < pieces.Count; i++) { outgoing[pieces[i].StartJoint].Add(i); incoming[pieces[i].EndJoint].Add(i); }
             float side = request.LeftHandTraffic ? -1f : 1f;
+            var swapped = new Dictionary<int, bool>();
             for (int j = 0; j < joints.Count; j++)
             {
                 var joint = joints[j];
@@ -197,13 +198,13 @@ namespace InterchangeArchitect.Core.Design
                         // AASHTO lane balance (WSDOT 1360.04(1)): approach = beyond + exit − 1, or a clean split; no lane may vanish.
                         if (incoming[j].Count != 1 || outgoing[j].Count != 2) { Mark("a split at " + where + " doesn't have one road in and two out"); break; }
                         if (lanesIn > lanesOut || lanesIn < lanesOut - 1) Mark(string.Format(CultureInfo.InvariantCulture, "lane balance: {0} lanes split into {1} at {2}", lanesIn, lanesOut, where));
-                        if (joint.Kind == JointKind.Diverge && !SlowSide(pieces, incoming[j][0], outgoing[j], side, true)) Mark("an exit at " + where + " leaves on the fast side");
+                        if (joint.Kind == JointKind.Diverge && !SlowSide(pieces, incoming[j][0], outgoing[j], side, true, swapped)) Mark("an exit at " + where + " leaves on the fast side");
                         break;
                     case JointKind.Merge:
                     case JointKind.Join:
                         if (incoming[j].Count != 2 || outgoing[j].Count != 1) { Mark("a merge at " + where + " doesn't have two roads in and one out"); break; }
                         if (lanesOut < lanesIn - 1) Mark(string.Format(CultureInfo.InvariantCulture, "lane balance: {0} lanes merge into {1} at {2}", lanesIn, lanesOut, where));
-                        if (joint.Kind == JointKind.Merge && !SlowSide(pieces, outgoing[j][0], incoming[j], side, false)) Mark("an entry at " + where + " joins on the fast side");
+                        if (joint.Kind == JointKind.Merge && !SlowSide(pieces, outgoing[j][0], incoming[j], side, false, swapped)) Mark("an entry at " + where + " joins on the fast side");
                         break;
                     case JointKind.LaneChange:
                         if (math.abs(lanesIn - lanesOut) != 1) Mark("lanes change by more than one at " + where);
@@ -339,8 +340,12 @@ namespace InterchangeArchitect.Core.Design
             return tightest;
         }
 
-        /// <summary>The branch that isn't the through road leaves (or joins) on the slow side: the right for right-hand traffic.</summary>
-        private static bool SlowSide(List<PlannedPiece> pieces, int through, List<int> branches, float side, bool exit)
+        /// <summary>
+        /// The branch that isn't the through road leaves (or joins) on the slow side: the right for right-hand traffic. Or on
+        /// the outside where a carriageway has swapped sides with its other half (a braided interchange): it crosses the road
+        /// the other way somewhere, and no road the other way runs beside the branch.
+        /// </summary>
+        private static bool SlowSide(List<PlannedPiece> pieces, int through, List<int> branches, float side, bool exit, Dictionary<int, bool> swapped)
         {
             var main = pieces[through];
             foreach (int i in branches)
@@ -351,9 +356,49 @@ namespace InterchangeArchitect.Core.Design
                 // The through road's heading at the joint: the end of the piece arriving (exit) or the start of the one leaving (entry).
                 float2 heading = math.normalizesafe(exit ? (main.End - main.EndControl).xz : (main.StartControl - main.Start).xz);
                 float2 point = Bezier(other, 0.5f).xz;
-                if (Plan.Cross(heading, point - joint.xz) * side > 0f) return false;
+                float across = Plan.Cross(heading, point - joint.xz);
+                if (across * side > 0f && (!Swapped(pieces, main.Strand, swapped) || OppositeBeside(pieces, joint.xz, heading, across > 0f ? 1f : -1f))) return false;
             }
             return true;
+        }
+
+        /// <summary>Whether a main line crosses its own highway's other carriageway somewhere (it has swapped sides).</summary>
+        private static bool Swapped(List<PlannedPiece> pieces, int strand, Dictionary<int, bool> known)
+        {
+            if (known.TryGetValue(strand, out bool found)) return found;
+            foreach (var a in pieces)
+            {
+                if (a.Strand != strand || a.Role != Role.Mainline || found) continue;
+                foreach (var b in pieces)
+                {
+                    if (b.Strand == strand || b.Role != Role.Mainline || found) continue;
+                    for (int k = 0; k < 8 && !found; k++)
+                        for (int m = 0; m < 8 && !found; m++)
+                        {
+                            float3 a0 = Bezier(a, k / 8f), a1 = Bezier(a, (k + 1) / 8f), b0 = Bezier(b, m / 8f), b1 = Bezier(b, (m + 1) / 8f);
+                            found = math.dot(math.normalizesafe(a1.xz - a0.xz), math.normalizesafe(b1.xz - b0.xz)) < -0.5f && Plan.Intersect(a0.xz, a1.xz, b0.xz, b1.xz, out _, out _);
+                        }
+                }
+            }
+            known[strand] = found;
+            return found;
+        }
+
+        /// <summary>Whether a main line carrying traffic the other way runs beside a point, on the given side of a heading (+1 left).</summary>
+        private static bool OppositeBeside(List<PlannedPiece> pieces, float2 at, float2 heading, float side)
+        {
+            foreach (var piece in pieces)
+            {
+                if (piece.Role != Role.Mainline) continue;
+                for (int k = 0; k < 8; k++)
+                {
+                    float3 a = Bezier(piece, k / 8f), b = Bezier(piece, (k + 1) / 8f);
+                    if (math.dot(math.normalizesafe(b.xz - a.xz), heading) > -0.7f) continue;
+                    float distance = Plan.DistanceToSegment(at, a.xz, b.xz, out float fraction);
+                    if (distance < 60f && Plan.Cross(heading, math.lerp(a.xz, b.xz, fraction) - at) * side > 0f) return true;
+                }
+            }
+            return false;
         }
 
         private static float EdgeDistance(float2[] polygon, float2 point)

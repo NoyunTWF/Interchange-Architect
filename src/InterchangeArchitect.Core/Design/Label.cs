@@ -21,8 +21,9 @@ namespace InterchangeArchitect.Core.Design
 
         private struct Counts
         {
-            public int Loops, EntryLoops, Tight, Sweeping, Windmills, Diagonals, Collectors;
-            public bool Main;
+            public int Loops, EntryLoops, Tight, Sweeping, Windmills, Diagonals, Collectors, Swaps;
+            public bool Main, OppositeLoops;
+            public float CrossSpread;
         }
 
         private static bool IsRamp(Strand strand) =>
@@ -33,6 +34,20 @@ namespace InterchangeArchitect.Core.Design
             var counts = new Counts();
             // A flyover sweeps when its tightest curve is well over the stack-style connector radius (Grammar.SweepScale).
             float sweeping = layout.Standards.ConnectorRadius * (1f + Grammar.SweepScale) * 0.5f;
+            // A highway whose carriageways cross each other has swapped sides; how far apart the two highways' own crossings
+            // sit distinguishes a hollow central square (diverging windmill) from a compact crossing.
+            var crossPoints = new List<float2>();
+            foreach (var a in layout.Strands)
+                foreach (var b in layout.Strands)
+                    if (a.Role == Role.Mainline && b.Role == Role.Mainline && a.Id < b.Id && Grammar.Crossing(a, b, out float atA, out _))
+                    {
+                        if (a.Corridor == b.Corridor) counts.Swaps++;
+                        else crossPoints.Add(a.Path.PointAt(atA));
+                    }
+            for (int i = 0; i < crossPoints.Count; i++)
+                for (int j = i + 1; j < crossPoints.Count; j++)
+                    counts.CrossSpread = math.max(counts.CrossSpread, math.distance(crossPoints[i], crossPoints[j]));
+            var loopDirections = new List<float2>();
             foreach (var strand in layout.Strands)
             {
                 if (strand.Role == Role.Mainline) counts.Main = true;
@@ -44,35 +59,38 @@ namespace InterchangeArchitect.Core.Design
                 if (math.abs(turn) >= LoopTurn && strand.Role != Role.Direct)
                 {
                     counts.Loops++;
+                    loopDirections.Add(Plan.Direction(strand.Path.StartAngle));
                     // A loop that ends on the through road carries traffic onto it (A, as parclo A's loops are on-ramps).
                     if (layout.Nodes[strand.EndNode].Kind == NodeKind.Merge) counts.EntryLoops++;
                 }
-                else if (strand.Role == Role.SemiDirect && Windmill(layout, strand)) counts.Windmills++;
+                else if (Windmill(layout, strand)) counts.Windmills++;
                 else if (strand.Role == Role.SemiDirect || (strand.Role == Role.Direct && turn > 0.6f && layout.Site.Kind == SiteKind.System3 && !counts.Main))
                 {
                     // The radius its turn was designed at, not its leads' gentle arcs.
                     if (strand.DesignRadius >= sweeping) counts.Sweeping++; else counts.Tight++;
                 }
             }
+            if (loopDirections.Count == 2) counts.OppositeLoops = math.dot(loopDirections[0], loopDirections[1]) < -0.5f;
             return counts;
         }
 
         /// <summary>
-        /// A windmill's left turn: where it passes nearest the junction's middle it runs beside the road it joins (a stack's
-        /// cuts across the middle diagonally, a turbine's sweeps round it), having made its turn before the crossing.
+        /// A windmill's left turn: a blade that sweeps through its near quadrant across the target highway's arm before the
+        /// crossing (either joining before the middle or running on beside its target road through the middle; a stack's or
+        /// turbine's flyover never crosses its target carriageway before the middle).
         /// </summary>
-        private static bool Windmill(Layout layout, Strand strand)
+        internal static bool Windmill(Layout layout, Strand strand)
         {
             var end = layout.Nodes[strand.EndNode];
-            if (end.Kind != NodeKind.Merge || end.Host < 0) return false;
+            if (layout.Site.Kind != SiteKind.System4 || end.Kind != NodeKind.Merge || end.Host < 0 || strand.Path.Turn <= 0f) return false;
+            var host = layout.Strands[end.Host];
             float2 centre = layout.Site.Centre;
             int nearest = 0;
-            for (int k = 1; k < strand.Points.Length; k++)
-                if (math.distancesq(strand.Points[k], centre) < math.distancesq(strand.Points[nearest], centre)) nearest = k;
-            var host = layout.Strands[end.Host];
-            float2 along = Plan.Direction(strand.Path.AngleAt(strand.Stations[nearest])), target = Plan.Direction(host.Path.AngleAt(end.HostStation));
-            float reach = Standards.CarriagewayGap(host.Width) + host.Width + strand.Width + 10f;
-            return math.distance(strand.Points[nearest], centre) < reach && math.dot(along, target) > math.cos(math.radians(20f));
+            for (int k = 1; k < host.Points.Length; k++)
+                if (math.distancesq(host.Points[k], centre) < math.distancesq(host.Points[nearest], centre)) nearest = k;
+            float middle = host.Stations[nearest];
+            if (end.HostStation < middle) return true;
+            return Grammar.Crossing(strand, host, out _, out float atHost) && atHost < middle - 20f;
         }
 
         public static string Name(Layout layout, Design design, int levels)
@@ -121,11 +139,14 @@ namespace InterchangeArchitect.Core.Design
         {
             string collectors = counts.Collectors > 0 ? " with collector roads" : "";
             int flyovers = counts.Tight + counts.Sweeping;
-            // Windmill left turns, with loops only: the windmill and the clovermill (DE WP Kleeblatt-Windmühle).
+            // Carriageways that swap sides and spread wide round a hollow central square form a diverging windmill.
+            if (counts.Swaps > 0)
+                return flyovers == 0 && counts.Loops == 0 && counts.Windmills == 0 && counts.CrossSpread >= 80f ? "Diverging windmill" : Custom;
+            // Windmill left turns, with opposite loops only: the windmill and the clovermill (DE WP Kleeblatt-Windmühle).
             if (counts.Windmills > 0 && flyovers == 0)
             {
                 if (counts.Loops == 0 && counts.Windmills == 4) return "Windmill";
-                if (counts.Loops == 2 && counts.Windmills == 2) return "Clovermill" + collectors;
+                if (counts.Loops == 2 && counts.Windmills == 2 && counts.OppositeLoops) return "Clovermill" + collectors;
                 return Custom;
             }
             if (counts.Windmills > 0) return Custom;
@@ -154,6 +175,7 @@ namespace InterchangeArchitect.Core.Design
         private static string Service(Layout layout, Design design)
         {
             if (ServiceRings.Name(layout) is string roundabout) return roundabout;
+            if (ServiceContraflow.Name(layout) is string contraflow) return contraflow;
             // Per highway direction: does traffic leave by diagonal, loop or both, and join the same way?
             var mains = new List<int>();
             foreach (var strand in layout.Strands) if (strand.Role == Role.Mainline) mains.Add(strand.Id);

@@ -54,6 +54,9 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         public bool Shared;
 
+        /// <summary>4 legs: each highway's carriageways swap sides on every arm round a hollow central square (Braids).</summary>
+        public bool Braided;
+
         public string Key;
 
         public string MakeKey()
@@ -63,6 +66,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 text.Append("Service ").Append(SinglePoint ? "single-point" : Spread ? "spread" : "tight");
                 if (Terminal != ServiceTerminal.Junctions) text.Append(' ').Append(Terminal);
+                if (Collectors) text.Append(" collectors");
                 for (int d = 0; d < 2; d++) text.Append(" | d").Append(d).Append(" off ").Append(Off[d]).Append(" on ").Append(On[d]);
             }
             else
@@ -70,6 +74,7 @@ namespace InterchangeArchitect.Core.Design
                 text.Append(Kind == SiteKind.Service3 ? "Service3" : Kind == SiteKind.System4 ? "System4" : "System3");
                 if (Collectors) text.Append(" collectors");
                 if (Shared) text.Append(" shared");
+                if (Braided) text.Append(" braided");
                 text.Append(MainA < 0 ? " Y" : string.Format(CultureInfo.InvariantCulture, " main {0}-{1} stem {2}", MainA, MainB, Stem));
                 foreach (var movement in Movements)
                     if (!movement.Through) text.Append(" | ").Append(movement.From).Append('>').Append(movement.To).Append(' ').Append(movement.Form);
@@ -197,6 +202,7 @@ namespace InterchangeArchitect.Core.Design
             designs.Add(single);
             ServiceRings.Enumerate(designs);
             ServiceCollectors.Enumerate(designs);
+            ServiceContraflow.Enumerate(designs);
         }
 
         // ── building a design's layout ──
@@ -516,11 +522,14 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private static bool PlaceAll(Layout layout, List<RampSpec> specs, bool fan = false)
         {
-            // A windmill's ramp joins its road next to the middle, inside the right turn joining the same road: it goes first.
-            int Order(RampSpec spec) => spec.Form == RampForm.Collector ? -2 : spec.Form == RampForm.Windmill ? -1
+            // A windmill's blades sweep round the loops beside the middle and inside the right turns (Breitscheid, Bonn/Siegburg):
+            // with windmills the loops go first, then the blades, then the right turns round them.
+            bool windmills = specs.Exists(spec => spec.Form == RampForm.Windmill);
+            int Order(RampSpec spec) => spec.Form == RampForm.Collector ? (windmills ? -3 : -2) : spec.Form == RampForm.Windmill ? -1
+                : windmills ? (spec.Form == RampForm.Loop ? -2 : 0)
                 : fan ? (spec.Form == RampForm.Loop ? 0 : spec.Form == RampForm.Direct ? 2 : 1)
                 : spec.Form == RampForm.Loop ? 1
-                : spec.Form == RampForm.SemiDirect || spec.Form == RampForm.Sweep || spec.Form == RampForm.Windmill || (spec.Start.Kind == AnchorKind.Branch && spec.Start.Straight) ? 2 : 0;
+                : spec.Form == RampForm.SemiDirect || spec.Form == RampForm.Sweep || (spec.Start.Kind == AnchorKind.Branch && spec.Start.Straight) ? 2 : 0;
             var ordered = new List<(int Order, int Index, RampSpec Spec)>();
             for (int i = 0; i < specs.Count; i++) ordered.Add((Order(specs[i]), i, specs[i]));
             ordered.Sort((x, y) => x.Order != y.Order ? x.Order.CompareTo(y.Order) : x.Index.CompareTo(y.Index));
@@ -632,12 +641,18 @@ namespace InterchangeArchitect.Core.Design
             void Add(RampForm[] chosen)
             {
                 int loops = 0;
-                foreach (var form in chosen) if (form == RampForm.Loop) loops++;
+                bool hasWindmill = false;
+                foreach (var form in chosen)
+                {
+                    if (form == RampForm.Loop) loops++;
+                    if (form == RampForm.Windmill) hasWindmill = true;
+                }
                 foreach (bool collectors in new[] { false, true })
                 {
                     // Collector roads take a cloverleaf's weaving off its main lines; a hybrid of loops and flyovers (the
-                    // cloverstack) gets them beside every carriageway, its flyovers fanning off them too.
-                    if (collectors && loops < 1) continue;
+                    // cloverstack) gets them beside every carriageway, its flyovers fanning off them too. Windmill designs
+                    // run blades beside the highways themselves and keep opposite loops off the same carriageway.
+                    if (collectors && (loops < 1 || hasWindmill)) continue;
                     var design = new Design { Kind = SiteKind.System4, Collectors = collectors };
                     for (int from = 0; from < 4; from++)
                         for (int to = 0; to < 4; to++)
@@ -656,14 +671,15 @@ namespace InterchangeArchitect.Core.Design
                 for (int i = 0; i < 4; i++) { chosen[i] = forms[rest % 3]; rest /= 3; }
                 Add(chosen);
             }
-            // Windmill left turns, with loops only (the windmill and the clovermill): their ramps pass the middle beside the
-            // road they join, which mixes badly with flyovers cutting through it.
-            for (int combination = 0; combination < (Windmills ? 15 : 0); combination++)
+            // Windmill left turns, with loops only (the windmill and the clovermill): a windmill sweeps through the quadrant a
+            // flyover would cut across.
+            for (int combination = 0; combination < 15; combination++)
             {
                 var chosen = new RampForm[4];
                 for (int i = 0; i < 4; i++) chosen[i] = (combination & (1 << i)) != 0 ? RampForm.Loop : RampForm.Windmill;
                 Add(chosen);
             }
+            Braids.Enumerate(site, rights, lefts, designs);
             // The compact stack: left turns as flyovers off the right turns, tight or sweeping.
             foreach (var form in new[] { RampForm.SemiDirect, RampForm.Sweep })
             {
@@ -672,11 +688,8 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
-        /// <summary>The windmill left turns are enumerated (off until their shape reads as a real windmill in the gallery).</summary>
-        internal static bool Windmills;
-
-        /// <summary>A windmill's tight turn: between a loop and a stack's flyover (DE WP: "much sharper turns" than a turbine).</summary>
-        internal static float WindmillRadius(Standards standards) => standards.ConnectorRadius * 0.8f;
+        /// <summary>A windmill's sweeping turn: wider than a cloverleaf loop, tighter than a turbine's flyover (Breitscheid, Bonn/Siegburg).</summary>
+        internal static float WindmillRadius(Standards standards) => standards.LoopRadius * 1.9f;
 
         /// <summary>
         /// 4-leg designs share their parts: each right turn has two shapes (hugging its corner, or wrapped round the loop in its
@@ -706,8 +719,9 @@ namespace InterchangeArchitect.Core.Design
         {
             var wide = new HashSet<int>();
             // ponytail: a turbine's sweeping flyovers cross wrapped right turns out on the legs (decks over 80 m with nowhere
-            // for a pillar): designs with sweeps keep hugging right turns. Upgrade: sweeps placed round the wrapped ones.
-            if (design.Movements.Exists(movement => movement.Form == RampForm.Sweep)) return wide;
+            // for a pillar): designs with sweeps keep hugging right turns. Windmill designs already sweep their right turns wide
+            // round the blades and loops via CrossingCost + ClearOfLoops without chopping the blade's exit window.
+            if (design.Movements.Exists(movement => movement.Form == RampForm.Sweep || movement.Form == RampForm.Windmill)) return wide;
             int Opposite(int leg)
             {
                 foreach (var movement in design.Movements) if (movement.Through && movement.From == leg) return movement.To;
@@ -848,8 +862,19 @@ namespace InterchangeArchitect.Core.Design
             // level at its grade between the crossing and its lead (docs/PLANNER-REQUESTS 11).
             if (movement.Form == RampForm.SemiDirect || movement.Form == RampForm.Sweep)
                 spec.Climb = (Standards.CrossingGap + 0.4f) / standards.Grade(Role.SemiDirect);
-            spec.Role = movement.Form == RampForm.Loop ? Role.Loop : movement.Form == RampForm.Direct ? Role.Direct : Role.SemiDirect;
+            // A windmill's blade is a tight, slow turn like a loop's, and weaves with the loop after it as two loops do.
+            spec.Role = movement.Form == RampForm.Loop || movement.Form == RampForm.Windmill ? Role.Loop : movement.Form == RampForm.Direct ? Role.Direct : Role.SemiDirect;
             spec.Radius = movement.Form == RampForm.Windmill ? WindmillRadius(standards) : standards.Radius(spec.Role) * (movement.Form == RampForm.Sweep ? SweepScale : 1f);
+            // Round a windmill's blades the right turns sweep wide and cross nothing (the outer ring of Breitscheid and
+            // Bonn/Siegburg): a crossing costs far more than the longer curve.
+            if (movement.Form == RampForm.Direct && design.Movements.Exists(other => other.Form == RampForm.Windmill))
+            {
+                bool hasLoops = design.Movements.Exists(other => other.Form == RampForm.Loop);
+                spec.Radius *= hasLoops ? 0.85f : 1.4f;
+                spec.CrossingCost = 1000f;
+                spec.ClearOfLoops = true;
+                spec.Candidates = 10;
+            }
             // A hybrid's loops with collector roads grow towards real cloverstacks' at Realistic (81 m, RealRanges from
             // OpenStreetMap), in proportion to the long fans round them; a smaller size keeps the usual loop (no room for more).
             if (movement.Form == RampForm.Loop && design.Collectors && design.Movements.FindAll(other => other.Form == RampForm.Loop).Count < 4)
@@ -866,12 +891,44 @@ namespace InterchangeArchitect.Core.Design
             {
                 spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - nearFrom - leads);
                 spec.End = Anchor.Entry(to.Id, toMiddle + nearTo + leads, to.Path.Length);
-                // A windmill's turn is done before the crossing, in its quadrant, outside any loop there (Bonn/Siegburg): it leaves
-                // well upstream and runs on beside the road it joins from before the middle.
+                // A windmill's blade leaves before the crossing, sweeps through its quadrant across the target highway's arm
+                // (its one outer bridge), then runs straight beside the target highway through the central crossing at its
+                // level and merges beyond it (Breitscheid, Bonn/Siegburg: 2 levels everywhere, no fish-hook merge before centre).
                 if (movement.Form == RampForm.Windmill)
                 {
-                    spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - nearFrom - leads - 2f * spec.Radius);
-                    spec.End.LeadFrom = toMiddle - nearTo - context.Width;
+                    // When a loop leaves the target highway right after the crossing (a clovermill), running a parallel blade
+                    // through the centre would cut straight across that loop's exit: instead the blade sweeps round the opposite
+                    // loop, crosses the opposing carriageway once, and merges before the crossing (pure 2 levels, zero loop
+                    // crossings). In a 4-blade windmill there are no loops, so the blade runs straight beside its target highway
+                    // through the middle and merges beyond the upper highway's bridge ramp (Breitscheid, Bonn/Siegburg).
+                    bool loopOnTo = design.Movements.Exists(other => other.Form == RampForm.Loop && other.From == movement.To);
+                    spec.FirstRadius = standards.ConnectorRadius;
+                    spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - nearFrom - leads);
+                    spec.ExtraTurn = math.PI;
+                    spec.Candidates = 10;
+                    if (loopOnTo)
+                    {
+                        // Room to drop from its outer bridge over the opposing carriageway down to ground before its merge lead,
+                        // turning parallel beside the target highway so the crossing stays square and well clear of the opposite loop.
+                        spec.Climb = (Standards.CrossingGap + 0.4f) / standards.Grade(Role.Loop);
+                        spec.FirstRadius = 0f;
+                        spec.End = Anchor.Entry(to.Id, 0f, toMiddle - nearTo - 20f);
+                        spec.End.Parallel = true;
+                        spec.End.LeadLength = math.max(0f, spec.Climb - 15f);
+                        spec.ClearOfLoops = true;
+                        spec.CrossingCost = 200f;
+                    }
+                    else
+                    {
+                        float mainClimb = (Standards.CrossingGap + 0.4f) / standards.Grade(Role.Mainline);
+                        float afterCentre = math.max(nearTo + leads + 15f, mainClimb + 8f);
+                        float endFrom = toMiddle + afterCentre;
+                        float endTo = math.min(to.Path.Length, endFrom + 28f);
+                        spec.Corridor = to.Corridor;
+                        spec.End = Anchor.Entry(to.Id, math.min(endFrom, endTo - 12f), endTo);
+                        spec.End.Parallel = true;
+                        spec.End.LeadLength = afterCentre + math.max(nearTo + 60f, mainClimb * 0.85f);
+                    }
                 }
             }
             return spec;
@@ -887,6 +944,7 @@ namespace InterchangeArchitect.Core.Design
 
         private static bool BuildFourLegs(Layout layout, Design design, int extension)
         {
+            if (design.Braided) return Braids.Build(layout, design, extension);
             var site = layout.Site;
             var parts = site.FourLegs;
             bool windmill = design.Movements.Exists(movement => movement.Form == RampForm.Windmill);
@@ -1171,7 +1229,10 @@ namespace InterchangeArchitect.Core.Design
                 float station = directionAt[d];
                 float At(float s) => host == main ? s : ServiceCollectors.Along(host, main.Path.PointAt(s));
                 // On a collector road its own ends are noses too: ramps keep an exit's (or entry's) spacing from them.
-                float low = host == main ? 0f : standards.SpacingSame + 10f, high = host == main ? host.Path.Length : host.Path.Length - standards.SpacingSame - 10f;
+                bool both = design.Off[d] == ServiceForm.Both || design.On[d] == ServiceForm.Both;
+                bool collectorBoth = design.Collectors && design.Off[d] == ServiceForm.Both && design.On[d] == ServiceForm.Both;
+                float collectorGap = collectorBoth ? standards.SpacingOnRamp + 10f : standards.SpacingSame + 10f;
+                float low = host == main ? 0f : collectorGap, high = host == main ? host.Path.Length : host.Path.Length - collectorGap;
                 float2 heading = Plan.Direction(main.Path.AngleAt(station));
                 // The crossroad's stations on this direction's right, and the crossroad side facing upstream.
                 int outward = Plan.Cross(heading, crossPath.PointAt(middle + 30f) - centre) < 0f ? 1 : -1;
@@ -1183,14 +1244,29 @@ namespace InterchangeArchitect.Core.Design
                 float bridgeEnd = (Standards.CrossingGap + 0.4f) / math.max(0.02f, crossroad.Grade);
                 float first = near + bridgeEnd + (design.Spread ? standards.SpreadExtra : 0f), last = first + standards.TightTerminal;
                 // A loop's terminal too is off the bridge (a loop hooking onto the deck was every parclo's flaw in review).
-                float loopNear = near + bridgeEnd, loopLast = math.max(near + 4f * standards.LoopRadius, loopNear) + standards.TightTerminal;
+                float loopNear = near + bridgeEnd;
+                float loopLast = collectorBoth
+                    ? math.max(loopNear + 2f * standards.LoopRadius, near + 2.4f * standards.LoopRadius)
+                    : math.max(near + 4f * standards.LoopRadius, loopNear) + standards.TightTerminal;
                 // A loop that slips onto or off the crossroad runs beside it for its taper: the diagonals' junction may sit out past it.
-                if (design.Off[d] == ServiceForm.Both || design.On[d] == ServiceForm.Both) last = math.max(last, loopLast);
-                // With collector roads the loops sit further out along it: the diagonals' junctions may too.
-                if (design.Collectors) last += 2f * standards.TightTerminal;
+                if (both) last = math.max(last, loopLast);
+                // With collector roads and a full cloverleaf, the diagonals meet the crossroad outside the loops' outer bulge so
+                // both exits and entries sweep cleanly round the loops on the ground with zero ramp-over-ramp bridges.
+                if (design.Collectors)
+                {
+                    if (collectorBoth) first = math.max(first, loopNear + 2.8f * standards.LoopRadius);
+                    last = math.max(last, first) + (collectorBoth ? 3f : 2f) * standards.TightTerminal;
+                }
                 float from = math.min(middle + outward * first, middle + outward * last), to = math.max(middle + outward * first, middle + outward * last);
                 float loopFrom = math.min(middle + outward * loopNear, middle + outward * loopLast), loopTo = math.max(middle + outward * loopNear, middle + outward * loopLast);
                 float before = station - near, after = station + near;
+                // On a collector road carrying both a diagonal and a loop on each half, place the two loops symmetrically
+                // half a loop-weave either side of the crossroad so neither loop bulges out into the outer diagonals' path.
+                float halfWeave = standards.SpacingLoops(false) * 0.5f + 4f;
+                float loopEntryLow = collectorBoth ? math.max(low, At(before) - 2.6f * standards.LoopRadius) : low;
+                float loopEntryHigh = collectorBoth ? math.min(At(before), At(station) - halfWeave) : At(before);
+                float loopExitLow = collectorBoth ? math.max(At(after), At(station) + halfWeave) : At(after);
+                float loopExitHigh = collectorBoth ? math.min(high, At(after) + 2.6f * standards.LoopRadius) : high;
                 if (design.SinglePoint)
                 {
                     float2 inward = -outward * crossHeading;
@@ -1209,23 +1285,25 @@ namespace InterchangeArchitect.Core.Design
                 }
                 int diagonalShare = d * 2, loopShare = d * 2 + 1;
                 bool diagonalPair = design.Off[d] != ServiceForm.Loop && design.On[d] != ServiceForm.Loop;
-                // Two loops share a terminal only when both meet the crossroad skewed (parclo AB); slip loops keep their own.
-                bool loopPair = design.Off[d] == ServiceForm.Loop && design.On[d] == ServiceForm.Loop;
+                // Two loops share a terminal when both meet the crossroad skewed (parclo AB, and a collector-road cloverleaf
+                // where sharing keeps the two loops symmetric and leaves room on the crossroad for the outer diagonals).
+                bool loopPair = (design.Off[d] == ServiceForm.Loop && design.On[d] == ServiceForm.Loop) || collectorBoth;
                 // Loops first: they sit in the corners next to the highway, the diagonals outside them.
                 if (design.On[d] != ServiceForm.Diagonal)
                 {
                     var loop = Spec(standards, "the loop onto the highway", Role.Loop, RampForm.Loop);
-                    // A loop only one direction uses slips off the crossroad (parclo A4); one both directions use meets it skewed (A2).
-                    float approach = design.On[d] == ServiceForm.Both ? SlipApproach : 60f;
+                    // A loop only one direction uses slips off the crossroad (parclo A4); one both directions use (or a paired
+                    // collector cloverleaf loop) meets it skewed at 60° so it hugs the quadrant inside the outer diagonals.
+                    float approach = design.On[d] == ServiceForm.Both && !collectorBoth ? SlipApproach : 60f;
                     loop.Start = Anchor.Terminal(crossroad.Id, loopFrom, loopTo, upstreamSide, loopPair ? loopShare : -1, outward, approach);
-                    loop.End = Anchor.Entry(host.Id, low, At(before));
+                    loop.End = Anchor.Entry(host.Id, math.min(loopEntryLow, loopEntryHigh - 12f), loopEntryHigh);
                     specs.Add(loop);
                 }
                 if (design.Off[d] != ServiceForm.Diagonal)
                 {
                     var loop = Spec(standards, "the loop off the highway", Role.Loop, RampForm.Loop);
-                    loop.Start = Anchor.Exit(host.Id, At(after), high);
-                    float approach = design.Off[d] == ServiceForm.Both ? SlipApproach : 60f;
+                    loop.Start = Anchor.Exit(host.Id, loopExitLow, math.max(loopExitHigh, loopExitLow + 12f));
+                    float approach = design.Off[d] == ServiceForm.Both && !collectorBoth ? SlipApproach : 60f;
                     loop.End = loopPair ? Shared(layout, crossroad, loopShare, -upstreamSide, false, loopFrom, loopTo, outward, approach)
                         : Anchor.Terminal(crossroad.Id, loopFrom, loopTo, -upstreamSide, -1, outward, approach);
                     specs.Add(loop);
@@ -1233,16 +1311,34 @@ namespace InterchangeArchitect.Core.Design
                 if (design.Off[d] != ServiceForm.Loop)
                 {
                     var off = Spec(standards, "the exit", Role.Diagonal, RampForm.Diagonal);
-                    off.Start = Anchor.Exit(host.Id, low, At(before));
+                    float offTo = collectorBoth ? math.max(low + 24f, At(before) - standards.SpacingExitEntry) : At(before);
+                    off.Start = Anchor.Exit(host.Id, low, offTo);
                     off.End = Anchor.Terminal(crossroad.Id, from, to, upstreamSide, diagonalPair ? diagonalShare : -1, outward, DiagonalApproach);
+                    if (collectorBoth)
+                    {
+                        off.Radius = math.min(off.Radius, math.max(Standards.MinimumRadius(Role.Diagonal) * 1.1f, standards.LoopRadius * 1.25f));
+                        off.CrossingCost = 2000f;
+                        off.ClearOfLoops = true;
+                        off.Candidates = 12;
+                        off.ExtraTurn = math.PI * 1.05f;
+                    }
                     specs.Add(off);
                 }
                 if (design.On[d] != ServiceForm.Loop)
                 {
                     var on = Spec(standards, "the entry", Role.Diagonal, RampForm.Diagonal);
+                    float onFrom = collectorBoth ? math.min(high - 24f, At(after) + standards.SpacingExitEntry) : At(after);
                     on.Start = diagonalPair ? Shared(layout, crossroad, diagonalShare, -upstreamSide, true, from, to, outward, DiagonalApproach)
                         : Anchor.Terminal(crossroad.Id, from, to, -upstreamSide, -1, outward, DiagonalApproach);
-                    on.End = Anchor.Entry(host.Id, At(after), high);
+                    on.End = Anchor.Entry(host.Id, onFrom, high);
+                    if (collectorBoth)
+                    {
+                        on.Radius = math.min(on.Radius, math.max(Standards.MinimumRadius(Role.Diagonal) * 1.1f, standards.LoopRadius * 1.25f));
+                        on.CrossingCost = 2000f;
+                        on.ClearOfLoops = true;
+                        on.Candidates = 12;
+                        on.ExtraTurn = math.PI * 1.05f;
+                    }
                     specs.Add(on);
                 }
             }

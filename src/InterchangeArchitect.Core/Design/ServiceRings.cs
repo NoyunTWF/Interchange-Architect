@@ -19,6 +19,8 @@ namespace InterchangeArchitect.Core.Design
         ThreeLevel,
         /// <summary>The diverging diamond: the crossroad's two directions cross over each side of the highway, so every left turn is free (ServiceCrossovers).</summary>
         Diverging,
+        /// <summary>The contraflow-left: dedicated left-turn lanes peel left before the bridge and join the far-side on-ramps (ServiceContraflow).</summary>
+        ContraflowLeft,
     }
 
     /// <summary>
@@ -202,6 +204,7 @@ namespace InterchangeArchitect.Core.Design
         public static bool Build(Layout layout, Design design)
         {
             if (design.Terminal == ServiceTerminal.Diverging) return ServiceCrossovers.Build(layout, design);
+            if (design.Terminal == ServiceTerminal.ContraflowLeft) return ServiceContraflow.Build(layout, design);
             var frame = Base(layout);
             if (frame == null) return false;
             layout.BaseNodes = layout.Nodes.Count;

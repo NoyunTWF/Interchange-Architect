@@ -28,7 +28,7 @@ namespace InterchangeArchitect.Core.Design
 
         private static Family Make(string name, string group, SiteKind[] kinds, string also = "") => new Family { Name = name, Group = group, Kinds = kinds, Also = also };
 
-        /// <summary>Every family the grammar enumerates and the labeller names (the windmills stay out until they are enumerated).</summary>
+        /// <summary>Every family the grammar enumerates and the labeller names.</summary>
         private static readonly Family[] Catalogue =
         {
             Make("Trumpet A", ThreeGroup, ThreeWay, "trumpet"), Make("Trumpet B", ThreeGroup, ThreeWay, "trumpet"),
@@ -39,17 +39,21 @@ namespace InterchangeArchitect.Core.Design
             Make("Cloverleaf with one flyover", CrossGroup, Crossing),
             Make("Cloverleaf with one flyover with collector roads", CrossGroup, Crossing, "C-D roads"),
             Make("Cloverstack", CrossGroup, Crossing), Make("Cloverstack with collector roads", CrossGroup, Crossing, "C-D roads"),
+            Make("Clovermill", CrossGroup, Crossing),
             Make("Pretzel", CrossGroup, Crossing), Make("Pretzel with collector roads", CrossGroup, Crossing, "C-D roads"),
             Make("Quarter-clover turbine", CrossGroup, Crossing), Make("Turbine", CrossGroup, Crossing, "whirlpool"),
+            Make("Windmill", CrossGroup, Crossing), Make("Diverging windmill", CrossGroup, Crossing, "braided"),
             Make("Stack", CrossGroup, Crossing), Make("Four-level stack", CrossGroup, Crossing),
             Make("Turbine-stack hybrid", CrossGroup, Crossing),
             Make("Diamond (tight)", ServiceGroup, Service), Make("Diamond (spread)", ServiceGroup, Service),
             Make("Single-point", ServiceGroup, Service, "SPUI"), Make("Diverging diamond", ServiceGroup, Service, "DDI"),
+            Make("Contraflow-left", ServiceGroup, Service, "CFL"),
             Make("Parclo A2", ServiceGroup, Service, "partial cloverleaf"), Make("Parclo B2", ServiceGroup, Service, "partial cloverleaf"),
             Make("Parclo A4", ServiceGroup, Service, "partial cloverleaf"), Make("Parclo B4", ServiceGroup, Service, "partial cloverleaf"),
             Make("Parclo AB2", ServiceGroup, Service, "partial cloverleaf"),
             Make("Parclo AB2 with collector roads", ServiceGroup, Service, "partial cloverleaf C-D roads"),
             Make("Cloverleaf (service)", ServiceGroup, Service),
+            Make("Cloverleaf (service) with collector roads", ServiceGroup, Service, "C-D roads"),
             Make("Dumbbell", ServiceGroup, Service, "roundabout"), Make("Dogbone", ServiceGroup, Service, "roundabout raindrop"),
             Make("Two-bridge roundabout", ServiceGroup, Service, "roundabout"), Make("Three-level roundabout", ServiceGroup, Service, "roundabout"),
         };
@@ -69,7 +73,8 @@ namespace InterchangeArchitect.Core.Design
 
         // ── what a design aims to be, from its parts (the labeller names what it measures; a squeezed design can come out as another) ──
 
-        private static TurnForm Form(RampForm form) => form == RampForm.Loop ? TurnForm.Loop : form == RampForm.Sweep ? TurnForm.Sweep : TurnForm.Flyover;
+        private static TurnForm Form(RampForm form) =>
+            form == RampForm.Loop ? TurnForm.Loop : form == RampForm.Sweep ? TurnForm.Sweep : form == RampForm.Windmill ? TurnForm.Windmill : TurnForm.Flyover;
 
         private static TurnForm Form(ServiceForm form) => form == ServiceForm.Loop ? TurnForm.Loop : form == ServiceForm.Both ? TurnForm.Both : TurnForm.Diagonal;
 
@@ -99,6 +104,8 @@ namespace InterchangeArchitect.Core.Design
                     recipe.Turns = turns;
                     break;
                 case RecipeKind.Four:
+                    recipe.Braided = design.Braided;
+                    if (recipe.Braided) break;
                     var lefts = new TurnForm[4];
                     foreach (var movement in design.Movements)
                         if (!movement.Through && movement.Form != RampForm.Direct && movement.From >= 0 && movement.From < 4) lefts[movement.From] = Form(movement.Form);
@@ -124,6 +131,7 @@ namespace InterchangeArchitect.Core.Design
                 case ServiceTerminal.TwoBridge: return "two-bridge";
                 case ServiceTerminal.ThreeLevel: return "three-level";
                 case ServiceTerminal.Diverging: return "diverging";
+                case ServiceTerminal.ContraflowLeft: return "contraflow";
                 default: return "";
             }
         }
@@ -141,7 +149,8 @@ namespace InterchangeArchitect.Core.Design
                 case RecipeKind.Three:
                     return own.Y == recipe.Y && (own.Y || (own.Turns[0] == recipe.Turns[0] && own.Turns[1] == recipe.Turns[1]));
                 case RecipeKind.Four:
-                    if (own.Shared != recipe.Shared) return false;
+                    if (own.Braided != recipe.Braided || own.Shared != recipe.Shared) return false;
+                    if (own.Braided) return true;
                     for (int turn = 0; turn < (recipe.Fixed ? 1 : 4); turn++)
                     {
                         bool same = true;
@@ -168,12 +177,13 @@ namespace InterchangeArchitect.Core.Design
         {
             var recipe = RecipeOf(design);
             if (recipe == null) return new string[0];
-            int loops = 0, flyovers = 0, sweeps = 0;
+            int loops = 0, flyovers = 0, sweeps = 0, windmills = 0;
             foreach (var form in recipe.Turns)
             {
                 if (form == TurnForm.Loop) loops++;
                 if (form == TurnForm.Flyover) flyovers++;
                 if (form == TurnForm.Sweep) sweeps++;
+                if (form == TurnForm.Windmill) windmills++;
             }
             string collectors = recipe.Collectors ? " with collector roads" : "";
             switch (recipe.Kind)
@@ -186,6 +196,10 @@ namespace InterchangeArchitect.Core.Design
                     if (sweeps == 1) return new[] { "Semi-directional T" };
                     return new[] { "Directional T", "Semi-directional trumpet" };
                 case RecipeKind.Four:
+                    if (recipe.Braided) return new[] { "Diverging windmill" };
+                    if (windmills == 4) return new[] { "Windmill" };
+                    if (loops == 2 && windmills == 2 && recipe.Turns[0] == recipe.Turns[2]) return new[] { "Clovermill" };
+                    if (windmills > 0) return new string[0];
                     if (loops == 4) return new[] { "Cloverleaf" + collectors };
                     if (loops == 3) return new[] { "Cloverleaf with one flyover" + collectors };
                     if (loops == 2 && flyovers == 2) return new[] { "Cloverstack" + collectors };
@@ -203,6 +217,7 @@ namespace InterchangeArchitect.Core.Design
                         case "two-bridge": return new[] { "Two-bridge roundabout" };
                         case "three-level": return new[] { "Three-level roundabout" };
                         case "diverging": return new[] { "Diverging diamond" };
+                        case "contraflow": return new[] { "Contraflow-left" };
                     }
                     if (recipe.SinglePoint) return new[] { "Single-point" };
                     string first = Side(recipe.Turns[0], recipe.Turns[1]), second = Side(recipe.Turns[2], recipe.Turns[3]);
@@ -582,6 +597,7 @@ namespace InterchangeArchitect.Core.Design
                     built.RecipeTurns.Add(entry);
                     break;
                 case RecipeKind.Four:
+                    if (built.Recipe.TurnCount == 0) break;
                     var lefts = new string[4];
                     foreach (var movement in design.Movements)
                         if (!movement.Through && movement.Form != RampForm.Direct && movement.From >= 0 && movement.From < 4)
