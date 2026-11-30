@@ -90,7 +90,7 @@ site of their kind in any city.
 | `others` | string[] | Up to 3 family names to try instead (with `failed`, ones that fit; with `cramped`, a roomier one) |
 | `cramped` | string | Why the pick would look cramped here (squeezed, or more levels than real ones of its family); it can still be built |
 | `canSave`, `custom`, `canEdit` | boolean | The design on show can be saved; it is no named type; it can be changed |
-| `turns` | object[] | The design's turns, at most 8: `label` (e.g. "From the west to the north") and `form` (`Loop`, `Flyover`, `Sweep`, `Diagonal` or `Both`; others are dropped) |
+| `turns` | object[] | The design's turns, at most 8: `label` (e.g. "From the west to the north") and `form` (`Loop`, `Flyover`, `Sweep`, `Windmill`, `Diagonal` or `Both`; others are dropped) |
 | `choices` | object[] | The forms a turn may take: `form` and its `label` (e.g. "Sweeping flyover") |
 | `collectorsShown`, `collectors` | boolean | Collector roads can go with these turns, and are on |
 | `levels`, `mostLevels` | number | The most levels the design may stack (0 for any) and the highest choice, 1-20 |

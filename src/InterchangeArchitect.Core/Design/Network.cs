@@ -588,11 +588,12 @@ namespace InterchangeArchitect.Core.Design
 
         internal static bool Symmetric(Design design)
         {
+            if (design.Braided) return false;
             var forms = new RampForm[4];
             for (int i = 0; i < 4; i++) forms[i] = RampForm.Direct;
             foreach (var movement in design.Movements)
                 if (!movement.Through && movement.Turn > 0f && movement.From >= 0 && movement.From < 4) forms[movement.From] = movement.Form;
-            return forms[0] == forms[2] && forms[1] == forms[3];
+            return forms[0] == forms[2] && forms[1] == forms[3] && forms[0] != RampForm.Windmill && forms[1] != RampForm.Windmill;
         }
 
         private static IEnumerable<List<Leg>> Subsets(List<Leg> legs, int size)

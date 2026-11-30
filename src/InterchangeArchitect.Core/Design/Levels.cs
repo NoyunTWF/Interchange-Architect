@@ -338,6 +338,14 @@ namespace InterchangeArchitect.Core.Design
             // A collector road runs beside its main line, at its level.
             bool aThrough = a.Role == Role.Mainline || a.Role == Role.Crossroad || a.Role == Role.Collector;
             bool bThrough = b.Role == Role.Mainline || b.Role == Role.Crossroad || b.Role == Role.Collector;
+            // A ramp running parallel beside its target highway through the central crossing shares that highway's corridor
+            // (corridor < 100): against the other highway it takes the same over/under choice so both stay on two levels.
+            if (aThrough != bThrough && a.Corridor != b.Corridor && a.Corridor < 100 && b.Corridor < 100
+                && a.Role != Role.Trunk && b.Role != Role.Trunk)
+            {
+                aOver = false;
+                return false;
+            }
             aOver = !aThrough;
             return aThrough != bThrough && (a.Role == Role.Mainline || b.Role == Role.Mainline || a.Role == Role.Collector || b.Role == Role.Collector);
         }
@@ -812,12 +820,17 @@ namespace InterchangeArchitect.Core.Design
                 for (int k = 0; k < stations.Length; k++)
                 {
                     float along = start ? stations[k] : length - stations[k];
-                    if (along > reach) continue;
                     // An exit runs on ahead beside its host, an entry came along beside it.
                     float hostStation = node.HostStation + (start ? along : -along);
+                    float lateral = host != null ? math.distance(strand.Points[k], host.Path.PointAt(math.clamp(hostStation, 0f, host.Path.Length))) : float.MaxValue;
+                    // A windmill blade runs parallel beside its target highway from the central crossing to its merge: keep it
+                    // within BesideBand along that parallel run too so it glides down with the highway instead of forming a cliff.
+                    bool parallelBlade = !start && strand.Role == Role.Loop && host != null && strand.Corridor == host.Corridor
+                        && along <= 260f && lateral < host.HalfWidth + strand.HalfWidth + 6f;
+                    if (along > reach && !parallelBlade) continue;
                     float beside = host != null ? HeightAt(host, hostStation) : held;
                     // Where the two decks still overlap (the taper) they are one road surface: level with each other.
-                    bool taper = host != null && math.distance(strand.Points[k], host.Path.PointAt(math.clamp(hostStation, 0f, host.Path.Length))) < host.HalfWidth + strand.HalfWidth;
+                    bool taper = host != null && lateral < host.HalfWidth + strand.HalfWidth;
                     if (branch != null)
                     {
                         float branchStation = math.clamp(start ? along : branch.Path.Length - along, 0f, branch.Path.Length);
@@ -945,6 +958,8 @@ namespace InterchangeArchitect.Core.Design
                 if (crossing.Over == strand.Id && !InTunnel(layout, crossing))
                 {
                     float half = crossing.Span(strand, UnderHalfWidth(layout, crossing));
+                    // A windmill blade crosses its target highway on a curve, where the deck stays over the lower road slightly longer.
+                    if (strand.Corridor < 100 && strand.Role == Role.Loop) half += 2f;
                     zones.Add((crossing.OverStation - half, crossing.OverStation + half));
                 }
             zones.Sort((x, y) => x.From.CompareTo(y.From));
@@ -1121,6 +1136,7 @@ namespace InterchangeArchitect.Core.Design
                 // kept off the road below (NoCutZones). Over a cutting it asks for what the cutting falls short by, if anything.
                 if (crossing.Over != strand.Id || (crossing.Dips(layout) && !crossing.Shares(layout))) continue;
                 float half = crossing.Span(strand, UnderHalfWidth(layout, crossing));
+                if (strand.Corridor < 100 && strand.Role == Role.Loop) half += 2f;
                 stretches.Add((crossing.OverStation - half, crossing.OverStation + half, heights ? Required(layout, crossing) : 0f));
             }
             if (stretches.Count == 0) return stretches;
