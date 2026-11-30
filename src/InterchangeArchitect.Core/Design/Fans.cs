@@ -1,5 +1,6 @@
 // Interchange Architect. Original work by TevBenji, 2026-11. GPL-3.0.
 using System.Collections.Generic;
+using System.Threading;
 using Unity.Mathematics;
 
 namespace InterchangeArchitect.Core.Design
@@ -17,6 +18,41 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>Hosts tried at each end of a fan's ramp before it is left out.</summary>
         private const int FanHosts = 4;
+
+        // Keep a connected fan when an extra local turn would put its approach too close to another ramp.
+        private static InterchangePlan FitDirectionalFans(Site site, Core core, Weights weights, CancellationToken cancel, int possibleMovements)
+        {
+            InterchangePlan Fit(int turnLimit, bool keepHosts) => Build(site, core, new Variant
+            {
+                Core = core.Solved[0], Style = FanStyle.Shared, FanTurnLimit = turnLimit, KeepFanHosts = keepHosts,
+            }, weights, cancel, out _);
+
+            var approaches = Fit(0, false);
+            bool keepHosts = false;
+            if (!CompleteWideSite(site, approaches))
+            {
+                // Switching the highway one branch joins can leave too little climb for its opposite carriageway.
+                foreach (int limit in new[] { int.MaxValue, 0 })
+                {
+                    var fixedHosts = Fit(limit, true);
+                    if (fixedHosts == null || !BetterWideSite(fixedHosts, approaches)) continue;
+                    approaches = fixedHosts;
+                    keepHosts = true;
+                    if (CompleteWideSite(site, approaches)) break;
+                }
+            }
+            var best = approaches != null && BetterWideSite(approaches, core.Shared) ? approaches : core.Shared;
+            if (!CompleteWideSite(site, approaches)) return best;
+            // A single flyover can give several roads a new turn. Add more only while every end remains connected.
+            foreach (int limit in new[] { 1, 2, 4 })
+            {
+                if (best.Movements.Count == possibleMovements) break;
+                var extra = Fit(limit, keepHosts);
+                if (!CompleteWideSite(site, extra) || extra.Movements.Count <= best.Movements.Count) break;
+                best = extra;
+            }
+            return best;
+        }
 
         /// <summary>
         /// Highway legs the core interchange doesn't take (a fifth or sixth leg) each get a fan. Its inbound road runs on as the
@@ -124,8 +160,9 @@ namespace InterchangeArchitect.Core.Design
         /// other: the ways between legs that share an approach, and anything the core's ramps can't take. A way that turns
         /// back on itself is left out with its reason, as is a ramp that doesn't fit.
         /// </summary>
-        private static void Fill(Site site, Attempt attempt, Dictionary<(int, int), string> dropped, Dictionary<(int, int), int> retries, FanStyle style)
+        private static void Fill(Site site, Attempt attempt, Dictionary<(int, int), string> dropped, Dictionary<(int, int), int> retries, FanStyle style, int remaining)
         {
+            if (remaining == 0) return;
             var layout = attempt.Layout;
             var joined = new List<Leg>();
             foreach (var leg in site.Legs)
@@ -158,9 +195,8 @@ namespace InterchangeArchitect.Core.Design
                     if (needsOutbound) attempt.HalfLeft.RemoveAll(half => half.Leg == to && half.End == to.Out.End);
                 }
                 if (ramp == null)
-                {
                     attempt.SharedReasons[(from.In.End, to.In.End)] = Sentence(why ?? "its ramp doesn't fit beside the others");
-                }
+                else if (--remaining == 0) return;
             }
         }
 

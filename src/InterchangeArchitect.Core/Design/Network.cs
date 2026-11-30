@@ -117,7 +117,9 @@ namespace InterchangeArchitect.Core.Design
 
             /// <summary>The last resort: the core interchange alone, every highway leg beyond it reported.</summary>
             public bool CoreOnly;
-            public bool ApproachFansOnly;
+            // A checked set of shared approaches can gain local turns while it still serves every end.
+            public int FanTurnLimit = int.MaxValue;
+            public bool KeepFanHosts;
             public bool Hub => Through >= 0;
         }
 
@@ -129,6 +131,7 @@ namespace InterchangeArchitect.Core.Design
             public float RingRadius;
             public int ThroughHighways, Diamonds;
             public bool Hub;
+            public bool KeepFanHosts;
             public Layout Layout;
             public List<Crossing> Crossings;
             public readonly List<Link> Links = new List<Link>();
@@ -438,12 +441,7 @@ namespace InterchangeArchitect.Core.Design
                 core.Shared = Build(site, core, new Variant { Core = core.Solved[0], Style = FanStyle.Shared }, weights, cancel, out _);
                 core.Preferred = core.Shared;
                 if (site.DirectionalFans && !CompleteWideSite(site, core.Shared))
-                {
-                    // A local turn between neighbouring approaches can spoil the levels of a fan that already serves both roads.
-                    var approaches = Build(site, core, new Variant { Core = core.Solved[0], Style = FanStyle.Shared, ApproachFansOnly = true },
-                        weights, cancel, out _);
-                    if (approaches != null && BetterWideSite(approaches, core.Preferred)) core.Preferred = approaches;
-                }
+                    core.Preferred = FitDirectionalFans(site, core, weights, cancel, highways.Count * (highways.Count - 1));
                 if (CompleteWideSite(site, core.Preferred)) return core;
                 if (bestWideCore == null && FanLegs(site, core) <= MostFans)
                 {
@@ -712,7 +710,7 @@ namespace InterchangeArchitect.Core.Design
         {
             why = null;
             var design = variant.Core;
-            var attempt = new Attempt { Style = variant.Style };
+            var attempt = new Attempt { Style = variant.Style, KeepFanHosts = variant.KeepFanHosts };
             var used = new HashSet<Leg>();
             if (design != null)
             {
@@ -729,7 +727,7 @@ namespace InterchangeArchitect.Core.Design
             var layoutNow = attempt.Layout;
             // A network's streets, paths and junctions keep their shapes: the smooth pass is for one interchange's ramps.
             layoutNow.Plain = true;
-            layoutNow.WiderApproaches = variant.ApproachFansOnly;
+            layoutNow.WiderApproaches = variant.FanTurnLimit != int.MaxValue && !variant.KeepFanHosts;
             if (variant.Hub && !LayHub(site, attempt, used, dropped, variant, out why)) return null;
             // Highways the interchange doesn't take: a fan of ramps of their own (a fifth or sixth leg), else they join the
             // nearest highway's approach by spurs (the last resort).
@@ -748,7 +746,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     // Keep the two complete fan spines as hosts for the remaining approaches.
                     ShareApproaches(site, attempt, used, dropped, retries);
-                    if (!variant.ApproachFansOnly) Fill(site, attempt, dropped, retries, variant.Style);
+                    Fill(site, attempt, dropped, retries, variant.Style, variant.FanTurnLimit);
                 }
                 else Spurs(site, attempt, used, dropped);
             }
@@ -1271,7 +1269,7 @@ namespace InterchangeArchitect.Core.Design
         private static void Drop(Attempt attempt, Link link, Dictionary<(int, int), string> dropped, string reason, Dictionary<(int, int), int> retries)
         {
             // A fan's ramp gets other tries (another road to leave or join, the other kind of flyover) before it is left out.
-            if ((link.Key == -8 && link.To != null) || (link.Key == -6 && attempt.Layout.Site.DirectionalFans))
+            if ((link.Key == -8 && link.To != null) || (link.Key == -6 && attempt.Layout.Site.DirectionalFans && !attempt.KeepFanHosts))
             {
                 var key = (link.From.In.End, link.To?.In.End ?? link.Key);
                 retries.TryGetValue(key, out int tried);
