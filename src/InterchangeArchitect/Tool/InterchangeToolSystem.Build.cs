@@ -484,7 +484,13 @@ namespace InterchangeArchitect.Tool
                 if (rebuilt != null)
                 {
                     Log("roads built back: " + rebuilt.Summary);
-                    if (!rebuilt.Applied) run.Report.Add("Your old roads could not all be built back. The log has the details.");
+                    // The interchange is gone but the old roads aren't back: the record stays, so Remove can build them again.
+                    if (!rebuilt.Applied)
+                    {
+                        run.Report.Add("Your old roads aren't back yet. Press Remove last interchange again to build them.");
+                        FinishBuild(false, "Not finished: your old roads aren't back yet.");
+                        return;
+                    }
                 }
                 // The open ends the build joined should all be there again, as they were.
                 // With the picked ends again: a junction the interchange replaced is back when its roads read as its arms.

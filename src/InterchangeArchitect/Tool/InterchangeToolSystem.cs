@@ -30,7 +30,7 @@ namespace InterchangeArchitect.Tool
         // A big stack or a trumpet with long ramps still fits in well under this.
         private const float LargestSide = 3000f;
         private readonly List<float2> corners = new List<float2>();
-        private readonly List<(float2[] Corners, bool Closed, float3[] Picked, float Margin)> history = new List<(float2[], bool, float3[], float)>();
+        private readonly List<(float2[] Corners, bool Closed, float3[] Picked, float Margin, bool Picking)> history = new List<(float2[], bool, float3[], float, bool)>();
         private readonly RightClickGesture rightClick = new RightClickGesture();
         private bool areaClosed;
         private int dragging = -1;
@@ -196,6 +196,8 @@ namespace InterchangeArchitect.Tool
             picked.Clear();
             picked.AddRange(last.Picked);
             pickMargin = last.Margin;
+            // Picked ends belong to picking: back in the mode they were saved in, or a drawn area would join every end in it.
+            State.Picking = last.Picking;
             dragging = -1;
             Replan();
         }
@@ -403,7 +405,7 @@ namespace InterchangeArchitect.Tool
             bool moved = math.distance(corners[corner], dragStart) > 0.5f;
             // A corner grown from an edge was remembered when it was inserted, so it replans even if it did not move.
             bool inserted = beforeDrag == null;
-            if (!inserted && moved) history.Add((beforeDrag, areaClosed, picked.ToArray(), pickMargin));
+            if (!inserted && moved) history.Add((beforeDrag, areaClosed, picked.ToArray(), pickMargin, State.Picking));
             beforeDrag = null;
             if (moved || inserted) Replan();
         }
@@ -435,7 +437,7 @@ namespace InterchangeArchitect.Tool
 
         private void Remember()
         {
-            history.Add((corners.ToArray(), areaClosed, picked.ToArray(), pickMargin));
+            history.Add((corners.ToArray(), areaClosed, picked.ToArray(), pickMargin, State.Picking));
             if (history.Count > 64) history.RemoveAt(0);
         }
 
