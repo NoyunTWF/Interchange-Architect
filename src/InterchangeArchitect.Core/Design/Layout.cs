@@ -77,6 +77,12 @@ namespace InterchangeArchitect.Core.Design
         public float[] Stations, Heights, Original;
         public bool[] Bridge;
 
+        /// <summary>Samples in a tunnel (a track or path deep enough under the ground); the ground over them stays.</summary>
+        public bool[] Tunnel;
+
+        /// <summary>Path passes under highway roads in an underpass rather than over them on a footbridge (when a footbridge didn't fit).</summary>
+        public bool Underpass;
+
         public float HalfWidth => Width * 0.5f;
 
         public int LanesAt(float station)
@@ -245,6 +251,9 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>A network's layout: the smooth pass leaves it as laid (its pieces are cut as rough).</summary>
         public bool Plain;
+
+        /// <summary>How tracks and paths get under roads they cross: lifted roads by default, or cuttings / tunnels for networks.</summary>
+        public UnderMode Under;
 
         /// <summary>The design's movements whose ramps are one lane wide whatever the lane rule says (Lanes.Balance found no balance for two).</summary>
         internal HashSet<int> Narrow;

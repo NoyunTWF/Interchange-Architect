@@ -41,6 +41,8 @@ namespace InterchangeArchitect.Tool
         private static readonly Color Cut = new Color(0.95f, 0.35f, 0.3f, 1f);
         private static readonly Color Filled = new Color(0.4f, 0.85f, 0.4f, 1f);
         private static readonly Color TakenUp = new Color(1f, 0.15f, 0.15f, 0.75f);
+        // A tunnel is drawn on the ground over it, dashed: what runs beneath.
+        private static readonly Color Tunnel = new Color(0.55f, 0.45f, 0.85f, 0.9f);
         // A forced end above this stands on a pillar (GAME-FACTS 4: Elevated from 2 m with the flags).
         private const float PillarFrom = 2f;
         // Ground change shown every this many metres, and only where it is at least this much.
@@ -126,6 +128,11 @@ namespace InterchangeArchitect.Tool
             foreach (var piece in plan.Pieces)
             {
                 var curve = new Bezier4x3(piece.Start, piece.StartControl, piece.EndControl, piece.End);
+                if (piece.Structure == Structure.Tunnel)
+                {
+                    buffer.DrawDashedCurve(Edge, Tunnel, math.max(0.6f, width * 0.15f), OverlayRenderSystem.StyleFlags.Projected, curve, math.max(piece.Width, 4f), 8f, 6f);
+                    continue;
+                }
                 float high = math.max(piece.StartElevation, piece.EndElevation);
                 bool raised = high > 0.75f;
                 var style = raised ? (OverlayRenderSystem.StyleFlags)0 : OverlayRenderSystem.StyleFlags.Projected;

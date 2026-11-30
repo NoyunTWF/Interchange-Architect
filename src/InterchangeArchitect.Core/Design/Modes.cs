@@ -9,8 +9,9 @@ namespace InterchangeArchitect.Core.Design
     /// What each class of open end is, which classes may join, and the limits their roads keep.
     /// Path values are the game's, measured for Footbridge Builder (its docs/GAME-FACTS.md, 5–6 November 2026): Pavement Path
     /// 3 m wide, steepest 0.20, a raised piece at most 40 m (36 m used), a deck 6.2–6.3 m over a road, 3 m over a path.
-    /// Track values are placeholders until the game side measures them (docs/GAME-FACTS.md, "Tracks"): flatter, wider
-    /// curves and more clearance than roads, as real railways need.
+    /// Track clearances are the game's (docs/GAME-FACTS.md 10, 27 November 2026): a road 8.6 m over a track, a track 8.0 m over
+    /// a road, a tunnel under a ground road from 12.1 m down, no error down to a 40 m curve; the planned grades and radii are
+    /// a real railway's, far gentler than the game's 20 % and 40 m.
     /// </summary>
     internal static class Modes
     {
@@ -84,7 +85,8 @@ namespace InterchangeArchitect.Core.Design
             {
                 case LegClass.Train: return 150f;
                 case LegClass.Subway: return 80f;
-                case LegClass.Tram: return 25f;
+                // The game's tightest train curve is 40 m (TightCurve at 30 m); a tram keeps to it as well.
+                case LegClass.Tram: return 40f;
                 case LegClass.Path: case LegClass.BikePath: return 6f;
                 case LegClass.Highway: return Standards.MinimumRadius(Role.Mainline) * 0.5f;
                 default: return Standards.MinimumRadius(Role.Crossroad);
@@ -110,8 +112,10 @@ namespace InterchangeArchitect.Core.Design
         {
             switch (kind)
             {
-                case LegClass.Train: return 0.04f;
-                case LegClass.Subway: return 0.05f;
+                // A railway's steepest is about 4 %; on land steeper than that along its line it may go to 6 % (some mountain
+                // lines do) rather than be left out. The game allows 20 %.
+                case LegClass.Train: return 0.06f;
+                case LegClass.Subway: return 0.06f;
                 case LegClass.Tram: return 0.09f;
                 // 0.95 of the path's 0.20, as Footbridge Builder builds them.
                 case LegClass.Path: case LegClass.BikePath: return 0.19f;
@@ -135,8 +139,8 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>
         /// Deck to deck over a crossing, by what goes over what: 8 m between roads (GAME-FACTS 2); a path 6.8 m over a road
-        /// (the game's least 6.3 m and half a metre) and 3 m over a path; a road 5.5 m over a path (its 1.75 m underside and
-        /// the path's 2 m top, with a margin); 9 m over a track and 8.5 m for a track over anything (placeholders).
+        /// (the game's least 6.5 m and a margin) and 3 m over a path; a road 5.5 m over a path (its 1.75 m underside and
+        /// the path's 2 m top, with a margin); 9 m over a track (the game's 8.6 m) and 8.5 m for a track over anything (8.0 m).
         /// </summary>
         public static float Gap(LegClass over, LegClass under)
         {
@@ -147,5 +151,19 @@ namespace InterchangeArchitect.Core.Design
             if (bottom == Family.Walk) return 5.5f;
             return Standards.CrossingGap;
         }
+
+        /// <summary>
+        /// How deep under the ground a track or path is planned where it passes under a road in a tunnel: a train track 12.1 m
+        /// (between 3.4 and 12 m the game's own cutting hits the road), a path 6.5 m (GAME-FACTS 10, runs 20261127-232454 and
+        /// 20261128-065022), each with a margin, since the game draws each piece straight between its ends and reads the depth
+        /// from the ground it finds. 0 where the class doesn't tunnel.
+        /// </summary>
+        public static float TunnelDepth(LegClass kind) => FamilyOf(kind) == Family.Rail ? 13f : FamilyOf(kind) == Family.Walk ? 7f : 0f;
+
+        /// <summary>Whether this class can pass under a ground road in a tunnel.</summary>
+        public static bool Tunnels(LegClass kind) => TunnelDepth(kind) > 0f;
+
+        /// <summary>Whether this class may drop under a road (a cutting, or for a track a tunnel) instead of the road lifting over it.</summary>
+        public static bool Dips(LegClass kind) => FamilyOf(kind) == Family.Rail || FamilyOf(kind) == Family.Walk;
     }
 }

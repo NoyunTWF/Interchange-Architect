@@ -208,6 +208,13 @@ namespace InterchangeArchitect.Core
     /// <summary>Junction: an at-grade crossing or T of streets or paths, every road through it breaking there.</summary>
     public enum JointKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange, Joint, Junction }
 
+    /// <summary>
+    /// What a piece is built as: on the ground; a bridge (both ends forced elevated); in a cutting (the planned ground is lowered
+    /// for it, and the game lays it on that ground, or builds its own lowered piece where it runs into a tunnel's portal); in a
+    /// tunnel (both ends deep under the ground, which stays as it is).
+    /// </summary>
+    public enum Structure { Ground, Bridge, Cutting, Tunnel }
+
     /// <summary>A node of the plan: where pieces meet. Pieces meeting here carry its exact position, so the game merges them.</summary>
     public sealed class PlanJoint
     {
@@ -265,6 +272,12 @@ namespace InterchangeArchitect.Core
 
         /// <summary>What the piece carries: a highway's ramps are Highway; streets, paths and tracks their ends' class.</summary>
         public LegClass Class = LegClass.Highway;
+
+        /// <summary>
+        /// How it is built: Ground, Bridge (as <see cref="Elevated"/>), Cutting, Tunnel. A tunnel piece's end elevations are
+        /// negative (its depth under the ground); a cutting's are 0 over the lowered ground.
+        /// </summary>
+        public Structure Structure;
     }
 
     /// <summary>An open end the plan leaves as it is, and why.</summary>
@@ -559,6 +572,6 @@ namespace InterchangeArchitect.Core
         }
 
         internal static string Count(int count, string thing) =>
-            string.Format(CultureInfo.InvariantCulture, "{0} {1}{2}", count, thing, count == 1 ? "" : "s");
+            string.Format(CultureInfo.InvariantCulture, "{0} {1}{2}", count, thing, count == 1 ? "" : thing.EndsWith("s") ? "es" : "s");
     }
 }
