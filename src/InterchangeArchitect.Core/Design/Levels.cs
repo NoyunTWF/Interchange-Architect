@@ -921,7 +921,7 @@ namespace InterchangeArchitect.Core.Design
             // A highway ring (a network's hub) lifted anywhere is lifted all round: one level, as a rotary's deck is, and so is a
             // two-level roundabout's raised over its street (one that sits on the ground over a cutting follows the land). A
             // service interchange's street roundabout follows the land between the roads it crosses, as any road does.
-            bool deck = strand.Tier > 0 && !crossings.Exists(crossing => crossing.Over == strand.Id && Dip(layout, crossing));
+            bool deck = strand.Role == Role.Ring && strand.Tier > 0 && !crossings.Exists(crossing => crossing.Over == strand.Id && Dip(layout, crossing));
             if (strand.Role == Role.Ring && (strand.Class == LegClass.Highway || deck) && (heights || !deck))
             {
                 float most = float.MinValue;

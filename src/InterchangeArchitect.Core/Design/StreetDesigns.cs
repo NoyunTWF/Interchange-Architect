@@ -339,7 +339,7 @@ namespace InterchangeArchitect.Core.Design
             // junction's room past the one on, once that is placed).
             if (off) near += Layout.StreetJunctionGap + 2f;
             float far = near + Window;
-            bool before = off == travel > 0;
+            bool before = off == (travel > 0);
             float from = before ? at - far : at + near, to = before ? at - near : at + far;
             var anchor = Anchor.Terminal(main.Id, math.max(0f, from), math.min(main.Path.Length, to), -travel, -1, off ? travel : -travel, SlipDegrees);
             // Its straight off the street runs until the slip road is clear of the street beside it.
