@@ -1057,6 +1057,51 @@ namespace InterchangeArchitect.Core.Design
                 for (int k = 0; k < over.Points.Length; k++)
                     if (math.abs(over.Stations[k] - crossing.OverStation) <= half) over.Bridge[k] = true;
             }
+            ClearOfRaisedJunctions(layout);
+        }
+
+        /// <summary>
+        /// No road is laid on fill near a raised street junction (4 m and up, a bridge on one of its roads): the game cuts a piece
+        /// coming down from it onto fill where the deck nears the ground, and folds that edge when it ends nearer the junction
+        /// than half the street's width (GameRules.JunctionRoom; a raised roundabout and a diamond terminal were refused so, run
+        /// 20261130-113408). Held back this far, the fill's own bank leaves the game's first edge 12 m or more.
+        /// </summary>
+        private static void ClearOfRaisedJunctions(Layout layout)
+        {
+            const float clear = GameRules.JunctionRoom + 8f;
+            foreach (var node in layout.Nodes)
+            {
+                // The roads at the node and where along each it is: their ends, and the road it sits on part-way.
+                var at = new List<(Strand Strand, float Station)>();
+                foreach (var strand in layout.Strands)
+                {
+                    if (strand.Bridge == null || strand.Stations == null || strand.Stations.Length == 0) continue;
+                    float length = strand.Stations[strand.Stations.Length - 1];
+                    if (strand.StartNode == node.Id) at.Add((strand, 0f));
+                    if (strand.EndNode == node.Id) at.Add((strand, length));
+                    if (node.Host == strand.Id) at.Add((strand, node.HostStation));
+                }
+                if (at.Count < 2 || (at.Count < 3 && node.Host < 0)) continue;
+                bool street = false, raised = false;
+                foreach (var (strand, station) in at)
+                {
+                    street |= Modes.IsStreet(strand.Class);
+                    int k = Nearest(strand, station);
+                    raised |= strand.Bridge[k] && strand.Heights[k] - strand.Original[k] >= GameRules.BridgeHeight;
+                }
+                if (!street || !raised) continue;
+                foreach (var (strand, station) in at)
+                    for (int k = 0; k < strand.Points.Length; k++)
+                        if (math.abs(strand.Stations[k] - station) <= clear) strand.Bridge[k] = true;
+            }
+        }
+
+        private static int Nearest(Strand strand, float station)
+        {
+            int best = 0;
+            for (int k = 1; k < strand.Stations.Length; k++)
+                if (math.abs(strand.Stations[k] - station) < math.abs(strand.Stations[best] - station)) best = k;
+            return best;
         }
 
         /// <summary>The stretches of a road over a cutting below it (a dip that isn't a tunnel): its deck over the road below.</summary>
