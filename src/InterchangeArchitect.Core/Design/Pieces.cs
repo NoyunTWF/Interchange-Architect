@@ -17,12 +17,16 @@ namespace InterchangeArchitect.Core.Design
     {
         private const float MaximumTurn = math.PI / 3f;
 
+        /// <summary>Smoothed, a curve is cut into enough even pieces that each turns about this much in all (a target, not a limit).</summary>
+        private const float MaximumSmoothTurn = math.PI / 4f;
+
         /// <summary>The shortest piece a street starts with at its open end.</summary>
         private const float StreetEndPiece = 40f;
 
         public static void Emit(Layout layout, List<Crossing> crossings, Ground ground, InterchangePlan plan)
         {
             var site = layout.Site;
+            bool smooth = !site.Request.Rough && !layout.Plain && Smooth.On("cuts");
             float GroundAt(float2 point)
             {
                 if (ground == null) return site.Ground(point);
@@ -115,10 +119,15 @@ namespace InterchangeArchitect.Core.Design
                 {
                     float travelled = 0f;
                     var segments = strand.Path.Segments;
+                    // A spiral's curvature steps by a small share of the road's sharpest at each of its short arcs: on a road the
+                    // pass eased only a real jump (in a lead it kept as laid) needs a break; a road left as laid breaks at every one.
+                    float sharpest = 0f;
+                    foreach (var segment in segments) sharpest = math.max(sharpest, math.abs(segment.Curvature));
+                    float jump = smooth && strand.Laid != null ? math.max(1e-5f, 0.3f * sharpest) : 1e-5f;
                     for (int s = 0; s + 1 < segments.Count; s++)
                     {
                         travelled += segments[s].Length;
-                        if (math.abs(segments[s].Curvature - segments[s + 1].Curvature) > 1e-5f) bends.Add(travelled);
+                        if (math.abs(segments[s].Curvature - segments[s + 1].Curvature) > jump) bends.Add(travelled);
                     }
                 }
 
@@ -149,6 +158,33 @@ namespace InterchangeArchitect.Core.Design
                     foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
                     if (clear) hard.Add(station);
                 }
+                // A split's reverse curve is two pieces, cut where the halves have parted (Levels.SplitBreak), unless that is over a
+                // road below or where a pillar can't stand.
+                if (smooth && Smooth.On("splitcut"))
+                    foreach (bool first in new[] { true, false })
+                    {
+                        float split = first ? strand.SplitStart : strand.SplitEnd;
+                        if (split <= 0f) continue;
+                        float station = Levels.SplitBreak(layout, strand, first);
+                        if (float.IsNaN(station)) continue;
+                        bool clear = !InZone(station, true) && !InZone(station);
+                        foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
+                        if (clear) hard.Add(station);
+                    }
+                // The piece the game merges into the city's road ends where the smooth pass held the road straight and on the
+                // road's own grade, so the merged edge is one straight road (Smooth.CityPiece).
+                if (smooth && Smooth.On("citycut"))
+                    foreach (bool first in new[] { true, false })
+                    {
+                        if (!Smooth.Merges(layout, strand, first) || length < 3f * Smooth.CityPiece) continue;
+                        float station = first ? Smooth.CityPiece : length - Smooth.CityPiece;
+                        // Only where the road runs straight on there: a cut inside a bend would crowd out the one where it starts.
+                        if (math.abs(strand.Path.TurnBetween(first ? 0f : station, first ? station : length)) > math.radians(1f)) continue;
+                        // Optional, like the split's: never over a road below or where a pillar can't stand.
+                        bool clear = !InZone(station, true) && !InZone(station);
+                        foreach (float other in hard) if (math.abs(other - station) < RoomAt(other)) clear = false;
+                        if (clear) hard.Add(station);
+                    }
                 hard.Sort();
 
                 // Soft breaks: split ends, ground and bridge changes, and the bends of an elevated profile.
@@ -180,7 +216,7 @@ namespace InterchangeArchitect.Core.Design
                     for (int s = 0; s + 1 < stops.Count; s++)
                     {
                         cuts.Add(stops[s]);
-                        Subdivide(strand, elevation, stops[s], stops[s + 1], minimum, RoomAt(stops[s]), RoomAt(stops[s + 1]), zones, cuts);
+                        Subdivide(strand, elevation, stops[s], stops[s + 1], minimum, RoomAt(stops[s]), RoomAt(stops[s + 1]), zones, cuts, smooth ? Turned(strand) : null);
                     }
                 }
                 cuts.Add(length);
@@ -206,7 +242,7 @@ namespace InterchangeArchitect.Core.Design
                             plan.Joints.Add(new PlanJoint { Position = site.ToWorld(new float3(point.x, height, point.y)), Kind = JointKind.Joint, Elevation = height - GroundAt(point) });
                         }
                     }
-                    plan.Pieces.Add(Piece(layout, strand, s0, s1, plan.Joints[previousJoint], plan.Joints[endJoint], previousJoint, endJoint, site));
+                    plan.Pieces.Add(Piece(layout, strand, s0, s1, plan.Joints[previousJoint], plan.Joints[endJoint], previousJoint, endJoint, site, smooth));
                     previousJoint = endJoint;
                 }
             }
@@ -291,8 +327,12 @@ namespace InterchangeArchitect.Core.Design
         /// the even place itself. (Skipping a cut whose zone had no usable edge, as before, left pieces of 85-130 m beside
         /// flyovers' leads and pillars.)
         /// </summary>
-        private static void Subdivide(Strand strand, float[] elevation, float a, float b, float minimum, float roomA, float roomB, List<(float From, float To)> zones, List<float> cuts)
+        private static void Subdivide(Strand strand, float[] elevation, float a, float b, float minimum, float roomA, float roomB, List<(float From, float To)> zones, List<float> cuts, float[] turned = null)
         {
+            // Smoothed (turned given): a curve is cut into enough even pieces by all it turns either way, an S included, and a
+            // raised stretch finely enough that a joint changes grade by about GradeStep at most (the game builds a raised piece's
+            // height as a straight line, so a vertical curve shows as a joint at every piece end). The hard limits stay as rough.
+            float Turn(float from, float to) => turned != null ? Along(strand, turned, to) - Along(strand, turned, from) : math.abs(strand.Path.TurnBetween(from, to));
             bool elevated = false;
             for (int k = 0; k < strand.Points.Length; k++)
                 if (strand.Stations[k] >= a - 0.1f && strand.Stations[k] <= b + 0.1f && elevation[k] > 0.75f) elevated = true;
@@ -307,6 +347,11 @@ namespace InterchangeArchitect.Core.Design
             {
                 float rest = b - previous;
                 int left = (int)math.max(math.ceil(rest / limit), math.ceil(math.abs(strand.Path.TurnBetween(previous, b)) / MaximumTurn));
+                // Smoothed, a curve is cut into more, even pieces (by all it turns, and on a raised vertical curve by its change of
+                // grade), but those extra cuts are a nicety: never forced where a pillar or a parting can't have one.
+                bool needed = left > 1;
+                if (turned != null) left = math.max(left, (int)math.ceil(Turn(previous, b) / MaximumSmoothTurn));
+                if (turned != null && elevated && Smooth.On("vertical")) left = math.max(left, (int)math.ceil(GradeChange(strand, previous, b) / GradeStep - 0.25f));
                 if (left <= 1) break;
                 float target = previous + rest / left;
                 float low = previous + (previous == a ? roomA : minimum), high = math.min(previous + limit, b - roomB);
@@ -321,14 +366,94 @@ namespace InterchangeArchitect.Core.Design
                     if (station >= low && station <= high && (float.IsNaN(best) || math.abs(station - target) < math.abs(best - target)) && !Blocked(station)) best = station;
                 // Nothing free within reach: the even place itself, in the zone (most zones keep a margin, and the rule check
                 // judges the pillar and the parting there); a piece over 80 m is refused outright.
-                if (float.IsNaN(best) && target >= low && target <= high) best = target;
+                if (float.IsNaN(best) && needed && target >= low && target <= high) best = target;
                 if (float.IsNaN(best)) break;
                 cuts.Add(best);
                 previous = best;
             }
         }
 
-        private static PlannedPiece Piece(Layout layout, Strand strand, float s0, float s1, PlanJoint start, PlanJoint end, int startJoint, int endJoint, Site site)
+        /// <summary>The most a smoothed raised road's grade changes at one joint, rise over run.</summary>
+        private const float GradeStep = 0.025f;
+
+        /// <summary>How much a road turns either way from its start to each of its samples, radians.</summary>
+        private static float[] Turned(Strand strand)
+        {
+            var turned = new float[strand.Stations.Length];
+            for (int k = 1; k < turned.Length; k++)
+            {
+                // Within one sample a road turns one way only, but a sample can hold an inflection: half-samples catch it.
+                float middle = (strand.Stations[k - 1] + strand.Stations[k]) * 0.5f;
+                turned[k] = turned[k - 1] + math.abs(strand.Path.TurnBetween(strand.Stations[k - 1], middle)) + math.abs(strand.Path.TurnBetween(middle, strand.Stations[k]));
+            }
+            return turned;
+        }
+
+        /// <summary>A per-sample value at a station, linear between samples.</summary>
+        private static float Along(Strand strand, float[] values, float station)
+        {
+            var stations = strand.Stations;
+            int last = stations.Length - 1;
+            if (station <= 0f) return values[0];
+            if (station >= stations[last]) return values[last];
+            int index = math.min(last - 1, (int)(station / (stations[last] / last)));
+            return math.lerp(values[index], values[index + 1], math.saturate((station - stations[index]) / math.max(1e-4f, stations[index + 1] - stations[index])));
+        }
+
+        /// <summary>How much the planned grade changes in all between two stations, rise over run.</summary>
+        private static float GradeChange(Strand strand, float from, float to)
+        {
+            float change = 0f, previous = float.NaN;
+            for (int k = 1; k < strand.Stations.Length; k++)
+            {
+                if (strand.Stations[k] < from || strand.Stations[k - 1] > to) continue;
+                float grade = (strand.Heights[k] - strand.Heights[k - 1]) / math.max(1e-3f, strand.Stations[k] - strand.Stations[k - 1]);
+                if (!float.IsNaN(previous)) change += math.abs(grade - previous);
+                previous = grade;
+            }
+            return change;
+        }
+
+        /// <summary>The largest curvature along a plan cubic, sampled.</summary>
+        private static float Sharpest(float2 p0, float2 p1, float2 p2, float2 p3)
+        {
+            float sharpest = 0f;
+            for (int k = 0; k <= 16; k++)
+            {
+                float t = k / 16f, u = 1f - t;
+                float2 first = 3f * u * u * (p1 - p0) + 6f * u * t * (p2 - p1) + 3f * t * t * (p3 - p2);
+                float2 second = 6f * u * (p2 - 2f * p1 + p0) + 6f * t * (p3 - 2f * p2 + p1);
+                float speed = math.length(first);
+                if (speed > 1e-4f) sharpest = math.max(sharpest, math.abs(Plan.Cross(first, second)) / (speed * speed * speed));
+            }
+            return sharpest;
+        }
+
+        /// <summary>
+        /// The cubic's handles along its end tangents that come closest to the road between two stations: with the ends and
+        /// tangents fixed the cubic is linear in the two handle lengths, so it is a 2x2 least-squares problem.
+        /// </summary>
+        private static (float2, float2) Fit(Path path, float s0, float s1, float2 p0, float2 t0, float2 p3, float2 t1, float2 c0, float2 c1)
+        {
+            float aa = 0f, ab = 0f, bb = 0f, ra = 0f, rb = 0f;
+            for (int i = 1; i < 12; i++)
+            {
+                float u = i / 12f, v = 1f - u;
+                float b0 = v * v * v, b1 = 3f * v * v * u, b2 = 3f * v * u * u, b3 = u * u * u;
+                float2 target = path.PointAt(math.lerp(s0, s1, u)) - (b0 + b1) * p0 - (b2 + b3) * p3;
+                float2 x = b1 * t0, y = -b2 * t1;
+                aa += math.dot(x, x); ab += math.dot(x, y); bb += math.dot(y, y);
+                ra += math.dot(x, target); rb += math.dot(y, target);
+            }
+            float determinant = aa * bb - ab * ab;
+            if (math.abs(determinant) < 1e-9f) return (c0, c1);
+            float length = s1 - s0, alpha = (ra * bb - rb * ab) / determinant, beta = (rb * aa - ra * ab) / determinant;
+            // A handle outside a sane range means the fit chased noise: the arc's own handles serve.
+            if (alpha < 0.05f * length || beta < 0.05f * length || alpha > 0.7f * length || beta > 0.7f * length) return (c0, c1);
+            return (p0 + t0 * alpha, p3 - t1 * beta);
+        }
+
+        private static PlannedPiece Piece(Layout layout, Strand strand, float s0, float s1, PlanJoint start, PlanJoint end, int startJoint, int endJoint, Site site, bool smooth = false)
         {
             float length = s1 - s0;
             float turn = strand.Path.TurnBetween(s0, s1);
@@ -338,6 +463,16 @@ namespace InterchangeArchitect.Core.Design
             float2 t0 = Plan.Direction(strand.Path.AngleAt(math.min(s1, s0 + 0.01f))), t1 = Plan.Direction(strand.Path.AngleAt(math.max(s0, s1 - 0.01f)));
             float y0 = start.Position.y, y1 = end.Position.y;
             float2 c0 = p0 + t0 * handle, c1 = p3 - t1 * handle;
+            // Over a spiral the curvature isn't constant: the handles that follow the road best, by least squares, unless that
+            // cubic comes out sharper anywhere than the road it follows (then the arc's own handles, the gentler of the two).
+            if (smooth && Smooth.On("fit") && math.abs(strand.Path.CurvatureAt(s0 + 0.01f) - strand.Path.CurvatureAt(s1 - 0.01f)) > 1e-6f)
+            {
+                var (f0, f1) = Fit(strand.Path, s0, s1, p0, t0, p3, t1, c0, c1);
+                float road = 0f;
+                for (int k = 0; k <= 12; k++) road = math.max(road, math.abs(strand.Path.CurvatureAt(math.lerp(s0, s1, k / 12f))));
+                float fitted = Sharpest(p0, f0, f1, p3), arc = Sharpest(p0, c0, c1, p3), floor = 1f / Smooth.RadiusFloor(strand);
+                if ((fitted <= road * 1.03f && fitted <= math.max(floor, road)) || fitted <= arc) (c0, c1) = (f0, f1);
+            }
             float mid = (s0 + s1) * 0.5f;
             bool split = (strand.SplitStart > 0f && mid < strand.SplitStart) || (strand.SplitEnd > 0f && mid > strand.Path.Length - strand.SplitEnd);
             int lanes = strand.LanesAt(mid);

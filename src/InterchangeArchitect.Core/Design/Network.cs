@@ -576,6 +576,8 @@ namespace InterchangeArchitect.Core.Design
             }
             else attempt.Layout = new Layout(site);
             var layoutNow = attempt.Layout;
+            // A network's streets, paths and junctions keep their shapes: the smooth pass is for one interchange's ramps.
+            layoutNow.Plain = true;
             if (variant.Hub && !LayHub(site, attempt, used, dropped, variant, out why)) return null;
             // Highways the interchange doesn't take: a fan of ramps of their own (a fifth or sixth leg), else they join the
             // nearest highway's approach by spurs (the last resort).

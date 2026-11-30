@@ -143,6 +143,9 @@ namespace InterchangeArchitect.Core
         /// <summary>Each road that can start further back starts there (<see cref="OpenEnd.Back"/>): its last stretch is rebuilt.</summary>
         internal bool Rebuilt;
 
+        /// <summary>Plans without the smooth pass (Smooth), for comparing before and after.</summary>
+        internal bool Rough;
+
         /// <summary>Which of the best few frames a skewed site is laid out on (0: the best).</summary>
         internal int Frame;
 
