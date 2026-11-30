@@ -42,6 +42,7 @@ namespace InterchangeArchitect.Panel
                 Trigger("build", () => _tool.Build());
                 Trigger("removeLast", () => _tool.RemoveLast());
                 Trigger("nextDesign", () => _tool.NextDesign());
+                AddPickerTriggers();
                 // Plan settings: clamped here, saved, then the tool plans again with them.
                 Trigger<string>("setPriority", name =>
                 {
@@ -172,6 +173,7 @@ namespace InterchangeArchitect.Panel
             json.Append(",\"report\":"); Strings(json, state.Report);
             json.Append(",\"messages\":"); Strings(json, state.Messages);
             json.Append(",\"discord\":").Append(InterchangeSettings.DiscordAddress.Length > 0 ? "true" : "false");
+            json.Append(",\"picker\":"); PickerJson(json, state.Picker);
             return json.Append(",\"settings\":").Append(settingsJson).Append('}').ToString();
         }
 

@@ -34,6 +34,23 @@ namespace InterchangeArchitect.Core.Design
 
             /// <summary>Turns the design leaves out (design movement indices) and why.</summary>
             public List<(int Movement, string Reason)> LeftOut = new List<(int, string)>();
+
+            /// <summary>The design built in full and the rules it breaks, kept once something needed them (<see cref="Checked"/>).</summary>
+            public InterchangePlan Built;
+            public List<string> Broken;
+        }
+
+        /// <summary>A solved design built in full and checked against every rule, once: the picker and the choice share it.</summary>
+        internal static InterchangePlan Checked(Site site, PlanRequest request, Result result, List<Movement> movements, out List<string> broken)
+        {
+            if (result.Built == null)
+            {
+                var built = Materialise(site, result, movements);
+                result.Broken = Rules.Check(request, built);
+                result.Built = built;
+            }
+            broken = result.Broken;
+            return result.Built;
         }
 
         /// <summary>What a left-out turn costs in the score: a design that serves every turn always wins.</summary>
@@ -43,11 +60,18 @@ namespace InterchangeArchitect.Core.Design
         {
             var site = new Site(request);
             site.ReadLegs();
-            if (Network.Needed(request, site)) { Network.Run(request, plan, cancel); return; }
+            bool picking = Picker.Picking(request);
+            if (Network.Needed(request, site))
+            {
+                Picker.Record(site, request, plan, null, null);
+                if (picking) Picker.Refuse(plan, request); else Network.Run(request, plan, cancel);
+                return;
+            }
             plan.Messages.AddRange(site.Messages);
             plan.Movements.Clear();
             plan.Movements.AddRange(Served(site));
             string ends = Planner.Count(request.Ends.Length, "open road end");
+            if (site.Kind == SiteKind.None || site.Kind == SiteKind.Unsupported) Picker.Record(site, request, plan, null, null);
             switch (site.Kind)
             {
                 case SiteKind.None:
@@ -59,17 +83,22 @@ namespace InterchangeArchitect.Core.Design
                     plan.Messages.Add("This version joins three highways, two highways crossing, or a highway crossing a two-way road. Draw the area over those ends.");
                     return;
             }
+            // A pick this kind of site can't take is settled on the first try: the tight and rebuilt tries needn't search again.
+            if (picking && Picker.Settled(request)) { Picker.Fail(site, request, plan, ends, null, new List<string>()); return; }
             var results = Evaluate(site, cancel);
             plan.DesignsTried = results.Count;
             var solved = new List<Result>();
             foreach (var result in results) if (result.Failure == null) solved.Add(result);
             solved.Sort(Compare);
             plan.DesignsPassed = solved.Count;
+            // The design picker: what fits here, then only the picked family's or recipe's designs from here on.
+            Picker.Record(site, request, plan, results, solved, cancel);
+            if (picking) solved = Picker.Picked(request, solved);
             var refused = new List<string>();
             var best = Choose(site, request, plan, solved, refused, cancel);
             // Nothing serves every turn within the rules: on the tight try, the designs again, each allowed to leave out a turn
             // (then two) whose ramp can't fit.
-            for (int leaveOut = 1; leaveOut <= 2 && best == null && site.Tight && (site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4); leaveOut++)
+            for (int leaveOut = 1; leaveOut <= 2 && best == null && site.Tight && !picking && (site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4); leaveOut++)
             {
                 site.MayLeaveOut = leaveOut;
                 site.FourLegs = null;
@@ -84,7 +113,7 @@ namespace InterchangeArchitect.Core.Design
                 else if (partialSolved.Count == 0) results = partial;
             }
 
-            if (best == null && site.Tight)
+            if (best == null && site.Tight && !picking)
             {
                 // None of the one-interchange designs fits all the legs at once, even on the tight try: the network's builder
                 // tries smaller cores with the other legs joined by ramps of their own before anything is given up.
@@ -110,6 +139,7 @@ namespace InterchangeArchitect.Core.Design
                     return;
                 }
             }
+            if (best == null && picking) { Picker.Fail(site, request, plan, ends, Short(site), refused); return; }
             if (best == null)
             {
                 plan.SummaryLine = ends + ": no design fits.";
@@ -148,8 +178,7 @@ namespace InterchangeArchitect.Core.Design
                 if (best != null && (best.Alternatives.Count >= Alternatives || looked >= 12)) break;
                 string label = Label.Name(result.Layout, result.Design, (int)result.Metrics[(int)Term.Levels]);
                 if (best != null && labels.Contains(label) && spare.Count >= Alternatives) continue;
-                var built = Materialise(site, result, plan.Movements);
-                var broken = Rules.Check(request, built);
+                var built = Checked(site, request, result, plan.Movements, out var broken);
                 if (broken.Count > 0) { refused.Add(result.Design.Key + ": " + broken[0]); continue; }
                 if (best != null) looked++;
                 if (best == null) best = built;
@@ -312,6 +341,7 @@ namespace InterchangeArchitect.Core.Design
             built.Label = Label.Name(layout, result.Design, (int)metrics[(int)Term.Levels]);
             built.Description = Label.Describe(layout, (int)metrics[(int)Term.Levels]);
             built.DesignsTried = 1;
+            Picker.Describe(site, result, built);
             return built;
         }
 
@@ -328,6 +358,8 @@ namespace InterchangeArchitect.Core.Design
             to.Label = from.Label;
             to.Description = from.Description;
             to.Alternatives.AddRange(from.Alternatives);
+            to.Recipe = from.Recipe;
+            to.RecipeTurns.AddRange(from.RecipeTurns);
         }
 
         /// <summary>

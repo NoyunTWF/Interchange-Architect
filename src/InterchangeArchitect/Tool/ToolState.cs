@@ -38,6 +38,9 @@ namespace InterchangeArchitect.Tool
 
         public string Warning = "";
 
+        /// <summary>The design picker's list, pick and advice.</summary>
+        public PickerState Picker = new PickerState();
+
         public int Version;
     }
 }
