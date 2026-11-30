@@ -1066,12 +1066,13 @@ namespace InterchangeArchitect.Core.Design
         /// than half the street's width (GameRules.JunctionRoom; a raised roundabout and a diamond terminal were refused so, run
         /// 20261130-113408). Held back this far, the fill's own bank leaves the game's first edge 12 m or more.
         /// </summary>
-        private static void ClearOfRaisedJunctions(Layout layout)
+        internal static void ClearOfRaisedJunctions(Layout layout)
         {
             const float clear = GameRules.JunctionRoom + 8f;
             foreach (var node in layout.Nodes)
             {
-                // The roads at the node and where along each it is: their ends, and the road it sits on part-way.
+                // The roads at the node and where along each it is: their ends, and the roads it sits on part-way (the host, and the
+                // second road through a crossing, which holds it only as an attachment: Layout.Junction).
                 var at = new List<(Strand Strand, float Station)>();
                 foreach (var strand in layout.Strands)
                 {
@@ -1080,6 +1081,9 @@ namespace InterchangeArchitect.Core.Design
                     if (strand.StartNode == node.Id) at.Add((strand, 0f));
                     if (strand.EndNode == node.Id) at.Add((strand, length));
                     if (node.Host == strand.Id) at.Add((strand, node.HostStation));
+                    else
+                        foreach (var attachment in strand.Attachments)
+                            if (attachment.Node == node.Id) at.Add((strand, attachment.Station));
                 }
                 if (at.Count < 2 || (at.Count < 3 && node.Host < 0)) continue;
                 bool street = false, raised = false;
