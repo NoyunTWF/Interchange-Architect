@@ -95,8 +95,8 @@ namespace InterchangeArchitect.Core.Design
         /// The one-way street a slip road is built of: the game's one-lane one-way street (16 m with its pavements, GAME-FACTS 10),
         /// or its two-lane one where the street that carries on has three lanes or more each way.
         /// </summary>
-        private static (string Prefab, int Lanes, float Width) SlipKind(Leg main) =>
-            math.max(main.In.Lanes, main.Out.Lanes) >= 3 ? ("Small Road Oneway", 2, SlipWidth) : ("Small Road Oneway - 1 lane", 1, SlipWidth);
+        private static (string Prefab, int Lanes, float Width) SlipKind(Leg a, Leg b) =>
+            math.max(math.max(a.In.Lanes, a.Out.Lanes), math.max(b.In.Lanes, b.Out.Lanes)) >= 3 ? ("Small Road Oneway", 2, SlipWidth) : ("Small Road Oneway - 1 lane", 1, SlipWidth);
 
         /// <summary>Both one-way streets a slip road is built of are 16 m kerb to kerb (GAME-FACTS 10).</summary>
         private const float SlipWidth = 16f;
@@ -132,8 +132,9 @@ namespace InterchangeArchitect.Core.Design
                 return Fail(layout, "main line: the streets don't cross inside the area");
             if (sine < math.sin(math.radians(30f))) return Fail(layout, "main line: the streets cross too shallowly for a bridge between them");
 
-            var slip = SlipKind(a);
-            float mainHalf = WidthOf(site, a) * 0.5f, crossHalf = WidthOf(site, c) * 0.5f, slipHalf = slip.Width * 0.5f;
+            var slip = SlipKind(a, b);
+            float mainHalf = math.max(WidthOf(site, a), WidthOf(site, b)) * 0.5f, slipHalf = slip.Width * 0.5f;
+            float crossHalf = math.max(WidthOf(site, c), four ? WidthOf(site, d) : 0f) * 0.5f;
             float cosine = math.sqrt(math.max(0f, 1f - sine * sine));
             float grade = standards.Grade(Role.Crossroad);
             // Up (or down) a crossing's gap and margins at the street's grade.
@@ -151,8 +152,10 @@ namespace InterchangeArchitect.Core.Design
             LayoutNode frontage = null;
             if (!ring)
             {
-                // The other street's junctions: past the bridge's pillars and banks, or past the cutting's rim.
-                float first = (dips ? mainHalf + Standards.Shoulder + (Standards.CrossingGap + 1.2f) / Standards.BankGrade + slipHalf + 6f : mainHalf + slipHalf + 14f) / sine + extra;
+                // The other street's junctions: past the bridge's pillars and banks, or past the cutting's rim and the other street's
+                // own bridge over it (Levels.CuttingHalfSpan), so a junction stands on solid ground.
+                float rim = mainHalf + Standards.Shoulder + (Standards.CrossingGap + 1.2f) / Standards.BankGrade + crossHalf + Standards.Shoulder + 2f;
+                float first = (dips ? rim + slipHalf + 4f : mainHalf + slipHalf + 14f) / sine + extra;
                 float last = first + 30f;
                 if (four)
                 {
@@ -369,7 +372,10 @@ namespace InterchangeArchitect.Core.Design
         private static Strand Street(Layout layout, Path path, int from, int to, Leg start, Leg end, int corridor)
         {
             var site = layout.Site;
-            var strand = layout.AddStrand(Role.Crossroad, path, from, to, start.In.Lanes + start.Out.Lanes, WidthOf(site, start), start.Prefab, corridor);
+            // A street whose two ends differ (a small road carrying on as a wider one) is planned at the wider end's lanes and
+            // width, so every clearance, corridor and pillar check holds for the prefab the game builds on either half.
+            int lanes = math.max(start.In.Lanes + start.Out.Lanes, end.In.Lanes + end.Out.Lanes);
+            var strand = layout.AddStrand(Role.Crossroad, path, from, to, lanes, math.max(WidthOf(site, start), WidthOf(site, end)), start.Prefab, corridor);
             strand.EndPrefab = end.Prefab;
             strand.TwoWay = true;
             strand.Class = start.Class;
