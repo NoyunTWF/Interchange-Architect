@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
 using System.Threading;
-using System.Threading.Tasks;
 using Unity.Mathematics;
 
 namespace InterchangeArchitect.Core.Design
@@ -259,8 +258,7 @@ namespace InterchangeArchitect.Core.Design
             if (site.Kind == SiteKind.Service4 && site.Parts == null) site.Parts = Grammar.PrepareService(site, cancel);
             if (site.Kind == SiteKind.System4 && site.FourLegs == null && designs.Count > 0 && site.MayLeaveOut == 0) site.FourLegs = Grammar.PrepareFourLegs(site, designs[0], cancel);
             var results = new Result[designs.Count];
-            var options = new ParallelOptions { CancellationToken = cancel };
-            Parallel.For(0, designs.Count, options, index => results[index] = Solve(site, designs[index], weights, cancel));
+            site.ForCandidates(designs.Count, cancel, index => results[index] = Solve(site, designs[index], weights, cancel));
             cancel.ThrowIfCancellationRequested();
             return new List<Result>(results);
         }
@@ -298,7 +296,7 @@ namespace InterchangeArchitect.Core.Design
                 result.Score = Score.Total(result.Metrics, weights) + LeftOutCost * result.LeftOut.Count
                     + weights[Term.Levels] * math.max(0f, result.Metrics[(int)Term.Levels] - Standards.PreferredLevelsFor(site.Request.Priority));
             }
-            catch (Exception exception) when (!(exception is OperationCanceledException))
+            catch (Exception exception) when (!(exception is OperationCanceledException) && !(exception is LargeSiteSearch.BudgetExhaustedException))
             {
                 // A design the solver trips over is a design that doesn't fit; the plan carries on with the others.
                 result.Failure = "the solver failed (" + exception.GetType().Name + ")";

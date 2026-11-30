@@ -356,6 +356,7 @@ namespace InterchangeArchitect.Core.Design
                     foreach (var subset in Subsets(highways, size))
                     {
                         cancel.ThrowIfCancellationRequested();
+                        site.Request.LargeSearch?.Spend();
                         float cost = Spread(subset) + 40f * Bends(subset);
                         // Near-perpendicular through roads leave room for both sides of a directional stack.
                         if (site.DirectionalFans && size == 4)
@@ -375,6 +376,8 @@ namespace InterchangeArchitect.Core.Design
             {
                 foreach (var pair in Subsets(highways, 2))
                 {
+                    cancel.ThrowIfCancellationRequested();
+                    site.Request.LargeSearch?.Spend(1L + (long)site.Legs.Count * (site.Legs.Count - 1) / (2 * LargeSiteSearch.BlockSize));
                     // The street crossing the highway between its two legs, nearest the middle.
                     float2 a = pair[0].Mouth, b = pair[1].Mouth;
                     for (int i = 0; i < site.Legs.Count; i++)
@@ -397,6 +400,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 if (valid.Count >= (site.DivideWideArterials ? 6 : 3)) break;
                 cancel.ThrowIfCancellationRequested();
+                site.Request.LargeSearch?.Spend();
                 var include = new bool[site.Request.Ends.Length];
                 foreach (var leg in legs) { include[leg.In.End] = true; include[leg.Out.End] = true; }
                 var coreSite = new Site(site.Request, site.DivideWideArterials) { Include = include };
@@ -538,7 +542,7 @@ namespace InterchangeArchitect.Core.Design
             return count;
         }
 
-        /// <summary>Every fan design built (in parallel, each kept by its index), best first.</summary>
+        /// <summary>Every built fan design, collected in candidate order and ranked best first.</summary>
         private static List<InterchangePlan> BuildFans(Site site, Core core, Weights weights, CancellationToken cancel, out string failure, out int tried)
         {
             var variants = new List<Variant>();
@@ -553,21 +557,13 @@ namespace InterchangeArchitect.Core.Design
             tried = variants.Count;
             var built = new InterchangePlan[variants.Count];
             var why = new string[variants.Count];
-            try
+            site.ForCandidates(variants.Count, cancel, i =>
             {
-                System.Threading.Tasks.Parallel.For(0, variants.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, i =>
-                {
-                    try { built[i] = Build(site, core, variants[i], weights, cancel, out why[i]); }
-                    catch (Exception exception) when (!(exception is OperationCanceledException)) { why[i] = "the solver failed (" + exception.GetType().Name + ")"; }
-                });
-            }
-            finally
-            {
-                // A later fan may time out after an earlier one passed. All workers have stopped here, so
-                // keep their completed candidates in design order, including when the batch was cancelled.
-                if (site.Request.LargeSearch != null)
-                    foreach (var candidate in built) site.Request.LargeSearch.Remember(candidate, site.Request);
-            }
+                try { built[i] = Build(site, core, variants[i], weights, cancel, out why[i]); }
+                catch (Exception exception) when (!(exception is OperationCanceledException) && !(exception is LargeSiteSearch.BudgetExhaustedException))
+                { why[i] = "the solver failed (" + exception.GetType().Name + ")"; }
+                site.Request.LargeSearch?.Remember(built[i], site.Request);
+            });
             cancel.ThrowIfCancellationRequested();
             var plans = new List<InterchangePlan>();
             failure = null;
@@ -655,6 +651,7 @@ namespace InterchangeArchitect.Core.Design
             for (int round = 0; round <= rounds; round++)
             {
                 cancel.ThrowIfCancellationRequested();
+                site.Request.LargeSearch?.Spend();
                 // Late rounds leave a ramp out at once rather than trying it again elsewhere.
                 if (round == MostDrops / 2) retries.Clear();
                 if (round >= MostDrops / 2) retries[(-1, -1)] = 0;

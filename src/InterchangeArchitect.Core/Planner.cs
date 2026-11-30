@@ -401,13 +401,31 @@ namespace InterchangeArchitect.Core
         }
     }
 
-    /// <summary>All frame and size retries share one deadline. Keep complete, checked candidates on the planning thread
-    /// so a timeout while trying a harder connection can still return usable roads.</summary>
+    /// <summary>One allowance for the entire large-site request, including rebuilt ends, alternative frames and sizes.</summary>
     internal sealed class LargeSiteSearch
     {
+        internal sealed class BudgetExhaustedException : System.Exception { }
+
+        // Calibrated on 50-end mixed and highway sites. Batching 64 pose pairs or road samples into a unit
+        // lets long alignments and dense level solves use more of the same request-wide allowance.
+        internal const int BlockSize = 64;
+        internal const int DefaultWorkLimit = 4_250_000;
         public readonly CancellationToken Cancellation;
+        internal int Remaining { get; private set; }
         public InterchangePlan Best;
-        public LargeSiteSearch(CancellationToken cancellation) { Cancellation = cancellation; }
+
+        public LargeSiteSearch(CancellationToken cancellation, int allowance = DefaultWorkLimit)
+        {
+            Cancellation = cancellation;
+            Remaining = allowance;
+        }
+
+        public void Spend(long work = 1)
+        {
+            Cancellation.ThrowIfCancellationRequested();
+            if (work > Remaining) throw new BudgetExhaustedException();
+            Remaining -= (int)work;
+        }
 
         public void Remember(InterchangePlan plan, PlanRequest request = null)
         {
@@ -437,7 +455,7 @@ namespace InterchangeArchitect.Core
     {
         public static InterchangePlan Plan(PlanRequest request, CancellationToken cancel)
         {
-            // Twenty separate open ends enter the best-effort network search. Its retries must share the same time limit.
+            // Twenty separate open ends enter the best-effort network search. Smaller sites keep their full design search.
             if ((request?.Ends?.Length ?? 0) < 20)
             {
                 var plan = PlanSite(request, cancel);
@@ -448,14 +466,18 @@ namespace InterchangeArchitect.Core
                     plan = Keep(plan, PlanSite(request.WithTwoWayArterials(), cancel), Site.WideRoadCount(request) > 6);
                 return plan;
             }
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            deadline.CancelAfter(System.TimeSpan.FromSeconds(45));
-            var search = new LargeSiteSearch(deadline.Token);
+            return PlanLarge(request, new LargeSiteSearch(cancel));
+        }
+
+        internal static InterchangePlan PlanLarge(PlanRequest request, LargeSiteSearch search)
+        {
+            var cancel = search.Cancellation;
             var limited = request.WithLargeSearch(search);
             var clock = Stopwatch.StartNew();
             try
             {
-                var plan = PlanSite(limited, deadline.Token);
+                var plan = PlanSite(limited, cancel);
+                cancel.ThrowIfCancellationRequested();
                 var best = search.Best != null && LargeSiteSearch.Better(search.Best, plan) ? search.Best : plan;
                 if (best != plan)
                 {
@@ -464,13 +486,14 @@ namespace InterchangeArchitect.Core
                 }
                 return best;
             }
-            catch (System.OperationCanceledException) when (deadline.IsCancellationRequested && !cancel.IsCancellationRequested)
+            catch (LargeSiteSearch.BudgetExhaustedException)
             {
-                var plan = search.Best ?? new InterchangePlan { SiteLine = Count(request.Ends.Length, "open end"), SummaryLine = "No design found in time." };
+                cancel.ThrowIfCancellationRequested();
+                var plan = search.Best ?? new InterchangePlan { SiteLine = Count(request.Ends.Length, "open end"), SummaryLine = "No design passed within the search budget." };
                 if (search.Best == null)
                     for (int end = 0; end < request.Ends.Length; end++)
                         plan.Unconnected.Add(new UnconnectedEnd { End = end, Reason = "no connection passed the checks before the search ended" });
-                plan.Messages.Add("Planning reached the 45-second limit for this many road ends. Draw a smaller area to try the remaining connections.");
+                plan.Messages.Add("Planning reached the search budget for this many road ends. Draw a smaller area to try the remaining connections.");
                 Design.Picker.Finish(limited, plan);
                 plan.Milliseconds = clock.Elapsed.TotalMilliseconds;
                 return plan;
