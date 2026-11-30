@@ -114,6 +114,17 @@ namespace InterchangeArchitect.Core
         /// <summary>Each road that can start further back starts there (<see cref="OpenEnd.Back"/>): its last stretch is rebuilt.</summary>
         internal bool Rebuilt;
 
+        /// <summary>Which of the best few frames a skewed site is laid out on (0: the best).</summary>
+        internal int Frame;
+
+        /// <summary>The same request laid out on another of its best frames.</summary>
+        internal PlanRequest OnFrame(int frame)
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Frame = frame;
+            return copy;
+        }
+
         /// <summary>The same request with every road that can start further back starting there; null when none can.</summary>
         internal PlanRequest Back()
         {
@@ -276,6 +287,9 @@ namespace InterchangeArchitect.Core
         /// </summary>
         public bool Rebuilt;
 
+        /// <summary>How many different frames the site's search found (1 when it is on a clean frame already).</summary>
+        internal int Frames = 1;
+
         /// <summary>
         /// Which of these ends the plan builds from their <see cref="OpenEnd.Back"/>, by index: a rebuilt plan's pieces reach that
         /// point. Only those roads' last stretches are taken up; an end the plan leaves unconnected keeps its road.
@@ -332,7 +346,7 @@ namespace InterchangeArchitect.Core
         }
 
         /// <summary>How far a plan falls short of joining every end at one interchange: 0 when it does.</summary>
-        private static int Shortfall(InterchangePlan plan)
+        internal static int Shortfall(InterchangePlan plan)
         {
             if (!plan.Buildable) return 1000;
             bool ring = plan.DesignKey.StartsWith("Hub", System.StringComparison.Ordinal) && plan.Label.Contains("otary");
@@ -342,7 +356,22 @@ namespace InterchangeArchitect.Core
             return 10 * plan.Unconnected.Count + (ring ? 50 : 0) + (none ? 100 : 0) + 2 * plan.LeftOut.Count;
         }
 
+        /// <summary>
+        /// The plan on the site's best frame, and while it still falls short, on the next best: a few centimetres' difference in
+        /// the ends, or a bigger area, can reorder frames that score alike, and the plan must not turn on that.
+        /// </summary>
         private static InterchangePlan PlanAt(PlanRequest request, CancellationToken cancel)
+        {
+            var plan = PlanOnFrame(request, cancel);
+            for (int frame = 1; frame < plan.Frames && frame < Design.Site.MostFrames && Shortfall(plan) > 0; frame++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                plan = Keep(plan, PlanOnFrame(request.OnFrame(frame), cancel));
+            }
+            return plan;
+        }
+
+        private static InterchangePlan PlanOnFrame(PlanRequest request, CancellationToken cancel)
         {
             var plan = new InterchangePlan();
             if (request != null) { plan.Size = request.Size; plan.Tight = request.Tight; plan.Rebuilt = request.Rebuilt; }

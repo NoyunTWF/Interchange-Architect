@@ -42,6 +42,7 @@ namespace InterchangeArchitect.Core.Design
         {
             var site = new Site(request);
             site.ReadLegs();
+            plan.Frames = site.FrameCount;
             if (Network.Needed(request, site)) { Network.Run(request, plan, cancel); return; }
             plan.Messages.AddRange(site.Messages);
             plan.Movements.Clear();
