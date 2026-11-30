@@ -652,6 +652,7 @@ namespace InterchangeArchitect.Core.Design
             var retries = new Dictionary<(int, int), int>();
             bool openBanks = false;
             bool spacePillars = false;
+            bool liftOver = false;
             int rounds = MostDrops;
             for (int round = 0; round <= rounds; round++)
             {
@@ -677,7 +678,7 @@ namespace InterchangeArchitect.Core.Design
                 int steeper = 0;
                 // A track or path under a road drops into a tunnel or a cutting (the road keeps its level); only if neither fits
                 // does the road lift over it, as before. Every way at the design grades before any steeper.
-                var modes = UnderModes(attempt);
+                var modes = liftOver ? new[] { UnderMode.Lift } : UnderModes(attempt);
                 bool solved = false;
                 var grades = new float[attempt.Layout.Strands.Count];
                 for (; steeper < 3 && !solved; steeper++)
@@ -733,6 +734,14 @@ namespace InterchangeArchitect.Core.Design
                     broken.Exists(message => message.Contains("laid on the ground at both ends") || message.StartsWith("two roads meet at ", StringComparison.Ordinal)))
                 {
                     openBanks = true;
+                    round--;
+                    continue;
+                }
+                // A track or path dropped into a cutting that a road on the ground passes over (its tunnel's portal ended under
+                // the road): the roads lift over it instead, as before tunnels, rather than a link being left out.
+                if (!liftOver && attempt.Layout.Under != UnderMode.Lift && broken.Exists(reason => reason.Contains(" that isn't in a tunnel")))
+                {
+                    liftOver = true;
                     round--;
                     continue;
                 }
