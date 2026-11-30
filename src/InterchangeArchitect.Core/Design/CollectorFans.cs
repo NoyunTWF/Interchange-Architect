@@ -38,9 +38,16 @@ namespace InterchangeArchitect.Core.Design
                         var candidate = CollectorStack(site, firstLeg, entryHeight, halfMedian, cancel);
                         if (candidate == null) continue;
                         passed++;
-                        if (best == null || candidate.Metrics["levels"] < best.Metrics["levels"]) best = candidate;
+                        if (Log != null) Note("collector candidate score " + candidate.Score.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+                        if (best == null || CompareCollectorStacks(candidate, best) < 0) best = candidate;
                     }
             return best;
+        }
+
+        internal static int CompareCollectorStacks(InterchangePlan first, InterchangePlan second)
+        {
+            int priority = first.Score.CompareTo(second.Score);
+            return priority != 0 ? priority : first.Metrics["levels"].CompareTo(second.Metrics["levels"]);
         }
 
         private static InterchangePlan CollectorStack(Site site, int firstLeg, float entryHeight, float halfMedian, CancellationToken cancel)
