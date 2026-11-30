@@ -165,6 +165,7 @@ namespace InterchangeArchitect.Tool
             if (State.Stage == ToolStage.Building) return;
             State.Report = new string[0];
             if (corners.Count > 0 || picked.Count > 0) Remember();
+            ResetPick();
             corners.Clear();
             picked.Clear();
             pickMargin = PickMargin;
@@ -498,6 +499,7 @@ namespace InterchangeArchitect.Tool
                 ShapeGround = settings?.ShapeGround ?? true,
                 LaneChoices = Choices(snapshot.Ends),
             };
+            ApplyPick(request);
             var cancel = new CancellationTokenSource();
             planCancel = cancel;
             taskVersion = ++requestedVersion;
@@ -630,7 +632,7 @@ namespace InterchangeArchitect.Tool
             else State.Ramps = State.Bridges = State.Levels = 0;
             State.CanBuild = buildable && State.Stage == ToolStage.Planned;
             ShowLanes();
-            Touch();
+            ShowPicker();
         }
 
         protected override void OnGamePreload(Purpose purpose, GameMode mode)
@@ -659,6 +661,7 @@ namespace InterchangeArchitect.Tool
                 Snapshot = null;
                 PlannedSnapshot = null;
                 ClearPlanState();
+                ResetPick();
                 ResetBuild();
                 State.Stage = ToolStage.Closed;
                 rightClick.Reset();

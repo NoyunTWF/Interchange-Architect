@@ -17,6 +17,10 @@ const CLOSED = {
     canRemove: false, removeSummary: "", report: [], warning: "", messages: [], discord: false,
     picking: true, picked: 0, roomMetres: 0, roomLine: "", laneEnd: "", laneEndLanes: 0, laneWays: [],
     settings: { panelX: -1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true },
+    picker: {
+        pick: "", options: [], failed: "", others: [], cramped: "", canSave: false, custom: false, canEdit: false, turns: [], choices: [],
+        collectorsShown: false, collectors: false, levels: 0, mostLevels: 6, longestName: 32,
+    },
 };
 
 test("missing, broken or non-object state reads as a closed tool with the defaults", async () => {
@@ -159,4 +163,42 @@ test("a moved panel stays fully on screen, and a saved place survives a new reso
     assert.equal(panelPlace({ panelX: -1, panelY: 0.5, panelCollapsed: false }), null);
     assert.deepEqual(placeFromDrag(-50, 900, 360, 400, 1920, 1080), { x: 0, y: 680 / 1080 });
     assert.deepEqual(placeOnScreen({ x: 0.9, y: 0.1 }, 360, 400, 1280, 720), { left: 920, top: 72 });
+});
+
+test("the picker's list, advice and editor are read, typed and clamped", async () => {
+    const { readState } = await stateModule();
+    const good = readState({ picker: {
+        pick: "family:Turbine", failed: "A turbine needs two highways crossing.", others: ["Trumpet A", "Trumpet B"], cramped: "", canSave: true,
+        custom: false, canEdit: true, collectorsShown: true, collectors: true, levels: 3, mostLevels: 6, longestName: 32,
+        options: [
+            { name: "Turbine", group: "Two highways crossing", also: "whirlpool", saved: false, applies: false, fits: false, squeezed: false, reason: "Needs two highways crossing" },
+            { name: "Mine", group: "Custom", also: "", saved: true, applies: true, fits: true, squeezed: true, reason: "" },
+        ],
+        turns: [{ label: "From the west to the north", form: "Loop" }, { label: "From the north to the east", form: "Sweep" }],
+        choices: [{ form: "Loop", label: "Loop" }, { form: "Flyover", label: "Flyover" }, { form: "Sweep", label: "Sweeping flyover" }],
+    } }).picker;
+    assert.equal(good.pick, "family:Turbine");
+    assert.equal(good.options.length, 2);
+    assert.deepEqual(good.options[1], { name: "Mine", group: "Custom", also: "", saved: true, applies: true, fits: true, squeezed: true, reason: "" });
+    assert.deepEqual(good.others, ["Trumpet A", "Trumpet B"]);
+    assert.deepEqual(good.turns.map(turn => turn.form), ["Loop", "Sweep"]);
+    assert.equal(good.choices[2].label, "Sweeping flyover");
+    assert.equal(good.levels, 3);
+
+    const bad = readState({ picker: {
+        pick: 4, failed: null, others: ["a", 2, "b", "c", "d"], canSave: "yes", levels: 99, mostLevels: 5, longestName: -3,
+        options: [{ name: "" }, { name: "Stack", fits: "true" }, 7, null],
+        turns: [{ label: "x", form: "Spiral" }, { label: 3, form: "Flyover" }, "Loop"],
+        choices: [{ form: "Both" }, { form: "Hover", label: "Hover" }],
+    } }).picker;
+    assert.equal(bad.pick, "");
+    assert.equal(bad.failed, "");
+    assert.deepEqual(bad.others, ["a", "b", "c"]);
+    assert.equal(bad.canSave, false);
+    assert.equal(bad.levels, 5);
+    assert.equal(bad.longestName, 1);
+    assert.deepEqual(bad.options, [{ name: "Stack", group: "", also: "", saved: false, applies: false, fits: false, squeezed: false, reason: "" }]);
+    assert.deepEqual(bad.turns, [{ label: "", form: "Flyover" }]);
+    assert.deepEqual(bad.choices, [{ form: "Both", label: "Both" }]);
+    assert.equal(readState({ picker: "broken" }).picker.options.length, 0);
 });

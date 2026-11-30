@@ -33,6 +33,50 @@ export interface PanelPlace { x: number; y: number; }
 
 /** A way through from the road end on show, and the lanes the player gave it (0: the planner's choice). */
 export interface LaneWay { words: string; lanes: number; }
+/** A turn's form: loops and flyovers between highways, diagonals and loops on a service interchange. */
+export type TurnForm = "Loop" | "Flyover" | "Sweep" | "Diagonal" | "Both";
+const FORMS: readonly TurnForm[] = ["Loop", "Flyover", "Sweep", "Diagonal", "Both"];
+
+/** One entry of the design picker: a named family or a saved design, and whether it fits the site. */
+export interface DesignOption {
+    name: string;
+    /** The kind of site it is for; "Custom" for saved designs. */
+    group: string;
+    /** Other words to find it by, e.g. "SPUI". */
+    also: string;
+    saved: boolean;
+    /** Made for this kind of site. */
+    applies: boolean;
+    fits: boolean;
+    /** Fits only with the shortest ramps and tightest curves. */
+    squeezed: boolean;
+    reason: string;
+}
+
+export interface PickerState {
+    /** "" for Auto, "family:<name>", "saved:<name>", or "edit" for changed turns. */
+    pick: string;
+    options: DesignOption[];
+    /** Why the pick can't be built here; empty when it can. */
+    failed: string;
+    /** Names of families to try instead. */
+    others: string[];
+    /** Why the pick would look cramped; empty when it looks fine. */
+    cramped: string;
+    canSave: boolean;
+    /** The design on show is no named type. */
+    custom: boolean;
+    canEdit: boolean;
+    /** The editor's turns, in words, with each one's form; the forms a turn may take. */
+    turns: { label: string; form: TurnForm }[];
+    choices: { form: TurnForm; label: string }[];
+    collectorsShown: boolean;
+    collectors: boolean;
+    /** The most levels the design may stack, 0 for any, up to mostLevels. */
+    levels: number;
+    mostLevels: number;
+    longestName: number;
+}
 
 export interface ToolState {
     stage: ToolStage;
@@ -80,6 +124,7 @@ export interface ToolState {
     laneEndLanes: number;
     laneWays: LaneWay[];
     settings: Settings;
+    picker: PickerState;
 }
 
 const object = (value: unknown): Record<string, unknown> =>
@@ -91,6 +136,36 @@ const number = (value: unknown, fallback: number, minimum: number, maximum: numb
     typeof value === "number" && Number.isFinite(value) ? Math.max(minimum, Math.min(maximum, value)) : fallback;
 const whole = (value: unknown, fallback: number, minimum: number, maximum: number): number =>
     Math.round(number(value, fallback, minimum, maximum));
+const list = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value.map(object) : [];
+const form = (value: unknown): TurnForm | null => FORMS.includes(value as TurnForm) ? value as TurnForm : null;
+
+/** The picker's part of the state; never throws, like readState. Lists are cut to sizes the panel can show. */
+export function readPicker(raw: unknown): PickerState {
+    const picker = object(raw);
+    const mostLevels = whole(picker.mostLevels, 6, 1, 20);
+    return {
+        pick: text(picker.pick),
+        options: list(picker.options).slice(0, 500).map(option => ({
+            name: text(option.name), group: text(option.group), also: text(option.also), saved: flag(option.saved, false),
+            applies: flag(option.applies, false), fits: flag(option.fits, false), squeezed: flag(option.squeezed, false), reason: text(option.reason),
+        })).filter(option => option.name.length > 0),
+        failed: text(picker.failed),
+        others: texts(picker.others).slice(0, 3),
+        cramped: text(picker.cramped),
+        canSave: flag(picker.canSave, false),
+        custom: flag(picker.custom, false),
+        canEdit: flag(picker.canEdit, false),
+        turns: list(picker.turns).slice(0, 8).filter(turn => form(turn.form) !== null)
+            .map(turn => ({ label: text(turn.label), form: form(turn.form) as TurnForm })),
+        choices: list(picker.choices).slice(0, FORMS.length).filter(choice => form(choice.form) !== null)
+            .map(choice => ({ form: form(choice.form) as TurnForm, label: text(choice.label) || text(choice.form) })),
+        collectorsShown: flag(picker.collectorsShown, false),
+        collectors: flag(picker.collectors, false),
+        levels: whole(picker.levels, 0, 0, mostLevels),
+        mostLevels,
+        longestName: whole(picker.longestName, 32, 1, 200),
+    };
+}
 
 /** Never throws: a missing binding or broken JSON reads as a closed tool, so the panel can't take the game UI down. */
 export function readState(raw: unknown): ToolState {
@@ -131,6 +206,7 @@ export function readState(raw: unknown): ToolState {
         laneEndLanes: whole(state.laneEndLanes, 0, 0, 100),
         laneWays: (Array.isArray(state.laneWays) ? state.laneWays : []).slice(0, 100).map(object)
             .map(way => ({ words: text(way.words), lanes: whole(way.lanes, 0, 0, 100) })).filter(way => way.words.length > 0),
+        picker: readPicker(state.picker),
         settings: {
             panelX: number(settings.panelX, -1, -1, 1),
             panelY: number(settings.panelY, -1, -1, 1),

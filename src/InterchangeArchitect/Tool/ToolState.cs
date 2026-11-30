@@ -55,6 +55,8 @@ namespace InterchangeArchitect.Tool
         public int LaneEndLanes;
         public string[] LaneWays = new string[0];
         public int[] WayLanes = new int[0];
+        /// <summary>The design picker's list, pick and advice.</summary>
+        public PickerState Picker = new PickerState();
 
         public int Version;
     }

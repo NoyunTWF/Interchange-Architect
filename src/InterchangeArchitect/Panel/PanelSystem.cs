@@ -51,6 +51,7 @@ namespace InterchangeArchitect.Panel
                     if (double.IsNaN(way) || double.IsInfinity(way) || double.IsNaN(lanes) || double.IsInfinity(lanes)) return;
                     _tool.SetWayLanes((int)Math.Round(Math.Max(-1, Math.Min(1000, way))), (int)Math.Round(Math.Max(0, Math.Min(100, lanes))));
                 })));
+                AddPickerTriggers();
                 // Plan settings: clamped here, saved, then the tool plans again with them.
                 Trigger<string>("setPriority", name =>
                 {
@@ -195,6 +196,7 @@ namespace InterchangeArchitect.Panel
             }
             json.Append(']');
             json.Append(",\"discord\":").Append(InterchangeSettings.DiscordAddress.Length > 0 ? "true" : "false");
+            json.Append(",\"picker\":"); PickerJson(json, state.Picker);
             return json.Append(",\"settings\":").Append(settingsJson).Append('}').ToString();
         }
 
