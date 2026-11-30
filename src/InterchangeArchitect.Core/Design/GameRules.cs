@@ -47,7 +47,8 @@ namespace InterchangeArchitect.Core.Design
     ///   build from 1.5° (1° refused). Every road meeting another under 40° also needs room to part from it (their decks clear
     ///   of each other) inside the game's first piece from the node, with the next node's room at its other end, and 0.75 m to
     ///   spare (a 60 m ramp parting at 58.5 m built, at 59.8 m it didn't). A branch of a wedge under 12° whose first piece ends
-    ///   1.25 m or more up was refused (1.4 m; 0.9 and 1.1 m built).
+    ///   1.25 m or more up was refused (1.4 m; 0.9 and 1.1 m built). Two roads merging straight into four lanes or more need 15°
+    ///   (3 + 1 -> 4 lanes: 10° and 12° refused, 15-22° built; the line lies between 12° and 15°).
     /// - The game's split: it cuts a piece that rises to a bridge (6 m and up; one coming off a 4.3 m split built uncut)
     ///   between ground and bridge, the 2-4 m stretch joining the bridge for up to 8 m. The part beyond shares no node with the
     ///   roads at the joint, so it must part from them first and keep clear of them after. A raised split between highways
@@ -74,6 +75,7 @@ namespace InterchangeArchitect.Core.Design
         public const float StreetEndPiece = 40f;
         public const float StraightWedgeDegrees = 11f, CurvingWedgeDegrees = 1.25f, WedgeDegrees = 12f, PartingDegrees = 40f, StraightOnDegrees = 1.8f;
         public const float PartingMargin = 0.75f;
+        public const float MergeIntoFourDegrees = 15f;
         public const float WedgeRaisedEnd = 1.25f;
         public const float SplitHeight = 2f, BridgeHeight = 4f, CutReach = 6f, CapReach = 9.5f, RaisedJoint = 7f;
         public const float JoinedBelow = 3.6f, TaperGap = 1f, NodeArea = 4f;
@@ -191,6 +193,9 @@ namespace InterchangeArchitect.Core.Design
             public float FirstEdge;
             public float RaisedEnd;
             public bool Highway;
+            /// <summary>One-way traffic comes into the node along it, or leaves the node along it; neither for a two-way road.</summary>
+            public bool Arrives, Leaves;
+            public int Lanes;
         }
 
         private static void Wedges(PlanRequest request, InterchangePlan plan, Track[] tracks, List<GameRefusal> found)
@@ -212,6 +217,7 @@ namespace InterchangeArchitect.Core.Design
                     {
                         Piece = i, Start = start, Away = Away(piece, start), Width = Rules.Width(piece), FirstEdge = first,
                         RaisedEnd = start ? piece.EndElevation : piece.StartElevation, Highway = Highway(piece),
+                        Arrives = !piece.TwoWay && !start, Leaves = !piece.TwoWay && start, Lanes = piece.Lanes,
                     });
                 }
             var ends = request?.Ends ?? new OpenEnd[0];
@@ -226,6 +232,8 @@ namespace InterchangeArchitect.Core.Design
                 {
                     Piece = -1, Away = away, Width = ends[end].Width, Line = new List<float3> { p, p + new float3(away.x, 0f, away.y) * 200f }, FirstEdge = float.MaxValue,
                     Highway = ends[end].Highway || (ends[end].Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase),
+                    Arrives = ends[end].LanesIn > 0 && ends[end].LanesOut == 0, Leaves = ends[end].LanesOut > 0 && ends[end].LanesIn == 0,
+                    Lanes = ends[end].LanesIn + ends[end].LanesOut,
                 });
             }
 
@@ -279,6 +287,16 @@ namespace InterchangeArchitect.Core.Design
                         {
                             found.Add(new GameRefusal(GameError.InvalidShape, where, one, other, string.Format(CultureInfo.InvariantCulture,
                                 "two roads leave a node {0:0.0}° apart and run on side by side; straight branches need about 12°", apart)));
+                            continue;
+                        }
+                        // A straight merge into four lanes or more: 3 + 1 -> 4 lanes on the ground was refused at 10° and 12° and built
+                        // at 15°, 18°, 20° and 22° (run 20261130-062455, token "merges"); the line lies between 12° and 15°, so 15°.
+                        bool intoFour = false;
+                        foreach (var member in members) intoFour |= member.Leaves && member.Lanes >= 4;
+                        if (apart < MergeIntoFourDegrees && !curving && x.Arrives && y.Arrives && intoFour)
+                        {
+                            found.Add(new GameRefusal(GameError.InvalidShape, where, one, other, string.Format(CultureInfo.InvariantCulture,
+                                "two roads merge into four lanes or more {0:0.0}° apart and run on side by side; such a merge needs about 15°", apart)));
                             continue;
                         }
                         if (apart < WedgeDegrees && curving && apart < CurvingWedgeDegrees)
