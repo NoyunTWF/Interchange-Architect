@@ -243,7 +243,9 @@ namespace InterchangeArchitect.Core.Design
                     for (int b = a + 1; b < noses.Count; b++)
                     {
                         float gap = noses[b].Station - noses[a].Station;
-                        float need = noses[a].Exit == noses[b].Exit ? standards.SpacingSame : noses[a].Exit ? standards.SpacingExitEntry
+                        // A collector road's noses sit as close as a connector's (Layout.Spacing).
+                        float same = pieces[list[0]].Role == Role.Collector ? standards.SpacingOnRamp : standards.SpacingSame;
+                        float need = noses[a].Exit == noses[b].Exit ? same : noses[a].Exit ? standards.SpacingExitEntry
                             : noses[a].Loop && noses[b].Loop ? standards.SpacingLoops(!service) : standards.SpacingWeave(!service);
                         if (gap < need - 1f) Mark(string.Format(CultureInfo.InvariantCulture, "two ramp noses at {2} only {0:0} m apart (least {1:0} m)", gap, need, At(joints[noses[b].Joint].Position)));
                     }

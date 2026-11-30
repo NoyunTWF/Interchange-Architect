@@ -1054,7 +1054,8 @@ namespace InterchangeArchitect.Core.Design
                 if (kind != NodeKind.Diverge && kind != NodeKind.Merge) continue;
                 bool otherExit = kind == NodeKind.Diverge;
                 float need;
-                if (exit == otherExit) need = road.Role == Role.Direct || road.Role == Role.SemiDirect ? Standards.SpacingOnRamp : Standards.SpacingSame;
+                // A collector road is a slower roadway than the main line: its noses sit as close as a connector's (its fan).
+                if (exit == otherExit) need = road.Role == Role.Direct || road.Role == Role.SemiDirect || road.Role == Role.Collector ? Standards.SpacingOnRamp : Standards.SpacingSame;
                 else
                 {
                     bool weave = exit ? other < station : other > station;

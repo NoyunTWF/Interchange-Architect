@@ -539,7 +539,9 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var form in chosen) if (form == RampForm.Loop) loops++;
                 foreach (bool collectors in new[] { false, true })
                 {
-                    if (collectors && loops < 2) continue;
+                    // Collector roads take a cloverleaf's weaving off its main lines; a hybrid of loops and flyovers (the
+                    // cloverstack) gets them beside every carriageway, its flyovers fanning off them too.
+                    if (collectors && loops < 1) continue;
                     var design = new Design { Kind = SiteKind.System4, Collectors = collectors };
                     for (int from = 0; from < 4; from++)
                         for (int to = 0; to < 4; to++)
@@ -833,7 +835,11 @@ namespace InterchangeArchitect.Core.Design
             var mainIn = context.MainIn;
             var mainOut = context.MainOut;
             float near = context.Near, width = context.Width;
-            // Collector roads: beside a carriageway that a loop leaves after the crossing and another loop joins before it.
+            // Collector roads: beside a carriageway that a loop leaves after the crossing and another loop joins before it, or,
+            // in a hybrid of loops and flyovers, beside every carriageway: each approach's ramps then leave its collector road
+            // one after another, a fan, and the main line keeps one exit and one entry (the target look, docs/targets).
+            int loopCount = design.Movements.FindAll(movement => movement.Form == RampForm.Loop).Count;
+            bool everywhere = loopCount > 0 && loopCount < 4;
             if (design.Collectors)
             {
                 foreach (var strand in mainIn)
@@ -845,7 +851,7 @@ namespace InterchangeArchitect.Core.Design
                         if (mainIn[movement.From] == strand) loopOff = true;
                         if (mainOut[movement.To] == strand) loopOn = true;
                     }
-                    if (!(loopOff && loopOn)) continue;
+                    if (!(loopOff && loopOn) && !everywhere) continue;
                     // Far enough out that the loops leave and join it a nose spacing from its own ends.
                     // The right turns leave and join it too, wrapped round the loops (WrapExtra) and a nose spacing from its ends.
                     float wrap = WrapExtra(standards) + Standards.MinimumPiece(width) + 30f;
@@ -853,6 +859,8 @@ namespace InterchangeArchitect.Core.Design
                     var collector = new RampSpec
                     {
                         Name = "a collector road", Form = RampForm.Collector, Role = Role.Collector, Radius = standards.ConnectorRadius * 2f,
+                        // A wide highway's collector road carries two lanes, the main line one fewer beside it (lane balance).
+                        Lanes = strand.Lanes >= 3 ? 2 : 1,
                         Start = Anchor.Exit(strand.Id, 0f, at - reach), End = Anchor.Entry(strand.Id, at + reach, strand.Path.Length),
                     };
                     var placed = layout.Place(collector);
