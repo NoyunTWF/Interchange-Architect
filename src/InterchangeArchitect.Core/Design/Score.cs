@@ -97,7 +97,9 @@ namespace InterchangeArchitect.Core.Design
                     float price = strand.Role == Role.Crossroad && strand.Tier == 0 ? 8f * strand.Lanes
                         : Standards.PricePer8(lanes, strand.Bridge[k], rise) + 10f * Standards.UpkeepPer8(lanes, strand.Bridge[k]);
                     metrics[(int)Term.Cost] += price * step / 8f;
-                    if (strand.Bridge[k])
+                    // A tunnel is deck too, about twice a bridge's (GAME-FACTS 1: tunnel and elevated prices).
+                    if (strand.Tunnel != null && strand.Tunnel[k]) metrics[(int)Term.BridgeArea] += 2f * step * strand.Width;
+                    else if (strand.Bridge[k])
                     {
                         metrics[(int)Term.BridgeArea] += step * width;
                         run += step;

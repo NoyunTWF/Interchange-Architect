@@ -355,6 +355,9 @@ namespace InterchangeArchitect.Build
 
             /// <summary>A track or a path rather than a road: they need other heights (GAME-FACTS 10).</summary>
             public bool Track, Path;
+
+            /// <summary>Built as a tunnel, or raised on a bridge (the game's own composition at the crossing).</summary>
+            public bool Tunnel, Raised;
         }
 
         public struct Crossing
@@ -368,6 +371,7 @@ namespace InterchangeArchitect.Build
             /// <summary>
             /// What the game keeps exactly as planned: a road 7.5 m over a highway, 8.0 over a street (GAME-FACTS 2) and 8.6 over a
             /// track; a track 8.0 over anything; a path 6.5 (GAME-FACTS 10). A road over a path was not measured: 7.5 is assumed.
+            /// Under a road on the ground a tunnel needs 12.1 m for a track, 6.5 for a path and 12.3 for a road.
             /// </summary>
             public float Needed;
         }
@@ -405,7 +409,8 @@ namespace InterchangeArchitect.Build
         }
 
         private static float Needed(Road upper, Road lower) =>
-            upper.Path ? 6.5f : upper.Track ? 8f : lower.Track ? 8.6f : lower.Highway || lower.Path ? 7.5f : 8f;
+            lower.Tunnel && !upper.Raised ? (lower.Track ? 12.1f : lower.Path ? 6.5f : 12.3f)
+            : upper.Path ? 6.5f : upper.Track ? 8f : lower.Track ? 8.6f : lower.Highway || lower.Path ? 7.5f : 8f;
 
         private static bool Intersect(float2 a, float2 b, float2 c, float2 d, out float s, out float t)
         {
@@ -491,12 +496,13 @@ namespace InterchangeArchitect.Build
         public static string Links(InterchangePlan plan)
         {
             var parts = new List<string>();
-            foreach (var (metric, thing) in new[] { ("street links", "street link"), ("path links", "path link"), ("track links", "track link"), ("footbridges", "footbridge") })
+            foreach (var (metric, thing) in new[] { ("street links", "street link"), ("path links", "path link"), ("track links", "track link"), ("footbridges", "footbridge"),
+                ("underpasses", "underpass"), ("tunnels", "rail tunnel"), ("cuttings", "rail cutting") })
                 if (plan.Metrics.TryGetValue(metric, out float value) && value >= 0.5f) parts.Add(Words((int)math.round(value), thing));
             return parts.Count == 0 ? "" : ", " + string.Join(", ", parts);
         }
 
         public static string Words(int count, string thing) =>
-            string.Format(CultureInfo.InvariantCulture, "{0} {1}{2}", count, thing, count == 1 ? "" : "s");
+            string.Format(CultureInfo.InvariantCulture, "{0} {1}{2}", count, thing, count == 1 ? "" : thing.EndsWith("s") ? "es" : "s");
     }
 }

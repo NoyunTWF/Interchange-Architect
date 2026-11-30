@@ -437,7 +437,7 @@ namespace InterchangeArchitect.Core.Design
         {
             var span = pieces[upper];
             var road = pieces[lower];
-            if (math.max(span.StartElevation, span.EndElevation) >= 1f || math.max(span.Start.y, span.End.y) - math.min(road.Start.y, road.End.y) < GroundSpanGap) return;
+            if (road.Structure == Structure.Tunnel || math.max(span.StartElevation, span.EndElevation) >= 1f || math.max(span.Start.y, span.End.y) - math.min(road.Start.y, road.End.y) < GroundSpanGap) return;
             var top = tracks[upper];
             var bottom = tracks[lower];
             float roadLength = math.max(1e-3f, bottom.Stations[bottom.Stations.Length - 1]);
@@ -566,6 +566,12 @@ namespace InterchangeArchitect.Core.Design
         private static float Kept(PlannedPiece over, PlannedPiece under)
         {
             Family top = Modes.FamilyOf(over.Class), bottom = Modes.FamilyOf(under.Class);
+            // Ground road over a tunnel: the game's tunnel depth (12.1 m for a track, 6.5 m for a path; GAME-FACTS 10).
+            if (under.Structure == Structure.Tunnel && !over.Elevated)
+            {
+                if (bottom == Family.Rail) return 12.1f;
+                if (bottom == Family.Walk) return 6.5f;
+            }
             if (bottom == Family.Rail) return top == Family.Motor ? 8.6f : 6.5f;
             if (top == Family.Rail) return 8f;
             if (top == Family.Walk) return bottom == Family.Walk ? 3f : 6.5f;
@@ -577,6 +583,11 @@ namespace InterchangeArchitect.Core.Design
         private static float Refused(PlannedPiece over, PlannedPiece under)
         {
             Family top = Modes.FamilyOf(over.Class), bottom = Modes.FamilyOf(under.Class);
+            if (under.Structure == Structure.Tunnel && !over.Elevated)
+            {
+                if (bottom == Family.Rail) return 12.1f;
+                if (bottom == Family.Walk) return 6.5f;
+            }
             if (bottom == Family.Rail && top == Family.Motor) return 8.6f;
             if (top == Family.Rail) return 6.1f;
             if (top == Family.Walk) return bottom == Family.Walk ? 3f : JoinedBelow;
@@ -607,7 +618,8 @@ namespace InterchangeArchitect.Core.Design
                 for (int i = 0; i < pieces.Count; i++)
                 {
                     var piece = pieces[i];
-                    if (piece.StartJoint == j || piece.EndJoint == j) continue;
+                    // A pillar over a tunnel stands on the ground above it.
+                    if (piece.StartJoint == j || piece.EndJoint == j || piece.Structure == Structure.Tunnel) continue;
                     var track = tracks[i];
                     if (math.any(track.Max + 30f < joint.Position.xz) || math.any(track.Min - 30f > joint.Position.xz)) continue;
                     float half = Rules.Width(piece) * 0.5f;

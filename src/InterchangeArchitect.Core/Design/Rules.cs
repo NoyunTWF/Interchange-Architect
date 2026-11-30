@@ -94,7 +94,7 @@ namespace InterchangeArchitect.Core.Design
                         // Highway pieces leaving one joint side by side: the game splits a raised one where it nears the ground,
                         // and the part beyond is judged as crossing the other (docs/PLANNER-REQUESTS 11, 12). Within the join band,
                         // or a full gap. (Streets meeting at a junction weren't seen refused this way.)
-                        if (i < j && a.Class == LegClass.Highway && b.Class == LegClass.Highway && Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, boxes[j], out float3 at, out float apart, Standards.JoinBand))
+                        if (i < j && a.Class == LegClass.Highway && b.Class == LegClass.Highway && Overlap(samples[i], a, samples[j], b, boxes[j], out float3 at, out float apart, out _, Standards.JoinBand))
                         {
                             Blame(i);
                             Blame(j);
@@ -102,11 +102,19 @@ namespace InterchangeArchitect.Core.Design
                         }
                         continue;
                     }
-                    if (Overlap(samples[i], Width(a) * 0.5f, a.Class, samples[j], Width(b) * 0.5f, b.Class, boxes[j], out float3 where, out float gap))
+                    if (Overlap(samples[i], a, samples[j], b, boxes[j], out float3 where, out float gap, out bool grounded))
                     {
                         Blame(i);
                         Blame(j);
                         Mark(string.Format(CultureInfo.InvariantCulture, "two roads meet at {0} only {1:0.0} m apart in height ({2} and {3})", At(where), gap, a.Role, b.Role));
+                    }
+                    // The game lays a piece that isn't raised on its ground, and its own cutting hits a road on the ground above it
+                    // (GAME-FACTS 10): over anything but a tunnel, the road above must be a bridge.
+                    else if (grounded)
+                    {
+                        Blame(i);
+                        Blame(j);
+                        Mark(string.Format(CultureInfo.InvariantCulture, "a {0} on the ground at {1} passes over a {2} that isn't in a tunnel", a.Role, At(where), b.Role));
                     }
                 }
 
@@ -131,7 +139,8 @@ namespace InterchangeArchitect.Core.Design
                     for (int i = 0; i < pieces.Count; i++)
                     {
                         var piece = pieces[i];
-                        if (piece.StartJoint == jointIndex || piece.EndJoint == jointIndex) continue;
+                        // A pillar over a tunnel stands on the ground above it.
+                        if (piece.StartJoint == jointIndex || piece.EndJoint == jointIndex || piece.Structure == Structure.Tunnel) continue;
                         for (int k = 0; k + 1 < samples[i].Length; k++)
                         {
                             float distance = Plan.DistanceToSegment(joint.Position.xz, samples[i][k].xz, samples[i][k + 1].xz, out float fraction);
@@ -277,10 +286,15 @@ namespace InterchangeArchitect.Core.Design
         /// crossing gap apart in height.
         /// </summary>
         /// <param name="band">Gaps under this are fine too (roads meeting at a joint), 0: none.</param>
-        private static bool Overlap(float3[] a, float halfA, LegClass classA, float3[] b, float halfB, LegClass classB, (float2 Min, float2 Max) bounds, out float3 where, out float gap, float band = 0f)
+        private static bool Overlap(float3[] a, PlannedPiece pieceA, float3[] b, PlannedPiece pieceB, (float2 Min, float2 Max) bounds, out float3 where, out float gap, out bool grounded, float band = 0f)
         {
             where = default;
             gap = 0f;
+            grounded = false;
+            float halfA = Width(pieceA) * 0.5f, halfB = Width(pieceB) * 0.5f;
+            LegClass classA = pieceA.Class, classB = pieceB.Class;
+            // Only a piece that isn't a bridge, over one that isn't a tunnel, can lie on ground the other runs below.
+            bool mayGround = band == 0f && !pieceA.Elevated && pieceB.Structure != Structure.Tunnel;
             for (int p = 0; p < a.Length; p++)
             {
                 float2 along = math.normalizesafe(a[math.min(p + 1, a.Length - 1)].xz - a[math.max(p - 1, 0)].xz);
@@ -301,7 +315,11 @@ namespace InterchangeArchitect.Core.Design
                         float under = math.lerp(b[q].y, b[q + 1].y, fraction);
                         gap = math.abs(a[p].y - under);
                         float need = a[p].y >= under ? Modes.Gap(classA, classB) : Modes.Gap(classB, classA);
-                        if (gap >= need - 0.05f || gap < band) continue;
+                        if (gap >= need - 0.05f || gap < band)
+                        {
+                            if (mayGround && !grounded && a[p].y > under + Standards.JoinBand) { grounded = true; where = new float3(point.x, a[p].y, point.y); }
+                            continue;
+                        }
                         where = new float3(point.x, a[p].y, point.y);
                         return true;
                     }

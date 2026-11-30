@@ -674,13 +674,32 @@ namespace InterchangeArchitect.Core.Design
                 }
                 string levels = null;
                 int steeper = 0;
-                for (; steeper < 3; steeper++)
+                // A track or path under a road drops into a tunnel or a cutting (the road keeps its level); only if neither fits
+                // does the road lift over it, as before. Every way at the design grades before any steeper.
+                var modes = UnderModes(attempt);
+                bool solved = false;
+                var grades = new float[attempt.Layout.Strands.Count];
+                for (; steeper < 3 && !solved; steeper++)
                 {
-                    if (steeper > 0)
-                        foreach (var strand in attempt.Layout.Strands)
-                            strand.Grade = steeper == 1 ? math.min(Modes.SteepestGrade(strand.Class), strand.Grade * 1.5f) : math.min(Modes.SteepestGrade(strand.Class), Standards.SteepestGrade);
-                    if (Levels.Solve(attempt.Layout, attempt.Crossings, weights, out levels)) break;
+                    for (int s = 0; s < grades.Length; s++)
+                    {
+                        var strand = attempt.Layout.Strands[s];
+                        grades[s] = steeper == 0 ? strand.Grade : steeper == 1 ? math.min(Modes.SteepestGrade(strand.Class), grades[s] * 1.5f) : math.min(Modes.SteepestGrade(strand.Class), Standards.SteepestGrade);
+                    }
+                    foreach (var mode in modes)
+                    {
+                        attempt.Layout.Under = mode;
+                        // A railway dropping into a tunnel or a cutting takes its own steepest (4 % for a train) rather than spread
+                        // its cuttings across the whole interchange or have the roads lift over it.
+                        for (int s = 0; s < grades.Length; s++)
+                        {
+                            var strand = attempt.Layout.Strands[s];
+                            strand.Grade = mode != UnderMode.Lift && Modes.FamilyOf(strand.Class) == Family.Rail ? math.max(grades[s], Modes.SteepestGrade(strand.Class)) : grades[s];
+                        }
+                        if (solved = Levels.Solve(attempt.Layout, attempt.Crossings, weights, out levels)) break;
+                    }
                 }
+                if (solved) steeper--;
                 attempt.Steeper = steeper;
                 Note($"   lay+levels {timer.ElapsedMilliseconds} ms, {attempt.Layout.Strands.Count} roads, {attempt.Crossings.Count} crossings, steeper {steeper}");
                 if (steeper == 3)
@@ -729,6 +748,22 @@ namespace InterchangeArchitect.Core.Design
             }
             why = "too many links had to be left out";
             return null;
+        }
+
+        /// <summary>
+        /// How tracks and paths get under the roads they cross, in the order tried: tunnels first (a path that can't reach one
+        /// drops into a cutting instead, a track into a cutting the road bridges), then the roads lifting over them as before.
+        /// Only roads when nothing else crosses anything.
+        /// </summary>
+        private static UnderMode[] UnderModes(Attempt attempt)
+        {
+            foreach (var crossing in attempt.Crossings)
+            {
+                if (crossing.Fixed != null) continue;
+                foreach (var kind in new[] { attempt.Layout.Strands[crossing.A].Class, attempt.Layout.Strands[crossing.B].Class })
+                    if (Modes.Dips(kind)) return new[] { UnderMode.Tunnel, UnderMode.Lift };
+            }
+            return new[] { UnderMode.Lift };
         }
 
         /// <summary>The interchange (built afresh), then every link but the dropped ones, then the junctions.</summary>
@@ -800,7 +835,8 @@ namespace InterchangeArchitect.Core.Design
                 if (used.Contains(leg) || attempt.Left.ContainsKey(leg)) continue;
                 string reason = null;
                 foreach (var pair in dropped)
-                    if (pair.Key.Item1 == leg.In.End || pair.Key.Item2 == leg.In.End) { reason = "its link was left out (" + pair.Value + ")"; break; }
+                    if (pair.Key.Item2 != TrackThrough && pair.Key.Item2 != PathUnder && pair.Key.Item2 > AvoidHost
+                        && (pair.Key.Item1 == leg.In.End || pair.Key.Item2 == leg.In.End)) { reason = "its link was left out (" + pair.Value + ")"; break; }
                 if (reason == null && attempt.Passing.Contains(leg)) reason = Crowded(site);
                 attempt.Left[leg] = reason ?? Why(leg, site.Legs);
             }
@@ -890,7 +926,14 @@ namespace InterchangeArchitect.Core.Design
                     float reachA = Ray(attempt.Layout, a), reachB = Ray(attempt.Layout, b);
                     if (reachA < float.MaxValue && reachB < float.MaxValue && math.distance(a.Mouth, b.Mouth) > TeeFactor * (reachA + reachB)) continue;
                 }
-                var link = a.KeptTwoWay ? TwoWayLink(site, attempt.Layout, a, b) : DividedLink(site, attempt.Layout, a, b);
+                // A track keeps its own line straight through, under the interchange in a tunnel; when that didn't fit, it shifts a
+                // little to one side or the other (clear of the ramp splits it met), and only then goes round the interchange's
+                // middle. A path whose footbridge didn't fit goes under in an underpass instead.
+                int track = 0;
+                if (dropped.ContainsKey((a.In.End, TrackThrough)))
+                    for (track = 1; track <= TrackShifts.Length && dropped.ContainsKey((a.In.End, TrackShift - (track - 1))); track++) { }
+                bool under = dropped.ContainsKey((a.In.End, PathUnder));
+                var link = a.KeptTwoWay ? TwoWayLink(site, attempt.Layout, a, b, track, under) : DividedLink(site, attempt.Layout, a, b);
                 Note($"pair {a.Class} {a.Mouth} - {b.Class} {b.Mouth}: {(link == null ? "no fit" : "placed")}");
                 if (link == null) continue;
                 used.Add(a);
@@ -902,6 +945,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Joins each free street (or path) leg square on to the nearest road it may meet, as a T.</summary>
         /// <summary>How far a T may run from its leg's end to the road it joins; a path's first try is shorter.</summary>
         private const float TeeReach = 700f, ShortPath = 300f;
+
+        /// <summary>How far a path runs on alongside the road it came in beside before it turns, per try.</summary>
+        private const float AlongsideStep = 90f;
 
         /// <summary>
         /// A path runs further than this across open ground only straight on (within <see cref="PathOnDegrees"/> of its own
@@ -915,7 +961,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 if (used.Contains(leg) || Modes.FamilyOf(leg.Class) != family || leg.Class == LegClass.Highway || !leg.KeptTwoWay) continue;
                 if (dropped.ContainsKey((leg.In.End, -1))) continue;
-                var link = Tee(site, attempt.Layout, leg, reach);
+                var link = Tee(site, attempt.Layout, leg, reach, dropped);
                 if (link == null) continue;
                 used.Add(leg);
                 attempt.Links.Add(link);
@@ -931,9 +977,16 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>The cheapest CSC between two poses that the placed roads leave room for, at the largest radius that has one.</summary>
         private static Path Connect(Layout layout, float2 from, float fromAngle, float2 to, float toAngle, LegClass kind, float halfWidth,
-            int endHost, float endLead, Path tail, out float radius, float crossingCost = CrossingCost)
+            int endHost, float endLead, Path tail, out float radius, float crossingCost = CrossingCost, bool round = false, float head = 0f)
         {
             radius = 0f;
+            // Straight on first for this far: the link's curve starts further in.
+            var start = head > 0f ? Path.From(from, fromAngle).Line(head) : null;
+            if (start != null)
+            {
+                if (!layout.Site.Inside(start.EndPoint)) return null;
+                from = start.EndPoint;
+            }
             float design = Modes.DesignRadius(kind, layout.Standards), least = Modes.LeastRadius(kind);
             float expected = Plan.Wrap(toAngle - fromAngle);
             for (float scale = 1f; design * scale >= least * 0.999f; scale *= 0.7f)
@@ -949,7 +1002,9 @@ namespace InterchangeArchitect.Core.Design
                     foreach (var segment in csc.Segments) turning += math.abs(segment.Curvature) * segment.Length;
                     if (turning > math.abs(expected) + math.PI * 0.5f) continue;
                     var path = tail != null ? Path.From(from, fromAngle).Then(csc).Then(tail) : csc;
-                    string why = layout.Clear(path, halfWidth, -1, -1, 0f, -1, endHost, endLead, out int crossings) ?? (Modes.FamilyOf(kind) == Family.Motor ? Intrudes(layout, path) : Modes.FamilyOf(kind) == Family.Rail ? Middle(layout, path) : null);
+                    if (start != null) path = Path.From(start.StartPoint, start.StartAngle).Then(start).Then(path);
+                    string why = layout.Clear(path, halfWidth, -1, -1, 0f, -1, endHost, endLead, out int crossings) ?? (Modes.FamilyOf(kind) == Family.Motor ? Intrudes(layout, path) : round ? Middle(layout, path) : null)
+                        ?? Approaches(layout, path, halfWidth);
                     if (why != null) { Note($"   r {r:0} kind {s0},{s1}: {why}"); continue; }
                     float cost = path.Length + crossings * crossingCost;
                     if (cost < bestCost) { bestCost = cost; best = path; }
@@ -960,15 +1015,33 @@ namespace InterchangeArchitect.Core.Design
             return null;
         }
 
-        private static Link TwoWayLink(Site site, Layout layout, Leg a, Leg b)
+        /// <param name="track">A track's try: 0 straight through, 1 to <see cref="TrackShifts"/>'s length shifted sideways, then round.</param>
+        private static Link TwoWayLink(Site site, Layout layout, Leg a, Leg b, int track = 0, bool under = false)
         {
             float half = HalfWidth(site, a);
-            var path = Connect(layout, a.In.Node, a.In.Angle, b.Out.Node, b.Out.Angle, a.Class, half, -1, 0f, null, out float radius);
-            // A railway keeps its own line round the interchange rather than through it.
-            if (path == null && Modes.FamilyOf(a.Class) == Family.Rail) path = Round(layout, a, b, half, out radius);
+            bool rail = Modes.FamilyOf(a.Class) == Family.Rail;
+            Path path = null;
+            float radius = 0f;
+            int key = -1;
+            // Once the straight line was refused: the next shift that fits, else round the middle.
+            if (rail)
+                for (int shift = math.max(track, 1); track >= 1 && shift <= TrackShifts.Length && path == null; shift++)
+                {
+                    path = Round(layout, a, b, half, out radius, TrackShifts[shift - 1], true);
+                    key = TrackShift - (shift - 1);
+                }
+            if (path == null)
+            {
+                bool round = rail && track >= 1;
+                path = Connect(layout, a.In.Node, a.In.Angle, b.Out.Node, b.Out.Angle, a.Class, half, -1, 0f, null, out radius, round: round);
+                key = rail && !round ? TrackThrough : -1;
+            }
+            // A railway that can't pass under the interchange keeps its own line round it rather than through it.
+            if (path == null && rail) path = Round(layout, a, b, half, out radius);
             if (path == null) return null;
             var strand = AddLink(site, layout, path, layout.EndNode(a.In), layout.EndNode(b.Out), a, b, half * 2f, radius);
-            var link = new Link { From = a, To = b, Words = Words(a.Class) };
+            strand.Underpass = under && Modes.FamilyOf(a.Class) == Family.Walk;
+            var link = new Link { From = a, To = b, Words = Words(a.Class), Key = key };
             link.Strands.Add(strand.Id);
             return link;
         }
@@ -977,14 +1050,15 @@ namespace InterchangeArchitect.Core.Design
         /// A track between two ends that can't run straight across without passing through the interchange: two curves
         /// through a point beside it (the nearest side first), at the track's own radii, kept clear of every ramp.
         /// </summary>
-        private static Path Round(Layout layout, Leg a, Leg b, float half, out float radius)
+        /// <param name="shift">Only this offset, the line still through the middle (a small shift off a split it met).</param>
+        private static Path Round(Layout layout, Leg a, Leg b, float half, out float radius, float shift = 0f, bool shifted = false)
         {
             radius = 0f;
             float2 from = a.In.Node, to = b.Out.Node, middle = (from + to) * 0.5f;
             float2 along = math.normalizesafe(to - from), side = Plan.Left(along);
             float heading = Plan.Angle(along);
             float design = Modes.DesignRadius(a.Class, layout.Standards), least = Modes.LeastRadius(a.Class);
-            foreach (float offset in new[] { 150f, -150f, 250f, -250f, 350f, -350f, 450f, -450f, 550f, -550f })
+            foreach (float offset in shifted ? new[] { shift } : new[] { 150f, -150f, 250f, -250f, 350f, -350f, 450f, -450f, 550f, -550f })
             {
                 float2 through = middle + side * offset;
                 if (!layout.Site.Inside(through)) continue;
@@ -995,7 +1069,7 @@ namespace InterchangeArchitect.Core.Design
                     var second = Shortest(through, heading, to, b.Out.Angle, r);
                     if (first == null || second == null) continue;
                     var path = Path.From(from, a.In.Angle).Then(first).Then(second);
-                    if (layout.Clear(path, half, -1, -1, 0f, -1, -1, 0f, out _) != null || Middle(layout, path) != null) continue;
+                    if (layout.Clear(path, half, -1, -1, 0f, -1, -1, 0f, out _) != null || (!shifted && Middle(layout, path) != null) || Approaches(layout, path, half) != null) continue;
                     radius = r;
                     return path;
                 }
@@ -1092,13 +1166,15 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>A free leg joined square on to a street or path already placed, at the cheapest point it can reach.</summary>
-        private static Link Tee(Site site, Layout layout, Leg leg, float reach = TeeReach)
+        private static Link Tee(Site site, Layout layout, Leg leg, float reach = TeeReach, Dictionary<(int, int), string> dropped = null)
         {
             float half = HalfWidth(site, leg);
             var options = new List<(float Estimate, int Host, float Station, int Side)>();
             foreach (var host in layout.Strands)
             {
                 if (!MayJoin(leg.Class, host)) continue;
+                // A road its T was left out from once (a pillar on a road, a crossing too low): another one this time.
+                if (dropped != null && dropped.ContainsKey((leg.In.End, AvoidHost - host.Id))) continue;
                 float length = host.Path.Length;
                 for (float station = JunctionGap; station <= length - JunctionGap; station += 10f)
                 {
@@ -1131,6 +1207,10 @@ namespace InterchangeArchitect.Core.Design
                 float2 start = point - Plan.Direction(into) * lead;
                 var tail = Path.From(start, into).Line(lead);
                 var path = Connect(layout, leg.In.Node, leg.In.Angle, start, into, leg.Class, half, hostId, lead + 2f, tail, out float radius, TeeCrossingCost);
+                // A path that can't turn off straight away runs on alongside the road it came in beside, then turns to its
+                // junction: a footpath beside a highway to the road that crosses it, not a stub left behind.
+                for (int step = 1; path == null && Modes.FamilyOf(leg.Class) == Family.Walk && step <= 3; step++)
+                    path = Connect(layout, leg.In.Node, leg.In.Angle, start, into, leg.Class, half, hostId, lead + 2f, tail, out radius, TeeCrossingCost, head: step * AlongsideStep);
                 if (path == null) continue;
                 layout.Clear(path, half, -1, -1, 0f, -1, hostId, lead + 2f, out int crossed);
                 float cost = path.Length + crossed * TeeCrossingCost;
@@ -1180,6 +1260,37 @@ namespace InterchangeArchitect.Core.Design
             }
             return null;
         }
+
+        /// <summary>
+        /// Whether a link would cross the city's road beyond another open end (that road isn't the plan's, so nothing lifts it):
+        /// the game would join the two at grade there, a path onto a highway (the 28 November beauty review: "both paths cross a
+        /// highway carriageway at grade at the area edges").
+        /// </summary>
+        private static string Approaches(Layout layout, Path path, float halfWidth)
+        {
+            var points = path.Sample(8f, out _);
+            float2 first = points[0], last = points[points.Length - 1];
+            foreach (var leg in layout.Site.Legs)
+                foreach (var carriageway in leg.In == leg.Out ? new[] { leg.In } : new[] { leg.In, leg.Out })
+                {
+                    if (carriageway == null) continue;
+                    float2 node = carriageway.Node;
+                    // The link's own ends.
+                    if (math.distance(node, first) < 2f || math.distance(node, last) < 2f) continue;
+                    float2 beyond = node - leg.Heading * ApproachLength;
+                    float keep = halfWidth + carriageway.Width * 0.5f + 2f;
+                    for (int k = 0; k < points.Length; k++)
+                    {
+                        // Near the end itself only beyond it: the open end is where links may start beside one another.
+                        if (math.dot(points[k] - node, leg.Heading) > 0f) continue;
+                        if (Plan.DistanceToSegment(points[k], node, beyond, out _) < keep) return "it would cross the road beyond another open end";
+                    }
+                }
+            return null;
+        }
+
+        /// <summary>How far beyond an open end its city road is kept clear: past any drawn area's edge.</summary>
+        private const float ApproachLength = 200f;
 
         /// <summary>
         /// Whether a track would run through the middle of the interchange, where its flyovers stack: it may cross ramps and
@@ -1292,8 +1403,48 @@ namespace InterchangeArchitect.Core.Design
             return null;
         }
 
+        /// <summary>A track's link laid straight through the interchange (<see cref="Link.Key"/>): when it doesn't fit, it shifts, then goes round.</summary>
+        private const int TrackThrough = -9;
+
+        /// <summary>
+        /// A track's link shifted sideways off its straight line, keyed <see cref="TrackShift"/> less the try (below
+        /// <see cref="AvoidHost"/>, so never read as a dropped pair): a split it ran under is often a few tens of metres away.
+        /// </summary>
+        private static readonly float[] TrackShifts = { 30f, -30f, 60f, -60f };
+
+        private const int TrackShift = -500000;
+
+        /// <summary>A path whose footbridge didn't fit over the highways: tried as an underpass once before it is left out.</summary>
+        private const int PathUnder = -10;
+
+        /// <summary>A path's T that broke a rule: its host is avoided once (keyed below this), before the path is left out.</summary>
+        private const int AvoidHost = -1000;
+
         private static void Drop(Attempt attempt, Link link, Dictionary<(int, int), string> dropped, string reason, Dictionary<(int, int), int> retries)
         {
+            if (link.To == null && link.Key == -1 && link.Host >= 0 && Modes.FamilyOf(link.From.Class) == Family.Walk)
+            {
+                bool tried = false;
+                foreach (var key in dropped.Keys) tried |= key.Item1 == link.From.In.End && key.Item2 <= AvoidHost;
+                if (!tried)
+                {
+                    dropped[(link.From.In.End, AvoidHost - link.Host)] = reason;
+                    Note($"path {link.From.Mouth} tries another road: {reason}");
+                    return;
+                }
+            }
+            if (link.To != null && link.Key == -1 && Modes.FamilyOf(link.From.Class) == Family.Walk && !dropped.ContainsKey((link.From.In.End, PathUnder)))
+            {
+                dropped[(link.From.In.End, PathUnder)] = reason;
+                Note($"path {link.From.Mouth} goes under: {reason}");
+                return;
+            }
+            if ((link.Key == TrackThrough || (link.Key <= TrackShift && link.Key > TrackShift - TrackShifts.Length)) && !dropped.ContainsKey((link.From.In.End, link.Key)))
+            {
+                dropped[(link.From.In.End, link.Key)] = reason;
+                Note($"track {link.From.Mouth} shifts: {reason}");
+                return;
+            }
             // A fan's ramp gets other tries (another road to leave or join, the other kind of flyover) before it is left out.
             if ((link.Key == -8 && link.To != null) || (link.Key == -6 && attempt.Layout.Site.DirectionalFans && !attempt.KeepFanHosts))
             {
@@ -1947,13 +2098,20 @@ namespace InterchangeArchitect.Core.Design
             foreach (var node in layout.Nodes) if (node.Kind == NodeKind.Junction) junctions++;
             foreach (var strand in layout.Strands)
                 if (strand.Role == Role.Path && strand.Bridge != null && Array.IndexOf(strand.Bridge, true) >= 0) footbridges++;
+            // Under the roads: a track's tunnels and cuttings, a path's underpasses (each run of pieces along one road counts once).
+            int tunnels = Runs(built, piece => piece.Role == Role.Track && piece.Structure == Structure.Tunnel);
+            int cuttings = Runs(built, piece => piece.Role == Role.Track && piece.Structure == Structure.Cutting);
+            int underpasses = Runs(built, piece => piece.Role == Role.Path && piece.Structure == Structure.Tunnel);
             var parts = new List<string>();
             if (streets > 0) parts.Add(Planner.Count(streets, "street link"));
             if (highways > 0) parts.Add(Planner.Count(highways, "highway link"));
             if (junctions > 0) parts.Add(Planner.Count(junctions, "junction"));
             if (paths > 0) parts.Add(Planner.Count(paths, "path link"));
             if (footbridges > 0) parts.Add(Planner.Count(footbridges, "footbridge"));
+            if (underpasses > 0) parts.Add(Planner.Count(underpasses, "underpass"));
             if (tracks > 0) parts.Add(Planner.Count(tracks, "track link"));
+            if (tunnels > 0) parts.Add(Planner.Count(tunnels, "rail tunnel"));
+            if (cuttings > 0) parts.Add(Planner.Count(cuttings, "rail cutting"));
             string network = parts.Count > 0 ? string.Join(", ", parts) : "nothing else joined";
             built.Label = attempt.CoreLabel != null ? attempt.CoreLabel + " network" : "Street network";
             if (attempt.CoreLabel == "Highway") built.Label = attempt.Diamonds > 0 ? (attempt.Diamonds == 1 ? "Diamond interchange" : "Diamond interchanges") : "Highway with links";
@@ -1995,6 +2153,9 @@ namespace InterchangeArchitect.Core.Design
             built.Metrics["track links"] = tracks;
             built.Metrics["junctions"] = junctions;
             built.Metrics["footbridges"] = footbridges;
+            built.Metrics["underpasses"] = underpasses;
+            built.Metrics["tunnels"] = tunnels;
+            built.Metrics["cuttings"] = cuttings;
             built.Metrics["unconnected"] = attempt.Left.Count;
             built.Metrics["interchange"] = attempt.CoreLabel != null ? 1f : 0f;
             built.Score = (design?.Score ?? 0f) + attempt.Left.Count * 10f + attempt.Steeper;
@@ -2007,7 +2168,7 @@ namespace InterchangeArchitect.Core.Design
                     end == leg.In.End ? "inbound" : "outbound", position.x, position.z, reason));
                 built.LeftOut.Add("Left out: traffic " + (end == leg.In.End ? "from" : "to") + " the highway " + (end == leg.In.End ? "from" : "to") + " the " + Compass(site, leg) + ". " + Sentence(reason));
             }
-            LeftOut(site, attempt, built, footbridges, unserved);
+            LeftOut(site, attempt, built, footbridges, underpasses, tunnels + cuttings, unserved);
             string interchange = fanWords != null ? (attempt.CoreLabel == Label.Custom ? attempt.CoreDescription : attempt.CoreLabel) + " for the highways that cross, " + fanWords
                 : attempt.Hub ? built.Description
                 : attempt.CoreLabel != null ? (attempt.CoreLabel == Label.Custom ? attempt.CoreLabel + " (" + attempt.CoreDescription + ")" : attempt.CoreLabel) + " for the highways" : "no highway interchange";
@@ -2018,6 +2179,15 @@ namespace InterchangeArchitect.Core.Design
         }
 
         private static string Capital(string text) => char.ToUpperInvariant(text[0]) + text.Substring(1);
+
+        /// <summary>Runs of pieces along one road that match (pieces come road by road, each road's in order).</summary>
+        private static int Runs(InterchangePlan plan, Predicate<PlannedPiece> part)
+        {
+            int runs = 0;
+            for (int i = 0; i < plan.Pieces.Count; i++)
+                if (part(plan.Pieces[i]) && (i == 0 || plan.Pieces[i - 1].Strand != plan.Pieces[i].Strand || !part(plan.Pieces[i - 1]))) runs++;
+            return runs;
+        }
 
         private static string Number(int count)
         {
@@ -2130,7 +2300,7 @@ namespace InterchangeArchitect.Core.Design
         /// What the plan chose not to serve, in plain words: the movements no class allows (paths onto highways, tracks onto
         /// roads, U-turns), slip roads that didn't fit, legs left unconnected and pairs of joined ends that can't reach each other.
         /// </summary>
-        private static void LeftOut(Site site, Attempt attempt, InterchangePlan built, int footbridges, List<(int From, int To)> unserved)
+        private static void LeftOut(Site site, Attempt attempt, InterchangePlan built, int footbridges, int underpasses, int dips, List<(int From, int To)> unserved)
         {
             bool highway = false, streets = false, paths = false, tracks = false;
             foreach (var leg in site.Legs)
@@ -2142,11 +2312,12 @@ namespace InterchangeArchitect.Core.Design
             }
             var lines = built.LeftOut;
             if (paths && highway)
-                lines.Add("Left out: paths to highways. People can't walk on highways; " + (footbridges > 0 ? "the paths cross them on footbridges instead." : "the paths keep to their own routes."));
+                lines.Add("Left out: paths to highways. People can't walk on highways; " + (footbridges > 0 && underpasses > 0 ? "the paths cross them on footbridges and through underpasses instead."
+                    : footbridges > 0 ? "the paths cross them on footbridges instead." : underpasses > 0 ? "the paths cross them through underpasses instead." : "the paths keep to their own routes."));
             if (paths && attempt.Hub)
                 lines.Add("Left out: paths onto the ring and its slip roads. Paths join paths, and meet streets only at grade.");
             if (tracks && (highway || streets))
-                lines.Add("Left out: tracks to roads. Trains, trams and subways join only their own kind of track; roads cross the line on bridges.");
+                lines.Add("Left out: tracks to roads. Trains, trams and subways join only their own kind of track; " + (dips > 0 ? "the line passes under the roads in tunnels and cuttings, or over them on bridges." : "roads cross the line on bridges."));
             if (highway || streets)
                 lines.Add("Left out: U-turns back down the same road. Nobody needs one through an interchange.");
             lines.AddRange(attempt.LeftOut);
