@@ -522,7 +522,7 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private static bool PlaceAll(Layout layout, List<RampSpec> specs, bool fan = false)
         {
-            // A windmill's blades sweep round the loops beside the middle and inside the right turns (Breitscheid, Bonn/Siegburg):
+            // A windmill's ramps sweep round the loops beside the middle and inside the right turns (the clovermills at Bonn/Siegburg):
             // with windmills the loops go first, then the blades, then the right turns round them.
             bool windmills = specs.Exists(spec => spec.Form == RampForm.Windmill);
             int Order(RampSpec spec) => spec.Form == RampForm.Collector ? (windmills ? -3 : -2) : spec.Form == RampForm.Windmill ? -1
@@ -688,7 +688,7 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
-        /// <summary>A windmill's sweeping turn: wider than a cloverleaf loop, tighter than a turbine's flyover (Breitscheid, Bonn/Siegburg).</summary>
+        /// <summary>A windmill's sweeping turn: wider than a cloverleaf loop, tighter than a turbine's flyover (EN WP: "much sharper turns" than a turbine).</summary>
         internal static float WindmillRadius(Standards standards) => standards.LoopRadius * 1.9f;
 
         /// <summary>
@@ -865,8 +865,8 @@ namespace InterchangeArchitect.Core.Design
             // A windmill's blade is a tight, slow turn like a loop's, and weaves with the loop after it as two loops do.
             spec.Role = movement.Form == RampForm.Loop || movement.Form == RampForm.Windmill ? Role.Loop : movement.Form == RampForm.Direct ? Role.Direct : Role.SemiDirect;
             spec.Radius = movement.Form == RampForm.Windmill ? WindmillRadius(standards) : standards.Radius(spec.Role) * (movement.Form == RampForm.Sweep ? SweepScale : 1f);
-            // Round a windmill's blades the right turns sweep wide and cross nothing (the outer ring of Breitscheid and
-            // Bonn/Siegburg): a crossing costs far more than the longer curve.
+            // Round a windmill's ramps the right turns sweep wide and cross nothing (the outer ring of the Clearview
+            // windmill): a crossing costs far more than the longer curve.
             if (movement.Form == RampForm.Direct && design.Movements.Exists(other => other.Form == RampForm.Windmill))
             {
                 bool hasLoops = design.Movements.Exists(other => other.Form == RampForm.Loop);
@@ -893,14 +893,14 @@ namespace InterchangeArchitect.Core.Design
                 spec.End = Anchor.Entry(to.Id, toMiddle + nearTo + leads, to.Path.Length);
                 // A windmill's blade leaves before the crossing, sweeps through its quadrant across the target highway's arm
                 // (its one outer bridge), then runs straight beside the target highway through the central crossing at its
-                // level and merges beyond it (Breitscheid, Bonn/Siegburg: 2 levels everywhere, no fish-hook merge before centre).
+                // level and merges beyond it (DE WP: every left-turn ramp passes once through the main crossing; five bridges).
                 if (movement.Form == RampForm.Windmill)
                 {
                     // When a loop leaves the target highway right after the crossing (a clovermill), running a parallel blade
                     // through the centre would cut straight across that loop's exit: instead the blade sweeps round the opposite
                     // loop, crosses the opposing carriageway once, and merges before the crossing (pure 2 levels, zero loop
                     // crossings). In a 4-blade windmill there are no loops, so the blade runs straight beside its target highway
-                    // through the middle and merges beyond the upper highway's bridge ramp (Breitscheid, Bonn/Siegburg).
+                    // through the middle and merges beyond the upper highway's bridge ramp (the Clearview windmill).
                     bool loopOnTo = design.Movements.Exists(other => other.Form == RampForm.Loop && other.From == movement.To);
                     spec.FirstRadius = standards.ConnectorRadius;
                     spec.Start = Anchor.Exit(from.Id, 0f, fromMiddle - nearFrom - leads);
