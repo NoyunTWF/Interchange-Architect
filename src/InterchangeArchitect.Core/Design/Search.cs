@@ -189,7 +189,7 @@ namespace InterchangeArchitect.Core.Design
             if (best != null)
                 for (int i = 0; i < spare.Count && best.Alternatives.Count < Alternatives; i++) best.Alternatives.Add(spare[i]);
             if (best != null) best.Alternatives.Sort((a, b) => a.Score.CompareTo(b.Score));
-            // Said in plain words when a better design was dropped only because the game would refuse it.
+            // The plan says in plain words when a better-scoring design was left out because the game would refuse it.
             if (best != null && gameRefused != null) best.Messages.Add("A design that scored better was left out: " + gameRefused + ".");
             return best;
         }

@@ -6,7 +6,7 @@ using Unity.Mathematics;
 namespace InterchangeArchitect.Core.Design
 {
     /// <summary>What the game says when it refuses a piece: the names of its own error icons, plus the join it makes silently.</summary>
-    internal enum GameError { InvalidShape, NotEnoughClearance, OverlapExisting, SteepSlope, TightCurve, JoinedAtGrade, ElevationRange }
+    internal enum GameError { InvalidShape, NotEnoughClearance, OverlapExisting, SteepSlope, TightCurve, JoinedAtGrade }
 
     /// <summary>One piece the game would refuse, where, and why in plain words.</summary>
     internal readonly struct GameRefusal
@@ -59,12 +59,15 @@ namespace InterchangeArchitect.Core.Design
     /// - Clearance where roads share no node: deck to deck 3.6-5.5 m over a highway (5.9 m over a street) is
     ///   NotEnoughClearance; under 3.6 m a crossing is joined at grade without an error, and decks side by side overlap
     ///   (OverlapExisting). From 5.6 m the game lifts the deck and builds; from 7.5 m (8 m over a street) as planned.
+    ///   A piece laid on the ground at both ends follows the terrain, so one whose deck would pass 5 m or more over the ground
+    ///   where it crosses another road is laid onto that road (OverlapExisting; an isolated 74 m piece 8.4 m over the roads
+    ///   below was marked on both road edges).
     /// - Pillars: a raised node's pillar stands half the lower road's width and 1.75 m from its middle (7.5 m refused, 8 m
     ///   clear over a 12 m road); the 16 m cap under a 3-lane deck was refused hanging 8.9 m over a road, while the 8 m caps of
     ///   1-2 lane decks built over roads 8.2-9.2 m below: OverlapExisting.
     /// - SteepSlope over 20 % (30 % for an alley); TightCurve under 35 m radius for a train track (30 m refused, 40 m built);
-    ///   a road folds tighter than half its width and half a metre; an end past the prefab's ±50 m (±100 m for Road Builder's)
-    ///   from the ground is cut back (ElevationRange, the prefabs' range, not measured).
+    ///   a road folds tighter than half its width and half a metre. (The prefabs' elevation range isn't checked: the game
+    ///   cuts the height back rather than refusing, and the plan doesn't carry each prefab's own range.)
     /// </summary>
     internal static class GameRules
     {
@@ -75,6 +78,7 @@ namespace InterchangeArchitect.Core.Design
         public const float SplitHeight = 2f, BridgeHeight = 4f, CutReach = 6f, CapReach = 9.5f, RaisedJoint = 7f;
         public const float JoinedBelow = 3.6f, TaperGap = 1f, NodeArea = 4f;
         public const float HighwayRefusedBelow = 5.6f, StreetRefusedBelow = 6f;
+        private const float GroundSpanGap = 5f;
         private const float Step = 2f;
 
         private sealed class Track
@@ -393,6 +397,11 @@ namespace InterchangeArchitect.Core.Design
                     float pad = (Rules.Width(a) + Rules.Width(b)) * 0.5f;
                     if (math.any(tracks[i].Max + pad < tracks[j].Min) || math.any(tracks[j].Max + pad < tracks[i].Min)) continue;
                     bool shared = a.StartJoint == b.StartJoint || a.StartJoint == b.EndJoint || a.EndJoint == b.StartJoint || a.EndJoint == b.EndJoint;
+                    if (!shared && Modes.FamilyOf(a.Class) == Family.Motor && Modes.FamilyOf(b.Class) == Family.Motor)
+                    {
+                        GroundSpanOverlap(pieces, tracks, i, j, found);
+                        GroundSpanOverlap(pieces, tracks, j, i, found);
+                    }
                     for (int pa = 0; pa + 1 < tracks[i].Cuts.Length; pa++)
                         for (int pb = 0; pb + 1 < tracks[j].Cuts.Length; pb++)
                         {
@@ -414,6 +423,43 @@ namespace InterchangeArchitect.Core.Design
                         }
                     next:;
                 }
+        }
+
+        /// <summary>
+        /// A piece the game lays on the ground at both ends (under 1 m up) follows the terrain between them (GAME-FACTS 3), so it
+        /// can't pass high over another road: where its straight-line deck would cross one 5 m or more above the ground there,
+        /// the game drapes it onto that road (OverlapExisting: an isolated 74 m ground piece 8.4 m over the roads below was marked
+        /// on both road edges, player-062810). The ground is the lower road's, so a road passing in a tunnel below doesn't count.
+        /// </summary>
+        private static void GroundSpanOverlap(List<PlannedPiece> pieces, Track[] tracks, int upper, int lower, List<GameRefusal> found)
+        {
+            var span = pieces[upper];
+            var road = pieces[lower];
+            if (math.max(span.StartElevation, span.EndElevation) >= 1f || math.max(span.Start.y, span.End.y) - math.min(road.Start.y, road.End.y) < GroundSpanGap) return;
+            var top = tracks[upper];
+            var bottom = tracks[lower];
+            float roadLength = math.max(1e-3f, bottom.Stations[bottom.Stations.Length - 1]);
+            for (int i = 1; i < top.Points.Length; i++)
+            {
+                var start = top.Points[i - 1];
+                var end = top.Points[i];
+                if (math.any(math.max(start.xz, end.xz) < bottom.Min) || math.any(math.min(start.xz, end.xz) > bottom.Max)) continue;
+                for (int j = 1; j < bottom.Points.Length; j++)
+                {
+                    var from = bottom.Points[j - 1];
+                    var to = bottom.Points[j];
+                    if (!Plan.Intersect(start.xz, end.xz, from.xz, to.xz, out float alongSpan, out float alongRoad)) continue;
+                    var crossing = math.lerp(start, end, alongSpan);
+                    float station = math.lerp(bottom.Stations[j - 1], bottom.Stations[j], alongRoad);
+                    float ground = math.lerp(from.y, to.y, alongRoad) - math.lerp(road.StartElevation, road.EndElevation, station / roadLength);
+                    float over = crossing.y - ground;
+                    if (over < GroundSpanGap) continue;
+                    found.Add(new GameRefusal(GameError.OverlapExisting, crossing, upper, lower, string.Format(CultureInfo.InvariantCulture,
+                        "a {0} laid on the ground at both ends would cross {1:0.0} m over the ground above a {2}; the game lays it on the terrain and onto that road (make it a bridge)",
+                        span.Role, over, road.Role)));
+                    return;
+                }
+            }
         }
 
         /// <summary>
@@ -593,7 +639,7 @@ namespace InterchangeArchitect.Core.Design
             }
         }
 
-        // ── slope, curves, heights ──
+        // ── slope and curves ──
 
         private static void Limits(List<PlannedPiece> pieces, Track[] tracks, List<GameRefusal> found)
         {
@@ -614,10 +660,6 @@ namespace InterchangeArchitect.Core.Design
                 else if (tightest < Rules.Width(piece) * 0.5f + 0.5f)
                     found.Add(new GameRefusal(GameError.InvalidShape, Rules.Bezier(piece, 0.5f), i, -1, string.Format(CultureInfo.InvariantCulture,
                         "a {0} curves at {1:0.0} m radius, tighter than half its width: its inner edge folds", piece.Role, tightest)));
-                float range = (piece.Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase) || Modes.FamilyOf(piece.Class) != Family.Motor || (piece.Prefab ?? "").IndexOf(" Road", System.StringComparison.OrdinalIgnoreCase) >= 0 ? 50f : 100f;
-                if (math.max(math.abs(piece.StartElevation), math.abs(piece.EndElevation)) > range)
-                    found.Add(new GameRefusal(GameError.ElevationRange, piece.Start, i, -1, string.Format(CultureInfo.InvariantCulture,
-                        "an end {0:0} m from the ground, past the road's ±{1:0} m: the game cuts it back", math.max(math.abs(piece.StartElevation), math.abs(piece.EndElevation)), range)));
             }
         }
     }
