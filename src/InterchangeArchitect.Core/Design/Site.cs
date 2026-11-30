@@ -51,6 +51,13 @@ namespace InterchangeArchitect.Core.Design
         public float2 Heading => Plan.Direction(Angle);
 
         /// <summary>
+        /// The half a one-way road doesn't have: laid out where a divided highway's other carriageway would be, so every design
+        /// keeps its shape, and its roads taken out again once the ramps are placed (Grammar.DropMissingHalves). Its end is
+        /// −2 − the real end's index: no open end, and no two the same.
+        /// </summary>
+        public bool Missing => End <= -2;
+
+        /// <summary>
         /// How wide a road that keeps this carriageway's own prefab is built: as measured, since a Road Builder highway can be
         /// wider than the game's own of its lanes. A divided two-way leg's halves are the game's one-way highways.
         /// </summary>
@@ -80,6 +87,9 @@ namespace InterchangeArchitect.Core.Design
         public float2 OpenMouth, OpenHeading;
         public bool Realigned;
         public string Prefab => In?.Prefab ?? Out?.Prefab ?? "";
+
+        /// <summary>One carriageway of a one-way road: the other half is <see cref="Carriageway.Missing"/>.</summary>
+        public bool OneWay => In.Missing || Out.Missing;
     }
 
     /// <summary>A fixed thing the plan must respect: an existing road (to cross only by bridge) or an outline to keep out of.</summary>
@@ -268,6 +278,9 @@ namespace InterchangeArchitect.Core.Design
                 if (used[index] || Skip(index)) continue;
                 var end = ends[index];
                 if ((end.LanesIn > 0 && end.LanesOut > 0) || (Network && Modes.FamilyOf(Modes.Of(end)) != Family.Motor)) { used[index] = true; AddTwoWay(index); }
+                // A one-way road with no half going the other way (a road that only leaves the gap, or only comes in): a leg of
+                // its own, every way into it (or out of it) served. A network joins its roads by links, which need both halves.
+                else if (!Network && Modes.FamilyOf(Modes.Of(end)) == Family.Motor && end.LanesIn + end.LanesOut > 0) { used[index] = true; AddOneWay(index); }
                 else if (end.LanesIn + end.LanesOut > 0)
                     Messages.Add(string.Format(CultureInfo.InvariantCulture,
                         "The one-way road ending at ({0:0}, {1:0}) has no partner going the other way, so it is left out.", end.Position.x, end.Position.z));
@@ -315,6 +328,28 @@ namespace InterchangeArchitect.Core.Design
             Legs.Add(leg);
         }
 
+        /// <summary>
+        /// A one-way road as a leg: its own carriageway, and the missing half on the side a divided highway's other carriageway
+        /// would be (canonical right-hand traffic: traffic into the gap on the right of the way in), a carriageway gap away.
+        /// </summary>
+        private void AddOneWay(int index)
+        {
+            var end = Request.Ends[index];
+            bool inbound = end.LanesIn > 0;
+            var real = Carriage(index, inbound);
+            var missing = Carriage(index, !inbound);
+            missing.End = -2 - index;
+            missing.Lanes = real.Lanes;
+            missing.GameNode = 0;
+            float2 heading = math.normalizesafe(Canonical(end.Direction.xz), new float2(1f, 0f));
+            float2 right = -Plan.Left(heading);
+            missing.Node = missing.Point = real.Node + (inbound ? -right : right) * Standards.CarriagewayGap(real.Width);
+            var leg = new Leg { In = inbound ? real : missing, Out = inbound ? missing : real, Highway = end.Highway, Class = Modes.Of(end) };
+            leg.Mouth = (leg.In.Node + leg.Out.Node) * 0.5f;
+            leg.Heading = heading;
+            Legs.Add(leg);
+        }
+
         private void AddTwoWay(int index)
         {
             var end = Request.Ends[index];
@@ -356,8 +391,16 @@ namespace InterchangeArchitect.Core.Design
                 leg.Out.Point = leg.Mouth + leg.Heading * length - coreRight * shift;
                 leg.In.Approach = Smooth(leg.OpenMouth, open - part, leg.In.Point, coreAngle, radius);
                 leg.Out.Approach = Smooth(leg.Out.Point, coreAngle + math.PI, leg.OpenMouth, open + math.PI + part, radius);
-                if (leg.In.Approach != null && leg.Out.Approach != null) return;
-                // No curve fits from the real end: the leg stays as drawn.
+                if (leg.In.Approach != null && leg.Out.Approach != null && !HalvesCross(leg.In.Approach, leg.Out.Approach))
+                {
+                    // The roads beyond start on the frame's heading, where the approaches end: from the open end's, they swung off
+                    // by the frame's turn (a 1.5 km main line missed its far end by 124 m).
+                    leg.In.Angle = coreAngle;
+                    leg.Out.Angle = coreAngle + math.PI;
+                    return;
+                }
+                // No curve fits from the real end, or the halves would cross each other on the way (a frame well off to one side of
+                // the road: his 30 November site's two-way highway crossed itself 40 m out): the leg stays as drawn.
                 leg.Realigned = false;
                 leg.Mouth = leg.OpenMouth;
                 leg.Heading = leg.OpenHeading;
@@ -380,6 +423,22 @@ namespace InterchangeArchitect.Core.Design
             leg.Out.Point = leg.Mouth + leg.Heading * length - right * shift;
             leg.In.Approach = Path.Csc(leg.Mouth, angle - part, leg.In.Point, angle, -radius, radius);
             leg.Out.Approach = Path.Csc(leg.Out.Point, angle + math.PI, leg.Mouth, angle + math.PI + part, radius, -radius);
+        }
+
+        /// <summary>Whether a two-way road's two halves, parting at one node, cross each other further out.</summary>
+        private static bool HalvesCross(Path inbound, Path outbound)
+        {
+            var a = inbound.Sample(Layout.Step, out var stationsA);
+            var b = outbound.Sample(Layout.Step, out var stationsB);
+            float lengthB = outbound.Length;
+            for (int i = 0; i + 1 < a.Length; i++)
+            {
+                if (stationsA[i + 1] < 10f) continue;
+                // The outbound half runs from the frame back to the node: its last metres are the node.
+                for (int j = 0; j + 1 < b.Length; j++)
+                    if (lengthB - stationsB[j] >= 10f && Plan.Intersect(a[i], a[i + 1], b[j], b[j + 1], out _, out _)) return true;
+            }
+            return false;
         }
 
         /// <summary>A highway that bends more than this through the junction isn't one road carrying on: a player's bent highways
@@ -407,7 +466,8 @@ namespace InterchangeArchitect.Core.Design
                     else { if (r0 == null) r0 = leg; else r1 = leg; }
                 }
                 bool facing = math.dot(h0.Heading, h1.Heading) < -0.6f && math.dot(r0.Heading, r1.Heading) < -0.6f;
-                if (!facing || !r0.TwoWay || !r1.TwoWay) Kind = SiteKind.Unsupported;
+                // ponytail: a service interchange's highway that only comes in (or only leaves) isn't laid out yet: the network joins it.
+                if (!facing || !r0.TwoWay || !r1.TwoWay || h0.OneWay || h1.OneWay) Kind = SiteKind.Unsupported;
                 else { r0.KeptTwoWay = r1.KeptTwoWay = true; }
             }
             if (Kind == SiteKind.System4)

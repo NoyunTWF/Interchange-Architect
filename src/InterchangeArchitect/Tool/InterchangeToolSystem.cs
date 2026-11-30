@@ -526,7 +526,7 @@ namespace InterchangeArchitect.Tool
         }
 
         internal static string Describe(OpenEnd end) => Invariant(
-            $"open end of '{end.Prefab}' at ({end.Position.x:0.0}, {end.Position.y:0.0}, {end.Position.z:0.0}) heading ({end.Direction.x:0.00}, {end.Direction.y:0.00}, {end.Direction.z:0.00}), {end.LanesIn} lanes in, {end.LanesOut} out{(end.OneWay ? " (one-way)" : "")}, {end.Width:0.0} m wide{(end.Highway ? ", highway" : "")}, {end.HeightAboveGround:0.0} m above the ground, elevation {end.Elevation:0.0} m");
+            $"open end of '{end.Prefab}' at ({end.Position.x:0.0}, {end.Position.y:0.0}, {end.Position.z:0.0}) heading ({end.Direction.x:0.00}, {end.Direction.y:0.000}, {end.Direction.z:0.00}), {end.LanesIn} lanes in, {end.LanesOut} out{(end.OneWay ? " (one-way)" : "")}, {end.Width:0.0} m wide{(end.Highway ? ", highway" : "")}, {end.HeightAboveGround:0.0} m above the ground, elevation {end.Elevation:0.0} m, last edge {end.EdgeLength:0.0} m");
 
         private void AdoptFinishedPlan()
         {

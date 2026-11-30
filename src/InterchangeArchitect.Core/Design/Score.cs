@@ -137,7 +137,8 @@ namespace InterchangeArchitect.Core.Design
             foreach (var source in ends)
                 foreach (var destination in ends)
             {
-                if (source == destination) continue;
+                // A one-way leg's missing half has no road (Grammar.DropMissingHalves): nobody drives from or to it.
+                if (source == destination || source.In.Missing || destination.Out.Missing) continue;
                 int from = layout.EndNode(source.In), to = layout.EndNode(destination.Out);
                 float straight = math.distance(layout.Nodes[from].Position, layout.Nodes[to].Position);
                 float travel = layout.Travel(from, to);

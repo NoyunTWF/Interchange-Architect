@@ -45,12 +45,25 @@ namespace InterchangeArchitect.Core.Design
             if (result.Built == null)
             {
                 var built = Materialise(site, result, movements, out var checkedRules);
-                result.Broken = checkedRules != null && ReferenceEquals(request, site.Request) ? checkedRules : Rules.Check(request, built);
+                var found = checkedRules != null && ReferenceEquals(request, site.Request) ? checkedRules : Rules.Check(request, built);
+                // A deck whose banks reach both its ends is laid on the terrain by the game, down onto the road below (two
+                // carriageways crossed side by side, his 30 November site): built once more with the banks held back from its ends.
+                if (site.Request.ShapeGround && result.Crossings != null && found.Exists(GroundedDeck))
+                {
+                    Levels.MarkBridges(result.Layout, result.Crossings, openBanks: true);
+                    var opened = Materialise(site, result, movements, out _, false);
+                    var openedFound = Rules.Check(request, opened);
+                    if (openedFound.Count < found.Count) { built = opened; found = openedFound; }
+                }
+                result.Broken = found;
                 result.Built = built;
             }
             broken = result.Broken;
             return result.Built;
         }
+
+        private static bool GroundedDeck(string broken) =>
+            broken.Contains("laid on the ground at both ends") || (broken.Contains(" on the ground at ") && broken.Contains(" passes over a "));
 
         /// <summary>What a left-out turn costs in the score: a design that serves every turn always wins.</summary>
         private const float LeftOutCost = 500f;
@@ -243,7 +256,7 @@ namespace InterchangeArchitect.Core.Design
             var ends = site.Request.Ends;
             var leg = new int[ends.Length];
             for (int i = 0; i < leg.Length; i++) leg[i] = -1;
-            foreach (var l in site.Legs) { leg[l.In.End] = l.Index; leg[l.Out.End] = l.Index; }
+            foreach (var l in site.Legs) foreach (var carriage in new[] { l.In, l.Out }) if (carriage.End >= 0) leg[carriage.End] = l.Index;
             foreach (var movement in Movements.Between(ends))
                 if (leg[movement.From] >= 0 && leg[movement.To] >= 0 && leg[movement.From] != leg[movement.To]) served.Add(movement);
             return served;
@@ -354,7 +367,7 @@ namespace InterchangeArchitect.Core.Design
             var ends = site.Request.Ends;
             var legOf = new int[ends.Length];
             for (int i = 0; i < legOf.Length; i++) legOf[i] = -1;
-            foreach (var leg in site.Legs) { legOf[leg.In.End] = leg.Index; legOf[leg.Out.End] = leg.Index; }
+            foreach (var leg in site.Legs) foreach (var carriage in new[] { leg.In, leg.Out }) if (carriage.End >= 0) legOf[carriage.End] = leg.Index;
             foreach (var movement in movements)
             {
                 bool dropped = false;
