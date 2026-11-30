@@ -45,8 +45,8 @@ namespace InterchangeArchitect.Core.Design
         {
             if (result.Built == null)
             {
-                var built = Materialise(site, result, movements);
-                result.Broken = Rules.Check(request, built);
+                var built = Materialise(site, result, movements, out var checkedRules);
+                result.Broken = checkedRules != null && ReferenceEquals(request, site.Request) ? checkedRules : Rules.Check(request, built);
                 result.Built = built;
             }
             broken = result.Broken;
@@ -339,7 +339,11 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Builds a solved design in full: graded ground, the pieces, the label and the measured terms.</summary>
-        internal static InterchangePlan Materialise(Site site, Result result, List<Movement> movements, bool polish = true)
+        internal static InterchangePlan Materialise(Site site, Result result, List<Movement> movements, bool polish = true) =>
+            Materialise(site, result, movements, out _, polish);
+
+        // The picker and network search can reuse the verdict that accepted the polished geometry.
+        internal static InterchangePlan Materialise(Site site, Result result, List<Movement> movements, out List<string> checkedRules, bool polish = true)
         {
             // Lanes by hand reach the ramps of the highway-to-highway designs (Grammar.RampLanes, FourLegSpec) and no others.
             var built = new InterchangePlan { LanesByHand = site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4 };
@@ -382,10 +386,11 @@ namespace InterchangeArchitect.Core.Design
             built.Description = Label.Describe(layout, (int)metrics[(int)Term.Levels]);
             built.DesignsTried = 1;
             // The profile polish never costs a design: a polished design that breaks a rule is built again as the search solved it.
-            if (polish && !site.Request.Rough && Rules.Check(site.Request, built).Count > 0)
+            checkedRules = polish && !site.Request.Rough ? Rules.Check(site.Request, built) : null;
+            if (checkedRules != null && checkedRules.Count > 0)
             {
                 Levels.Unpolish(layout, result.Crossings);
-                return Materialise(site, result, movements, false);
+                return Materialise(site, result, movements, out checkedRules, false);
             }
             Picker.Describe(site, result, built);
             return built;

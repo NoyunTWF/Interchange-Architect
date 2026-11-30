@@ -379,8 +379,8 @@ namespace InterchangeArchitect.Core.Design
                 for (int k = 0; k < core.Solved.Count && sound.Count < 6 && k < 24; k++)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    var built = Search.Materialise(coreSite, core.Solved[k], movements);
-                    var rules = Rules.Check(site.Request, built);
+                    var built = Search.Materialise(coreSite, core.Solved[k], movements, out var rules);
+                    rules ??= Rules.Check(site.Request, built);
                     if (rules.Count != 0) { broken = broken ?? rules[0]; continue; }
                     if (sound.Count == 0 && site.Request.LargeSearch != null)
                     {
