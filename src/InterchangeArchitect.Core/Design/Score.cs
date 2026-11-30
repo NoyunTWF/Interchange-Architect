@@ -161,6 +161,11 @@ namespace InterchangeArchitect.Core.Design
                 float edge = EdgeDistance(site, strand);
                 metrics[(int)Term.Room] += math.max(0f, (30f - edge) / 30f);
             }
+            // A braided design's inner turns leave and join from the fast lane, on the outside of their swapped carriageways:
+            // drivers look for exits on the slow side (Caltrans, CD 122), so each such exit and entry costs as a tight curve does.
+            if (design != null && design.Braided)
+                foreach (var movement in design.Movements)
+                    if (!movement.Through && movement.Turn > 0f) metrics[(int)Term.Safety] += 2f * 0.5f;
             if (site.Kind == SiteKind.Service4)
             {
                 // A terminal ramp that serves both turns makes one of them turn left across the crossroad's traffic.

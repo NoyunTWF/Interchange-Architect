@@ -671,9 +671,11 @@ namespace InterchangeArchitect.Core.Design
                 for (int i = 0; i < 4; i++) { chosen[i] = forms[rest % 3]; rest /= 3; }
                 Add(chosen);
             }
-            // Windmill left turns, with loops only (the windmill and the clovermill): a windmill sweeps through the quadrant a
-            // flyover would cut across.
-            for (int combination = 0; combination < 15; combination++)
+            // Windmill left turns, with loops only, as the named designs have them: four windmill ramps (the windmill) or two
+            // opposite loops (the clovermill); a windmill sweeps through the quadrant a flyover would cut across.
+            // ponytail: other mixes (a cloverleaf with one windmill ramp, as at Neersen) came out unnamed and crowded on skewed
+            // hills, winning over cleaner designs; offer them once one of them is a named family that draws well.
+            foreach (int combination in new[] { 0, 0b0101, 0b1010 })
             {
                 var chosen = new RampForm[4];
                 for (int i = 0; i < 4; i++) chosen[i] = (combination & (1 << i)) != 0 ? RampForm.Loop : RampForm.Windmill;
