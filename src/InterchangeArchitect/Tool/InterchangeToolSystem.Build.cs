@@ -98,9 +98,6 @@ namespace InterchangeArchitect.Tool
                 State.Stage = ToolStage.Building;
                 State.CanBuild = false;
                 State.Progress = 0.05f;
-#if IA_DEV
-                Log("build called from: " + System.Environment.StackTrace.Replace(System.Environment.NewLine, " | "));
-#endif
                 Log(Invariant($"build: {plan.Label}, {plan.Pieces.Count} pieces, {plan.Joints.Count} joints, ground {(PlannedRequest?.ShapeGround == true && plan.Ground != null ? "shaped" : "as it is")}"));
                 var raster = PlannedRequest?.ShapeGround == true && plan.Ground != null
                     ? TerraformRaster.FromNodes(plan.Ground.Origin, plan.Ground.Cell, plan.Ground.Columns, plan.Ground.Rows, plan.Ground.Target) : null;
