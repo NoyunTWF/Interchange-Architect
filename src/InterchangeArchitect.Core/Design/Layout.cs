@@ -33,6 +33,12 @@ namespace InterchangeArchitect.Core.Design
         public int Id;
         public Role Role;
         public Path Path;
+
+        /// <summary>The line as the layout laid it, before the smooth pass eased it (the score judges the design on it).</summary>
+        public Path Laid;
+
+        /// <summary>The line the score judges: as laid.</summary>
+        public Path Designed => Laid ?? Path;
         public bool TwoWay;
         public int Lanes;
         public float Width;
@@ -341,6 +347,7 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>A road's plan line replaced by another with the same ends (the smooth pass): its samples follow; call <see cref="Reindex"/> after.</summary>
         public static void Reshape(Strand strand, Path path)
         {
+            strand.Laid ??= strand.Path;
             strand.Path = path;
             strand.Points = path.Sample(Step, out strand.Stations);
         }

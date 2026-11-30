@@ -146,10 +146,10 @@ namespace InterchangeArchitect.Core.Design
             foreach (var strand in layout.Strands)
             {
                 if (strand.Role != Role.Direct && strand.Role != Role.SemiDirect && strand.Role != Role.Loop && strand.Role != Role.Diagonal) continue;
-                float speed = Standards.SpeedKph(strand.Path.MinimumRadius);
+                float speed = Standards.SpeedKph(strand.Designed.MinimumRadius);
                 metrics[(int)Term.RampSpeed] += math.max(0f, 1f - speed / target);
                 if (strand.Role == Role.Loop) metrics[(int)Term.Safety] += system ? 1f : 0.4f;
-                if (strand.Path.MinimumRadius < 45f) metrics[(int)Term.Safety] += 0.5f;
+                if (strand.Designed.MinimumRadius < 45f) metrics[(int)Term.Safety] += 0.5f;
                 bool startsAtTerminal = layout.Nodes[strand.StartNode].Kind == NodeKind.Terminal, endsAtTerminal = layout.Nodes[strand.EndNode].Kind == NodeKind.Terminal;
                 if (startsAtTerminal || endsAtTerminal) terminalRamps++;
                 // Room to grow: a ramp hard against the area's edge has nowhere to widen.
@@ -213,9 +213,10 @@ namespace InterchangeArchitect.Core.Design
                 if (strand.Movement < 0 && strand.Role != Role.Diagonal && strand.Role != Role.Loop) continue;
                 if (!byRole.TryGetValue(strand.Role, out var lengths)) byRole[strand.Role] = lengths = new List<float>();
                 lengths.Add(strand.Path.Length);
-                float radius = strand.Path.MinimumRadius, design = layout.Standards.Radius(strand.Role);
+                // Judged on the line as laid: the smooth pass changes how a curve is drawn, not the design (its radius, its straights).
+                float radius = strand.Designed.MinimumRadius, design = layout.Standards.Radius(strand.Role);
                 if (radius < design * 0.95f) penalty += (design - radius) / design;
-                var segments = strand.Path.Segments;
+                var segments = strand.Designed.Segments;
                 for (int i = 1; i < segments.Count; i++)
                     if (segments[i - 1].Curvature == 0f && segments[i - 1].Length > 150f && math.abs(segments[i].Curvature) > 1f / 80f) penalty += 0.5f;
             }
@@ -246,8 +247,8 @@ namespace InterchangeArchitect.Core.Design
             // Reach as OpenStreetMap measures it (docs/OSM-TUNING.md): in the median non-loop ramp's tightest radius, plus 60 m.
             var radii = new List<float>();
             foreach (var strand in layout.Strands)
-                if ((strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Diagonal) && !float.IsInfinity(strand.Path.MinimumRadius))
-                    radii.Add(strand.Path.MinimumRadius);
+                if ((strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Diagonal) && !float.IsInfinity(strand.Designed.MinimumRadius))
+                    radii.Add(strand.Designed.MinimumRadius);
             radii.Sort();
             float median = radii.Count > 0 ? radii[radii.Count / 2] : standards.ConnectorRadius;
             float reach = real.ReachMax * median + 60f;
@@ -255,7 +256,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 bool ramp = strand.Role == Role.Direct || strand.Role == Role.SemiDirect || strand.Role == Role.Loop || strand.Role == Role.Diagonal;
                 if (!ramp) continue;
-                float radius = strand.Path.MinimumRadius;
+                float radius = strand.Designed.MinimumRadius;
                 if (strand.Role == Role.Loop)
                 {
                     if (radius < real.LoopMin * shrink * 0.85f) penalty += (real.LoopMin * shrink * 0.85f - radius) / 10f;
@@ -268,7 +269,7 @@ namespace InterchangeArchitect.Core.Design
                 }
                 // Straights inside the ramp (its leads aside): real ramps are mostly curve.
                 float straight = 0f, longest = 0f, jumps = 0f, travelled = 0f, curved = 0f;
-                var segments = strand.Path.Segments;
+                var segments = strand.Designed.Segments;
                 for (int i = 0; i < segments.Count; i++)
                 {
                     var segment = segments[i];
