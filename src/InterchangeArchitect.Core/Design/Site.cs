@@ -502,7 +502,9 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var leg in Legs)
                     if (math.abs(math.degrees(Plan.Turn(leg.In.Heading, leg.Partner.Out.Heading))) > MostBend) Kind = SiteKind.Unsupported;
             }
-            if (Kind == SiteKind.Unsupported && highways == 0 && (count == 3 || count == 4) && Legs.TrueForAll(leg => leg.TwoWay && Modes.IsStreet(leg.Class)))
+            // Streets only, every one two-way but at most one divided street crossing (StreetDesigns parts it into its halves).
+            if (Kind == SiteKind.Unsupported && highways == 0 && (count == 3 || count == 4) && Legs.TrueForAll(leg => Modes.IsStreet(leg.Class))
+                && Legs.FindAll(leg => !leg.TwoWay).Count <= (count == 4 ? 1 : 0))
             {
                 // Streets only: two crossing, or three meeting with two of them carrying on (a T or a Y). Every street stays
                 // two-way through the interchange with its own prefab, so its bus and bike lanes and pavements carry on.
@@ -520,7 +522,7 @@ namespace InterchangeArchitect.Core.Design
                 if (lined)
                 {
                     Kind = count == 4 ? SiteKind.Street4 : SiteKind.Street3;
-                    foreach (var leg in Legs) leg.KeptTwoWay = true;
+                    foreach (var leg in Legs) leg.KeptTwoWay = leg.TwoWay;
                 }
             }
             Description = string.Format(CultureInfo.InvariantCulture, "{0} roads: {1} highway{2}", count, highways, highways == 1 ? "" : "s");
