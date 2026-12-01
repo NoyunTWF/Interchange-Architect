@@ -177,7 +177,7 @@ namespace InterchangeArchitect.Core.Design
         private static string[] Intended(Design design)
         {
             if (design.Kind == SiteKind.Street3 || design.Kind == SiteKind.Street4)
-                return new[] { design.Street == StreetForm.Flyover ? StreetDesigns.FlyoverName : design.Street == StreetForm.Underpass ? StreetDesigns.UnderpassName : StreetDesigns.RoundaboutName };
+                return new[] { design.Street == StreetForm.Flyover || design.Street == StreetForm.SplitLevel ? StreetDesigns.FlyoverName : design.Street == StreetForm.Underpass ? StreetDesigns.UnderpassName : StreetDesigns.RoundaboutName };
             var recipe = RecipeOf(design);
             if (recipe == null) return new string[0];
             int loops = 0, flyovers = 0, sweeps = 0, windmills = 0;

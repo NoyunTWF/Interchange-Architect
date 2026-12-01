@@ -163,7 +163,9 @@ namespace InterchangeArchitect.Core.Design
             int lanes = 0, highways = 0, twoWay = 0, counted = 0;
             foreach (var end in request.Ends)
             {
-                if (end == null || Modes.FamilyOf(Modes.Of(end)) != Family.Motor) return 0;
+                if (end == null) return 0;
+                if (Invisible(end)) continue;
+                if (Modes.FamilyOf(Modes.Of(end)) != Family.Motor) return 0;
                 // Streets kept two-way are joined by links as before, not fed by fans: the site is as big as its highways alone.
                 if (request.KeepArterialsTwoWay && Modes.IsStreet(Modes.Of(end))) continue;
                 counted++;

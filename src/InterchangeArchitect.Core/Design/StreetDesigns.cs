@@ -9,6 +9,8 @@ namespace InterchangeArchitect.Core.Design
     {
         /// <summary>The street that carries on bridges over the other; its slip roads meet the other at junctions (an urban diamond).</summary>
         Flyover,
+        /// <summary>The street that carries on bridges half way over the other while the other dips half way into a cutting, halving both climbs.</summary>
+        SplitLevel,
         /// <summary>The street that carries on drops under the other in a cutting, with the same slip roads.</summary>
         Underpass,
         /// <summary>The street that carries on passes under a roundabout that the other street and every slip road meet.</summary>
@@ -48,7 +50,7 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>How a slip road meets a roundabout: nearly radial, a little with the traffic going round (as ServiceRings).</summary>
         private const float RingApproach = 70f;
 
-        /// <summary>The tightest a slip road may curve: the street's least radius (Modes.LeastRadius) with room for the cubic's fit over the rule's 34 m.</summary>
+        /// <summary>The tightest a slip road may curve: the street's least radius (Modes.LeastRadius) with a little to spare over the rule's 34 m.</summary>
         private const float LeastSlipRadius = 36f;
 
         /// <summary>Junction to junction round a roundabout (Layout.RingGap) with a little to spare, so the search can place them all.</summary>
@@ -58,14 +60,21 @@ namespace InterchangeArchitect.Core.Design
         {
             var forms = new[] { StreetForm.Flyover, StreetForm.Underpass, StreetForm.Roundabout, StreetForm.SunkRoundabout };
             foreach (var (a, b, stem) in MainPairs(site))
+            {
                 foreach (var form in forms)
                     foreach (bool spread in new[] { false, true })
                         designs.Add(new Design { Kind = site.Kind, Street = form, MainA = a, MainB = b, Stem = stem, Spread = spread });
+                // On a tight spot with ground shaping on, split the grade separation between a low bridge and a shallow cutting so
+                // both climbs are half as long and the slip-road junctions stay on flat ground.
+                if (site.Tight && site.Request.ShapeGround)
+                    designs.Add(new Design { Kind = site.Kind, Street = StreetForm.SplitLevel, MainA = a, MainB = b, Stem = stem });
+            }
         }
 
         /// <summary>
         /// The streets that carry on. Two crossing: the busier (more lanes, then wider); two alike may go either way, and the
-        /// search chooses. Three meeting: every pair that lines up within <see cref="ThroughDegrees"/> (a T has one, a Y up to three).
+        /// search chooses. On a tight spot either undivided street is tried so a shorter busy leg doesn't block a crossing that fits.
+        /// Three meeting: every pair that lines up within <see cref="ThroughDegrees"/> (a T has one, a Y up to three).
         /// </summary>
         private static IEnumerable<(int A, int B, int Stem)> MainPairs(Site site)
         {
@@ -75,14 +84,52 @@ namespace InterchangeArchitect.Core.Design
                 float first = Busy(site, legs[0]) + Busy(site, legs[2]), second = Busy(site, legs[1]) + Busy(site, legs[3]);
                 // A divided street is never the one that carries on: it meets the other street at a junction as its halves.
                 bool firstDivided = !legs[0].TwoWay || !legs[2].TwoWay, secondDivided = !legs[1].TwoWay || !legs[3].TwoWay;
-                if (!firstDivided && (first >= second || secondDivided)) yield return (0, 2, -1);
-                if (!secondDivided && (second >= first || firstDivided)) yield return (1, 3, -1);
+                if (!firstDivided && (first >= second || secondDivided || site.Tight)) yield return (0, 2, -1);
+                if (!secondDivided && (second >= first || firstDivided || site.Tight)) yield return (1, 3, -1);
                 yield break;
             }
             for (int a = 0; a < 3; a++)
                 for (int b = a + 1; b < 3; b++)
                     if (math.abs(Grammar.Turn(legs[a], legs[b])) <= ThroughDegrees + 0.5f && math.abs(Grammar.Turn(legs[b], legs[a])) <= ThroughDegrees + 0.5f)
                         yield return (a, b, 3 - a - b);
+        }
+
+        /// <summary>
+        /// How much more room each short leg needs for a grade-separated city-road flyover on this street site (as drawn or
+        /// rebuilt), e.g. "20 m more to the east, 10 m south"; null when no leg is short for one.
+        /// </summary>
+        internal static string Short(PlanRequest request)
+        {
+            var site = new Site((request.Back() ?? request).At(0f, true), considerArterials: true);
+            site.ReadLegs();
+            if (site.Kind != SiteKind.Street3 && site.Kind != SiteKind.Street4) return null;
+            // Tight room per leg: ~155 m along the overpassing street with a split-level cutting (~190 m without ground shaping),
+            // ~90 m on a two-way cross leg (junction + end piece) and ~120 m on a divided one (junction + parting + halves).
+            float mainNeed = request.ShapeGround ? 155f : 190f;
+            const float crossNeed = 90f, dividedNeed = 120f;
+            List<(float More, string Side)> best = null;
+            float bestMax = float.MaxValue;
+            foreach (var (a, b, _) in MainPairs(site))
+            {
+                var shorts = new List<(float More, string Side)>();
+                float worst = 0f;
+                foreach (var leg in site.Legs)
+                {
+                    float need = leg.Index == a || leg.Index == b ? mainNeed : !leg.TwoWay ? dividedNeed : crossNeed;
+                    float room = math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre);
+                    if (room >= need) continue;
+                    float more = math.ceil((need - room) / 10f) * 10f;
+                    shorts.Add((more, Network.Compass(site, leg)));
+                    worst = math.max(worst, more);
+                }
+                if (shorts.Count == 0) return null;
+                if (worst < bestMax) { bestMax = worst; best = shorts; }
+            }
+            if (best == null) return null;
+            best.Sort((x, y) => y.More.CompareTo(x.More));
+            var parts = best.ConvertAll(x => string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0} m", x.More));
+            for (int i = 0; i < parts.Count; i++) parts[i] += (i == 0 ? " more to the " : " ") + best[i].Side;
+            return string.Join(", ", parts);
         }
 
         private static float Busy(Site site, Leg leg) => 100f * (leg.In.Lanes + leg.Out.Lanes) + WidthOf(site, leg);
@@ -148,9 +195,11 @@ namespace InterchangeArchitect.Core.Design
             // A spread design keeps its junctions on the other street further out (or its roundabout bigger).
             float extra = design.Spread ? math.lerp(25f, 60f, standards.Size) : 0f;
             bool ring = design.Street == StreetForm.Roundabout || design.Street == StreetForm.SunkRoundabout;
+            bool splitLevel = design.Street == StreetForm.SplitLevel;
             bool dips = design.Street == StreetForm.Underpass || design.Street == StreetForm.SunkRoundabout;
+            bool mainOver = design.Street == StreetForm.Flyover || splitLevel;
             var main = Street(layout, mainPath, layout.EndNode(a.In), layout.EndNode(b.Out), a, b, 0);
-            main.Tier = design.Street == StreetForm.Flyover ? 2 : 1;
+            main.Tier = mainOver ? 2 : 1;
             main.Dips = dips;
             float2 centre = mainPath.PointAt(mainAt);
             var specs = new List<RampSpec>();
@@ -163,18 +212,22 @@ namespace InterchangeArchitect.Core.Design
                 float rim = mainHalf + Standards.Shoulder + (Standards.CrossingGap + 1.2f) / Standards.BankGrade + crossHalf + Standards.Shoulder + 2f;
                 float first = (dips ? rim + slipHalf + 4f : mainHalf + slipHalf + 14f) / sine + extra;
                 float last = first + 30f;
+                float maxCrossOut = last;
                 if (four && divided)
                 {
                     // The divided street's halves part at a node past the far side's junction (the slip roads meet the two-way
-                    // street before it, as on any diamond), each half leaving either side of the street's line.
-                    float split = math.min(crossAt + last + 25f, crossPath.Length - 35f);
-                    if (split < crossAt + last + 13f) return Fail(layout, "main line: no room past the junctions for the divided street's halves to part");
+                    // street before it, as on any diamond), each half leaving either side of the street's line. On a short leg,
+                    // bring the parting node closer to the junction so the two halves keep room to curve out to their ends.
+                    float minSplit = crossAt + first + 26f;
+                    float split = math.clamp(crossAt + last + 25f, minSplit, math.max(minSplit, crossPath.Length - 75f));
+                    if (split > crossPath.Length - 35f) return Fail(layout, "main line: no room past the junctions for the divided street's halves to part");
+                    maxCrossOut = math.min(last, split - crossAt - 25f);
                     var nearPath = crossPath.Between(0f, split);
                     var parting = layout.AddNode(NodeKind.Terminal, nearPath.EndPoint);
                     cross = Street(layout, nearPath, layout.EndNode(c.In), parting.Id, c, c, 1);
                     parting.Host = cross.Id;
                     parting.HostStation = nearPath.Length;
-                    string why = Halves(layout, d, parting.Id, Plan.Direction(nearPath.EndAngle), design.Street == StreetForm.Flyover ? 1 : 2);
+                    string why = Halves(layout, d, parting.Id, Plan.Direction(nearPath.EndAngle), mainOver ? 1 : 2);
                     if (why != null) return Fail(layout, why);
                 }
                 else if (four)
@@ -193,13 +246,39 @@ namespace InterchangeArchitect.Core.Design
                     frontage.Host = cross.Id;
                     frontage.HostStation = stemPath.Length;
                 }
-                cross.Tier = design.Street == StreetForm.Flyover ? 1 : 2;
+                cross.Tier = mainOver ? 1 : 2;
+                if (splitLevel)
+                {
+                    cross.Dips = true;
+                    cross.DipDepth = (Standards.CrossingGap + 0.4f) * 0.5f;
+                }
                 // Along the street that carries on, its slip roads meet it where it is back on its own ground: past its deck over
                 // the other street (or its cutting under it), the climb, and its vertical curve.
                 float span = (crossHalf + 0.5f) / sine + mainHalf * cosine / sine + 8f;
-                // On a tight site (the planner's last try) they may meet it while it is still on the lower part of its climb, the
-                // slip roads starting down from there on the same fill or bank.
-                float near = span + climb * (site.Tight ? TightClimb : 1f) + 15f;
+                float near;
+                if (splitLevel)
+                {
+                    // Only half the height to climb, so the bridge reaches ground in half the distance; pull closer up to the
+                    // steepest allowed grade only when a leg is shorter than the gentle 10 % climb needs, raising main.Grade to match.
+                    float halfRise = cross.DipDepth + 0.4f;
+                    float steepestGrade = Standards.SteepestGrade - 0.01f;
+                    float gentle = span + halfRise / grade + 8f;
+                    float steepest = span + halfRise / steepestGrade + 6f;
+                    float minRoom = Layout.TerminalEndGap + Layout.StreetJunctionGap + 2f + OffChoice;
+                    float avail = math.min(mainAt, mainPath.Length - mainAt) - minRoom;
+                    if (avail < gentle)
+                    {
+                        near = math.max(steepest, avail);
+                        main.Grade = math.min(steepestGrade, math.max(grade, halfRise / math.max(1f, near - span - 6f)));
+                    }
+                    else near = gentle;
+                }
+                else
+                {
+                    // On a tight site (the planner's last try) they may meet it while it is still on the lower part of its climb, the
+                    // slip roads starting down from there on the same fill or bank.
+                    near = span + climb * (site.Tight ? TightClimb : 1f) + 15f;
+                }
                 float2 crossHeading = Plan.Direction(crossPath.AngleAt(crossAt));
                 for (int t = 1; t >= -1; t -= 2)
                 {
@@ -224,7 +303,8 @@ namespace InterchangeArchitect.Core.Design
                         // A diamond's junction: the slip road off arrives from upstream, the one on leaves downstream, one crossroads.
                         // Both run along the street that carries on as they meet the other (square on where the streets cross
                         // square), so on a skewed crossing a slip road in the narrow corner needn't swing out and back in an S.
-                        float from = crossAt + outward * first, to = crossAt + outward * last;
+                        float farOut = outward > 0 && four && divided ? maxCrossOut : last;
+                        float from = crossAt + outward * first, to = crossAt + outward * farOut;
                         int share = t > 0 ? 0 : 1;
                         float along = math.dot(heading, crossHeading * outward);
                         float offApproach = math.clamp(math.degrees(math.acos(math.clamp(-along, -1f, 1f))), 90f - MostSkew, 90f + MostSkew);
@@ -408,9 +488,10 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>
         /// A divided street's two halves leave their node this many degrees off the street's line (twice this between them; a
-        /// street parting into two one-way roads needs 18°, GAME-FACTS 21), the widest that fits first, after a straight this long.
+        /// street parting into two one-way roads needs 18°, GAME-FACTS 21), tried in order: 25° first when the leg is long,
+        /// up to 29° (keeping over 150° to the trunk behind it so the trunk takes no corner cut) when short, then narrower ones.
         /// </summary>
-        private static readonly (float Splay, float Lead)[] HalfShapes = { (25f, 15f), (18f, 15f), (18f, 10f), (12f, 10f) };
+        private static readonly (float Splay, float Lead)[] HalfShapes = { (25f, 15f), (29f, 10f), (25f, 10f), (18f, 15f), (18f, 10f), (12f, 10f) };
 
         /// <summary>
         /// A divided street's two one-way halves from one node out to their own ends, each leaving on its own side of the other
@@ -421,6 +502,11 @@ namespace InterchangeArchitect.Core.Design
             var site = layout.Site;
             float2 point = layout.Nodes[node].Position, left = Plan.Left(ahead);
             float radius = Modes.DesignRadius(leg.Class, site.Standards);
+            float offsetIn = GameShapes.NodeOffset(Role.Crossroad, leg.Class, leg.In.Width, leg.In.Prefab);
+            float offsetOut = GameShapes.NodeOffset(Role.Crossroad, leg.Class, leg.Out.Width, leg.Out.Prefab);
+            var host = layout.Nodes[node].Host >= 0 ? layout.Strands[layout.Nodes[node].Host] : null;
+            float offsetHost = host != null ? GameShapes.NodeOffset(host.Role, host.Class, host.Width, host.Prefab) : 0f;
+            float jointOffset = math.max(offsetHost, math.max(offsetIn, offsetOut));
             string why = null;
             foreach (var (splayDegrees, lead) in HalfShapes)
             {
@@ -440,6 +526,11 @@ namespace InterchangeArchitect.Core.Design
                         : Connect(point + away * lead, Plan.Angle(away), carriage.Point, carriage.Angle, radius, least);
                     if (curve == null) { why = "main line: the divided street's halves can't part between the junction and their ends"; break; }
                     paths[index] = inbound ? Path.From(carriage.Point, carriage.Angle).Then(curve).Line(lead) : Path.From(point, Plan.Angle(away)).Line(lead).Then(curve);
+                    // Make sure the half is long enough for its parting-node corner cut and its far open-end offset (GameShapes.Cut).
+                    float between = 2f * splay;
+                    float cut = jointOffset + (other.Width * 0.5f + 0.5f + jointOffset + (carriage.Width * 0.5f + 0.5f) * math.cos(between)) / math.max(math.sin(math.radians(15f)), math.sin(between));
+                    float farOffset = inbound ? offsetIn : offsetOut;
+                    if (paths[index].Length < cut + farOffset + 1f) { why = "main line: the divided street's halves are too short for their split node"; break; }
                     if (layout.Outside(paths[index].Sample(Layout.Step, out _)) is string outside) why = "main line: the divided street's half: " + outside;
                 }
                 if (why != null) continue;

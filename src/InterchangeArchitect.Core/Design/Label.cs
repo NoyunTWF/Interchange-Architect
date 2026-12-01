@@ -125,28 +125,31 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>A street interchange by what was built: a roundabout over (or round) the street, or the street under or over the other.</summary>
         private static string Street(Layout layout)
         {
-            bool ring = false, dips = false;
+            bool ring = false, mainDips = false;
             foreach (var strand in layout.Strands)
             {
                 ring |= strand.Role == Role.Ring;
-                dips |= strand.Dips;
+                mainDips |= strand.Dips && strand.Corridor == 0;
             }
-            return ring ? StreetDesigns.RoundaboutName : dips ? StreetDesigns.UnderpassName : StreetDesigns.FlyoverName;
+            return ring ? StreetDesigns.RoundaboutName : mainDips ? StreetDesigns.UnderpassName : StreetDesigns.FlyoverName;
         }
 
         /// <summary>A street interchange in words: which street goes over or under, and the slip roads and junctions.</summary>
         private static string DescribeStreets(Layout layout, int levels)
         {
             int slips = 0;
-            bool ring = false, dips = false;
+            bool ring = false, mainDips = false, crossDips = false;
             foreach (var strand in layout.Strands)
             {
                 if (strand.Role == Role.Diagonal) slips++;
                 ring |= strand.Role == Role.Ring;
-                dips |= strand.Dips;
+                mainDips |= strand.Dips && strand.Corridor == 0;
+                crossDips |= strand.Dips && strand.Corridor != 0;
             }
-            string how = ring ? (dips ? "the street passes under a roundabout in a cutting" : "the street passes under a raised roundabout")
-                : dips ? "the street passes under the other in a cutting" : "the street bridges over the other";
+            string how = ring ? (mainDips ? "the street passes under a roundabout in a cutting" : "the street passes under a raised roundabout")
+                : mainDips ? "the street passes under the other in a cutting"
+                : crossDips ? "the street bridges over the other, which dips into a cutting"
+                : "the street bridges over the other";
             string where = ring ? "the roundabout" : layout.Site.Kind == SiteKind.Street3 ? "junctions on the other street and a frontage road" : "two junctions on the other street";
             return string.Format(CultureInfo.InvariantCulture, "{0}; {1} meet {2}, {3} levels", how, Number(slips, "slip road"), where, levels);
         }
