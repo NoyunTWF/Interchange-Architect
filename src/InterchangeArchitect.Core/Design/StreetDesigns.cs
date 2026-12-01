@@ -231,6 +231,10 @@ namespace InterchangeArchitect.Core.Design
                         float onApproach = math.clamp(math.degrees(math.acos(math.clamp(along, -1f, 1f))), 90f - MostSkew, 90f + MostSkew);
                         off.End = Anchor.Terminal(cross.Id, math.min(from, to), math.max(from, to), upstreamSide, share, outward, offApproach);
                         on.Start = Anchor.Terminal(cross.Id, math.min(from, to), math.max(from, to), -upstreamSide, share, outward, onApproach);
+                        // Its straight off the other street runs until the slip road is clear of that street beside it (a 36 m
+                        // street needs 27 m, more than a junction's usual lead).
+                        off.End.Lead = (crossHalf + slipHalf + 3f) / math.sin(math.radians(offApproach));
+                        on.Start.Lead = (crossHalf + slipHalf + 3f) / math.sin(math.radians(onApproach));
                     }
                     specs.Add(off);
                     specs.Add(on);
@@ -366,6 +370,9 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>How far along the street a slip road's junction may be placed, metres.</summary>
         private const float Window = 45f;
 
+        /// <summary>The stretch of street the one on always leaves for the one off beyond it, metres.</summary>
+        private const float OffChoice = 6f;
+
         /// <summary>
         /// A slip road's junction on the street that carries on, for traffic along it (<paramref name="travel"/> +1 the way its
         /// line runs, −1 against): the slip road off leaves before the crossing, the one on joins after it, both on the right and
@@ -380,7 +387,10 @@ namespace InterchangeArchitect.Core.Design
             float far = near + Window;
             bool before = off == (travel > 0);
             float from = before ? at - far : at + near, to = before ? at - near : at + far;
-            var anchor = Anchor.Terminal(main.Id, math.max(0f, from), math.min(main.Path.Length, to), -travel, -1, off ? travel : -travel, SlipDegrees);
+            // The one on leaves the one off its junction's room further out, a few places to choose from, and its room from the
+            // street's end (Layout.TerminalSpacing), or the one off finds no place on a short street.
+            float room = off ? Layout.TerminalEndGap : Layout.TerminalEndGap + Layout.StreetJunctionGap + 2f + OffChoice;
+            var anchor = Anchor.Terminal(main.Id, math.max(room, from), math.min(main.Path.Length - room, to), -travel, -1, off ? travel : -travel, SlipDegrees);
             // Its straight off the street runs until the slip road is clear of the street beside it.
             anchor.Lead = (main.HalfWidth + SlipWidth * 0.5f + 3f) / math.sin(math.radians(SlipDegrees));
             return anchor;
