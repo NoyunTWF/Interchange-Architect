@@ -502,8 +502,9 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var leg in Legs)
                     if (math.abs(math.degrees(Plan.Turn(leg.In.Heading, leg.Partner.Out.Heading))) > MostBend) Kind = SiteKind.Unsupported;
             }
-            // Streets only, every one two-way but at most one divided street crossing (StreetDesigns parts it into its halves).
-            if (Kind == SiteKind.Unsupported && highways == 0 && (count == 3 || count == 4) && Legs.TrueForAll(leg => Modes.IsStreet(leg.Class))
+            // Streets only, every one two-way but at most one divided street crossing (StreetDesigns parts it into its halves); a
+            // street that only comes in or only leaves has no half for the other way to part into.
+            if (Kind == SiteKind.Unsupported && highways == 0 && (count == 3 || count == 4) && Legs.TrueForAll(leg => Modes.IsStreet(leg.Class) && !leg.OneWay)
                 && Legs.FindAll(leg => !leg.TwoWay).Count <= (count == 4 ? 1 : 0))
             {
                 // Streets only: two crossing, or three meeting with two of them carrying on (a T or a Y). Every street stays
