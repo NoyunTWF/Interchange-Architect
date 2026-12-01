@@ -56,12 +56,24 @@ namespace InterchangeArchitect.Core.Design
                     if (openedFound.Count < found.Count) { built = opened; found = openedFound; }
                     else Levels.MarkBridges(result.Layout, result.Crossings);
                 }
+                // A wide street's bridge: each pillar's beam reaches back over the street's own lower pieces (his 36 m streets,
+                // 1 December): built once more with the street's pieces spaced past their pillars.
+                if (!result.Layout.SpaceStreetPillars && found.Exists(PillarOnRoad))
+                {
+                    result.Layout.SpaceStreetPillars = true;
+                    var spaced = Materialise(site, result, movements, out _, false);
+                    var spacedFound = Rules.Check(request, spaced);
+                    if (spacedFound.Count < found.Count) { built = spaced; found = spacedFound; }
+                    else result.Layout.SpaceStreetPillars = false;
+                }
                 result.Broken = found;
                 result.Built = built;
             }
             broken = result.Broken;
             return result.Built;
         }
+
+        private static bool PillarOnRoad(string broken) => broken.Contains("would stand on a road below");
 
         private static bool GroundedDeck(string broken) =>
             broken.Contains("laid on the ground at both ends") || (broken.Contains(" on the ground at ") && broken.Contains(" passes over a "));

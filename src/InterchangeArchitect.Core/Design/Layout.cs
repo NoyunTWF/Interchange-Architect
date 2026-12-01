@@ -804,7 +804,9 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var node = Nodes[anchor.Node];
                     bool terminal = node.Kind == NodeKind.Terminal;
-                    float lead = terminal ? Standards.TerminalLead : math.max(Standards.ForkLead, (2f * clearHalfWidth + 1f) / (2f * math.sin(math.radians(BranchDegrees))));
+                    // A terminal anchor resolved onto a junction another slip road made keeps its own lead (Grammar.Resolve).
+                    float lead = terminal ? (float.IsNaN(anchor.Lead) ? Standards.TerminalLead : math.max(Standards.TerminalLead, anchor.Lead))
+                        : math.max(Standards.ForkLead, (2f * clearHalfWidth + 1f) / (2f * math.sin(math.radians(BranchDegrees))));
                     float2 direction = Plan.Direction(anchor.Angle);
                     var pose = new Pose { NodePoint = node.Position, Station = float.NaN, Angle = anchor.Angle, Lead = terminal ? lead : math.min(lead, 40f) };
                     pose.Point = start ? node.Position + direction * lead : node.Position - direction * lead;
