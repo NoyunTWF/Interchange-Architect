@@ -78,9 +78,12 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>
         /// The road drops under the roads it passes beneath into a cutting, instead of their lifting over it: it gets a ceiling
-        /// under each of them and the ground is dug for it (a street underpass).
+        /// under each of them and the ground is dug for it (a street underpass, or the lower street of a split-level crossing).
         /// </summary>
         public bool Dips;
+
+        /// <summary>How far below the crossing's ground a dipping road drops (0: the full clearance, for an underpass; half for split-level).</summary>
+        public float DipDepth;
 
         /// <summary>What the road carries (its pieces' class).</summary>
         public LegClass Class = LegClass.Highway;
@@ -938,8 +941,10 @@ namespace InterchangeArchitect.Core.Design
             Site.Request.LargeSearch?.Spend(1L + (long)starts.Count * ends.Count / LargeSiteSearch.BlockSize);
             if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
             float minimum = float.IsNaN(spec.LeastRadius) ? Standards.MinimumRadius(spec.Role) : spec.LeastRadius;
-            // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit).
-            var radii = Site.Tight ? new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f), minimum * 0.8f }
+            // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit); an explicit
+            // LeastRadius on the spec is already that floor, so never scale below it.
+            float tightRadius = float.IsNaN(spec.LeastRadius) ? minimum * 0.8f : minimum;
+            var radii = Site.Tight ? new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f), tightRadius }
                 : new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f) };
             if (spec.MinimumRadius > 0f)
                 for (int r = 0; r < radii.Length; r++) radii[r] = math.max(spec.MinimumRadius, radii[r]);
@@ -1348,9 +1353,13 @@ namespace InterchangeArchitect.Core.Design
             // A diverging diamond's carriageway: a crossover's cut is bigger than a ring junction's.
             float end = ring ? RingGap : carriage ? RingGap + 10f : TerminalEndGap, gap = ring ? RingGap : carriage ? RingGap + 10f : TerminalGap;
             // A street interchange's street: its slip roads' junctions need only their two junctions' cuts between them (GameShapes
-            // checks them), not a diamond's terminal spacing.
-            if (Strands[host].Tier > 0 && !ring) gap = StreetJunctionGap;
-            if (station < end || station > Strands[host].Path.Length - end) return false;
+            // checks them), not a diamond's terminal spacing; an internal parting node only needs the two nodes' cuts (25 m),
+            // while open ends keep the full 40 m end-piece room (GameRules.StreetEndPiece).
+            bool streetTier = Strands[host].Tier > 0 && !ring;
+            if (streetTier) gap = StreetJunctionGap;
+            float startEnd = streetTier && Nodes[Strands[host].StartNode].Kind != NodeKind.OpenEnd ? math.min(end, 25f) : end;
+            float finishEnd = streetTier && Nodes[Strands[host].EndNode].Kind != NodeKind.OpenEnd ? math.min(end, 25f) : end;
+            if (station < startEnd || station > Strands[host].Path.Length - finishEnd) return false;
             foreach (var (other, node, _) in Strands[host].Attachments)
             {
                 if (math.abs(other - station) < gap) return false;

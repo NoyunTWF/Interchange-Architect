@@ -71,7 +71,7 @@ namespace InterchangeArchitect.Core.Design
         public static bool Needed(PlanRequest request, Site site)
         {
             foreach (var end in request.Ends)
-                if (end != null && Modes.FamilyOf(Modes.Of(end)) != Family.Motor) return true;
+                if (end != null && !Site.Invisible(end) && Modes.FamilyOf(Modes.Of(end)) != Family.Motor) return true;
             return site.Kind == SiteKind.Unsupported;
         }
 

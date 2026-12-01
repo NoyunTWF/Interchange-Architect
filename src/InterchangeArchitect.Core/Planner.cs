@@ -502,7 +502,7 @@ namespace InterchangeArchitect.Core
                 // A wide arterial can feed a grade-separated fan or remain the street at a service interchange.
                 // If dividing it leaves ends behind, retain the original street topology as a candidate.
                 if (Site.HasWideApproaches(request) && (!plan.Buildable || plan.Unconnected.Count > 0) &&
-                    System.Array.Exists(request.Ends, end => end != null && Modes.IsStreet(Modes.Of(end))))
+                    System.Array.Exists(request.Ends, end => end != null && !Site.Invisible(end) && Modes.IsStreet(Modes.Of(end))))
                     plan = Keep(plan, PlanSite(request.WithTwoWayArterials(), cancel), Site.WideRoadCount(request) > 6);
                 if (!plan.Buildable) plan = AsStreets(request, plan, cancel);
                 return plan;
@@ -524,7 +524,20 @@ namespace InterchangeArchitect.Core
             var street = Plan(streets, cancel);
             string family = Design.Picker.FamilyOf(street.Label);
             if (!street.Buildable || street.AtGrade || (family != StreetDesigns.FlyoverName && family != StreetDesigns.UnderpassName && family != StreetDesigns.RoundaboutName))
+            {
+                // When a city-road flyover was closer than a full highway interchange, say how much room it needs instead of
+                // quoting only the highway figures.
+                string closer = StreetDesigns.Short(streets);
+                if (closer != null)
+                    for (int i = 0; i < plan.Messages.Count; i++)
+                        if (plan.Messages[i].StartsWith("Too small: needs about ", System.StringComparison.Ordinal))
+                        {
+                            string highway = plan.Messages[i].Substring("Too small: needs ".Length).TrimEnd('.');
+                            plan.Messages[i] = "Too small: needs about " + closer + " for a city-road flyover (a highway interchange needs " + highway + ").";
+                            break;
+                        }
                 return plan;
+            }
             street.SiteLine = plan.SiteLine;
             street.Milliseconds += plan.Milliseconds;
             street.Messages.Insert(0, StreetsLine);

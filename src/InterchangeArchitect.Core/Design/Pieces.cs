@@ -85,6 +85,9 @@ namespace InterchangeArchitect.Core.Design
                 void Room(float station, int node)
                 {
                     float room = math.max(minimum, GameShapes.Cut(layout, strand, node) + own + 0.2f);
+                    // Every edge meeting a street junction needs half the widest street's width (12 m at most) before its next node (GameRules.JunctionEdges).
+                    float junctionRoom = JunctionStreetRoom(layout, strand, node);
+                    if (junctionRoom > 0f) room = math.max(room, junctionRoom + 0.2f);
                     rooms[station] = rooms.TryGetValue(station, out float known) ? math.max(known, room) : room;
                 }
                 Room(0f, strand.StartNode);
@@ -336,6 +339,35 @@ namespace InterchangeArchitect.Core.Design
         {
             foreach (var attachment in strand.Attachments) if (math.abs(attachment.Station - station) < 0.01f) return attachment.Node;
             return -1;
+        }
+
+        /// <summary>Minimum edge length into a street junction (GameRules.JunctionEdges): half the widest other street meeting at this node, 12 m at most; 0 when not a street junction.</summary>
+        private static float JunctionStreetRoom(Layout layout, Strand self, int nodeId)
+        {
+            if (Modes.FamilyOf(self.Class) != Family.Motor) return 0f;
+            int arms = 0;
+            float widest = 0f;
+            foreach (var other in layout.Strands)
+            {
+                int hits = 0;
+                if (other.StartNode == nodeId) hits++;
+                if (other.EndNode == nodeId) hits++;
+                if (hits == 0)
+                    foreach (var attachment in other.Attachments)
+                        if (attachment.Node == nodeId) { hits += 2; break; }
+                if (hits == 0) continue;
+                arms += hits;
+                // A strand passing through the junction (hits >= 2) meets it with another piece of its own width.
+                if ((other.Id != self.Id || hits >= 2) && Modes.IsStreet(other.Class)) widest = math.max(widest, other.Width);
+            }
+            var node = layout.Nodes[nodeId];
+            if (node.End >= 0)
+            {
+                arms++;
+                var end = layout.Site.Request.Ends[node.End];
+                if (!end.Highway && Modes.IsStreet(Modes.Of(end))) widest = math.max(widest, end.Width);
+            }
+            return arms >= 3 && widest > 0f ? math.min(widest * 0.5f, GameRules.JunctionRoom) : 0f;
         }
 
         /// <summary>

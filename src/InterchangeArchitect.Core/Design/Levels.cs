@@ -387,7 +387,7 @@ namespace InterchangeArchitect.Core.Design
                         // A collector road hangs off its main line and carries ramps itself: it is solved with the main lines (it was
                         // made after them, so after them in the list), before the ramps.
                         bool owner = strand.Role == Role.Mainline || strand.Role == Role.Trunk || strand.Role == Role.Crossroad || strand.Role == Role.Split || strand.Role == Role.Collector;
-                        bool dips = layout.Under == UnderMode.Tunnel && Modes.FamilyOf(strand.Class) == Family.Rail;
+                        bool dips = strand.Dips || (layout.Under == UnderMode.Tunnel && Modes.FamilyOf(strand.Class) == Family.Rail);
                         if ((dips ? 0 : owner ? 1 : 2) != pass) continue;
                         if (!Profile(layout, strand, crossings, polished != null && polished.Contains(strand.Id), out float change)) { failure = "a road can't climb or drop to where it has to be within its grade"; return false; }
                         moved = math.max(moved, change);
@@ -465,7 +465,16 @@ namespace InterchangeArchitect.Core.Design
                 return math.max(highest + Modes.Gap(over.Class, under.Class) + DipMargin + layout.ExtraDeckGap, ground + BridgeFloor);
             }
             // A roundabout's deck curves and breaks at its junctions, often next to the span: twice the margin.
-            return highest + Modes.Gap(over.Class, under.Class) + (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin + layout.ExtraDeckGap;
+            float need = highest + Modes.Gap(over.Class, under.Class) + (over.Role == Role.Ring ? 2f : 1f) * PlanningMargin + layout.ExtraDeckGap;
+            // On a split-level crossing the lower road dips only part way: keep the upper deck at least BridgeFloor over its own
+            // ground even on a slope, so the game builds it as a forced bridge (GAME-FACTS 6) instead of draping it into the cut.
+            if (under.Dips && under.DipDepth > 0f)
+            {
+                float overReach = crossing.HalfSpan(over, under.HalfWidth) + 1f, ground = float.MinValue;
+                for (float offset = -overReach; offset <= overReach; offset += 2f) ground = math.max(ground, GroundAt(over, crossing.OverStation + offset));
+                need = math.max(need, ground + BridgeFloor);
+            }
+            return need;
         }
 
         /// <summary>
@@ -1156,7 +1165,7 @@ namespace InterchangeArchitect.Core.Design
             float reach = crossing.HalfSpan(over, under.HalfWidth) + 1f;
             float lowest = float.MaxValue;
             for (float offset = -reach; offset <= reach; offset += 2f) lowest = math.min(lowest, GroundAt(over, crossing.OverStation + offset));
-            return lowest - Modes.Gap(over.Class, under.Class) - 2f * PlanningMargin;
+            return lowest - (under.DipDepth > 0f ? under.DipDepth : Modes.Gap(over.Class, under.Class) + 2f * PlanningMargin);
         }
 
         /// <summary>
@@ -1249,10 +1258,23 @@ namespace InterchangeArchitect.Core.Design
             foreach (var attachment in strand.Attachments)
             {
                 float before = 0f, after = 0f;
-                foreach (var other in layout.Strands)
+                // On a street interchange an angled slip road's straight lead leaves across the street (not alongside it), so
+                // use SlipZone instead of pulling the bridge deck flat out to the junction.
+                if (strand.Tier > 0 && attachment.Kind == NodeKind.Terminal)
                 {
-                    if (other.StartNode == attachment.Node && other.Id != strand.Id) after = math.max(after, other.LeadStart);
-                    if (other.EndNode == attachment.Node && other.Id != strand.Id) before = math.max(before, other.LeadEnd);
+                    if (layout.SlipZone(attachment.Node, out float slipFrom, out float slipTo))
+                    {
+                        before = math.max(0f, attachment.Station - slipFrom);
+                        after = math.max(0f, slipTo - attachment.Station);
+                    }
+                }
+                else
+                {
+                    foreach (var other in layout.Strands)
+                    {
+                        if (other.StartNode == attachment.Node && other.Id != strand.Id) after = math.max(after, other.LeadStart);
+                        if (other.EndNode == attachment.Node && other.Id != strand.Id) before = math.max(before, other.LeadEnd);
+                    }
                 }
                 nodes.Add((attachment.Station, before, after, attachment.Node));
             }

@@ -209,7 +209,7 @@ namespace InterchangeArchitect.Tool
             float total = 0f;
             for (int step = 1; step <= LineSteps; step++) total += math.distance(line.Points[step - 1], line.Points[step]);
             float cut = exit - Inside;
-            if (kept > ShortestPiece) cut = math.min(cut, total - kept);
+            cut = math.min(cut, total - kept);
             if (cut < ShortestPiece || total - cut < ShortestPiece) return false;
             float left = cut, tCut = line.T[LineSteps];
             for (int step = 1; step <= LineSteps; step++)
