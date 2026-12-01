@@ -58,7 +58,8 @@ namespace InterchangeArchitect.Core.Design
                 }
                 // A wide street's bridge: each pillar's beam reaches back over the street's own lower pieces (his 36 m streets,
                 // 1 December): built once more with the street's pieces spaced past their pillars.
-                if (!result.Layout.SpaceStreetPillars && found.Exists(PillarOnRoad))
+                // Only a street's pieces are spaced so (Pieces.Emit): a design without one is never built again for it.
+                if (!result.Layout.SpaceStreetPillars && found.Exists(PillarOnRoad) && result.Layout.Strands.Exists(strand => Modes.IsStreet(strand.Class)))
                 {
                     result.Layout.SpaceStreetPillars = true;
                     var spaced = Materialise(site, result, movements, out _, false);
