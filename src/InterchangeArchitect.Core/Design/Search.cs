@@ -45,12 +45,26 @@ namespace InterchangeArchitect.Core.Design
             if (result.Built == null)
             {
                 var built = Materialise(site, result, movements, out var checkedRules);
-                result.Broken = checkedRules != null && ReferenceEquals(request, site.Request) ? checkedRules : Rules.Check(request, built);
+                var found = checkedRules != null && ReferenceEquals(request, site.Request) ? checkedRules : Rules.Check(request, built);
+                // A deck whose banks reach both its ends is laid on the terrain by the game, down onto the road below (two
+                // carriageways crossed side by side, his 30 November site): built once more with the banks held back from its ends.
+                if (site.Request.ShapeGround && result.Crossings != null && found.Exists(GroundedDeck))
+                {
+                    Levels.MarkBridges(result.Layout, result.Crossings, openBanks: true);
+                    var opened = Materialise(site, result, movements, out _, false);
+                    var openedFound = Rules.Check(request, opened);
+                    if (openedFound.Count < found.Count) { built = opened; found = openedFound; }
+                    else Levels.MarkBridges(result.Layout, result.Crossings);
+                }
+                result.Broken = found;
                 result.Built = built;
             }
             broken = result.Broken;
             return result.Built;
         }
+
+        private static bool GroundedDeck(string broken) =>
+            broken.Contains("laid on the ground at both ends") || (broken.Contains(" on the ground at ") && broken.Contains(" passes over a "));
 
         /// <summary>What a left-out turn costs in the score: a design that serves every turn always wins.</summary>
         private const float LeftOutCost = 500f;
@@ -154,6 +168,7 @@ namespace InterchangeArchitect.Core.Design
             {
                 plan.SummaryLine = ends + ": no design fits.";
                 plan.Messages.Add(Short(site) ?? Explain(results, refused));
+                if (Steep(site) is string steep) plan.Messages.Add(steep);
                 return;
             }
             Copy(best, plan);
@@ -243,7 +258,7 @@ namespace InterchangeArchitect.Core.Design
             var ends = site.Request.Ends;
             var leg = new int[ends.Length];
             for (int i = 0; i < leg.Length; i++) leg[i] = -1;
-            foreach (var l in site.Legs) { leg[l.In.End] = l.Index; leg[l.Out.End] = l.Index; }
+            foreach (var l in site.Legs) foreach (var carriage in new[] { l.In, l.Out }) if (carriage.End >= 0) leg[carriage.End] = l.Index;
             foreach (var movement in Movements.Between(ends))
                 if (leg[movement.From] >= 0 && leg[movement.To] >= 0 && leg[movement.From] != leg[movement.To]) served.Add(movement);
             return served;
@@ -354,7 +369,7 @@ namespace InterchangeArchitect.Core.Design
             var ends = site.Request.Ends;
             var legOf = new int[ends.Length];
             for (int i = 0; i < legOf.Length; i++) legOf[i] = -1;
-            foreach (var leg in site.Legs) { legOf[leg.In.End] = leg.Index; legOf[leg.Out.End] = leg.Index; }
+            foreach (var leg in site.Legs) foreach (var carriage in new[] { leg.In, leg.Out }) if (carriage.End >= 0) legOf[carriage.End] = leg.Index;
             foreach (var movement in movements)
             {
                 bool dropped = false;
@@ -493,6 +508,23 @@ namespace InterchangeArchitect.Core.Design
         private const float FourWayRoom = 300f, ThreeWayRoom = 250f;
 
         /// <summary>A highway that ends too near the middle for any design of its site, named, with what to change.</summary>
+        /// <summary>
+        /// A highway running into the area at over 5 %: the game joins a road carried straight on from it with its last edge, so
+        /// its first stretch takes no ramp (GameRules.SteepMerge, Layout.SteepRoom). Null when no end is that steep.
+        /// </summary>
+        private static string Steep(Site site)
+        {
+            foreach (var end in site.Request.Ends)
+            {
+                if (end == null || !end.Highway || !GameRules.SteepMerge(end)) continue;
+                float grade = math.abs(end.Direction.y) / math.length(end.Direction.xz) * 100f;
+                return string.Format(CultureInfo.InvariantCulture,
+                    "The highway ending at ({0:0}, {1:0}) runs in at a {2:0} % grade: the game joins a road carried straight on from it with its last stretch, so no ramp can leave or join it for its first {3:0} m. Draw the area further along that highway, or make its last stretch flatter.",
+                    end.Position.x, end.Position.z, grade, math.min(GameRules.MergeFreePiece(end), GameRules.LongestEdge));
+            }
+            return null;
+        }
+
         private static string Short(Site site)
         {
             if (site.Kind != SiteKind.System4 && site.Kind != SiteKind.System3) return null;

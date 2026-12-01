@@ -44,7 +44,7 @@ namespace InterchangeArchitect.Core.Design
                 nodeJoint[node.Id] = plan.Joints.Count;
                 plan.Joints.Add(new PlanJoint
                 {
-                    Position = site.ToWorld(new float3(node.Position.x, height, node.Position.y)), Kind = node.Kind == NodeKind.Junction ? JointKind.Junction : (JointKind)(int)node.Kind,
+                    Position = site.ToWorld(new float3(node.Position.x, height, node.Position.y)), Kind = node.Kind == NodeKind.Junction ? JointKind.Junction : node.Kind == NodeKind.Joint ? JointKind.Joint : (JointKind)(int)node.Kind,
                     End = node.End, Node = node.GameNode, Elevation = height - GroundAt(node.Position),
                 });
             }
@@ -100,7 +100,9 @@ namespace InterchangeArchitect.Core.Design
                 {
                     var node = layout.Nodes[start ? strand.StartNode : strand.EndNode];
                     if (!Smooth.Merges(layout, strand, start) || !site.Request.Ends[node.End].Highway || !GameRules.SteepMerge(site.Request.Ends[node.End])) continue;
-                    rooms[station] = math.max(rooms[station], math.min(GameRules.MergeFreePiece(site.Request.Ends[node.End]), length));
+                    // Never longer than the game builds one: with the city's edge unknown (0) the merge-free piece is 205 m, and
+                    // holding that much uncut made a 482 m piece the rules refused (his 30 November site's highway link).
+                    rooms[station] = math.max(rooms[station], math.min(math.min(GameRules.MergeFreePiece(site.Request.Ends[node.End]), length), GameRules.LongestEdge));
                 }
                 foreach (var attachment in strand.Attachments) Room(attachment.Station, attachment.Node);
                 float RoomAt(float station) => rooms.TryGetValue(station, out float room) ? room : minimum;

@@ -977,7 +977,7 @@ namespace InterchangeArchitect.Core.Design
 
         private static float HalfWidth(Site site, Leg leg)
         {
-            var end = site.Request.Ends[leg.In.End];
+            var end = site.Request.Ends[leg.In.Missing ? leg.Out.End : leg.In.End];
             int lanes = end.LanesIn + end.LanesOut;
             return (leg.KeptTwoWay ? (end.Width > 0f ? end.Width : Modes.DefaultWidth(leg.Class, lanes)) : Standards.OneWayWidth(leg.In.Lanes)) * 0.5f;
         }
@@ -2040,7 +2040,7 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>Where a leg comes from, as seen in the game (x east, z north), from the middle of the area.</summary>
         internal static string Compass(Site site, Leg leg)
         {
-            var end = site.Request.Ends[leg.In.End];
+            var end = site.Request.Ends[leg.In.Missing ? leg.Out.End : leg.In.End];
             float2 middle = (site.ToWorld(site.BoundaryMinimum) + site.ToWorld(site.BoundaryMaximum)) * 0.5f;
             float angle = math.degrees(Plan.Angle(end.Position.xz - middle));
             string[] names = { "east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east" };

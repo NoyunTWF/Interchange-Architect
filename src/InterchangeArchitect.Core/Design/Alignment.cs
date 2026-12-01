@@ -124,6 +124,20 @@ namespace InterchangeArchitect.Core.Design
             return index < 0 ? 0f : Segments[index].Curvature;
         }
 
+        /// <summary>The stretch between two stations, as a path of its own.</summary>
+        public Path Between(float from, float to)
+        {
+            from = math.clamp(from, 0f, Length);
+            to = math.clamp(to, from, Length);
+            var part = From(PointAt(from), AngleAt(from));
+            for (int i = 0; i < Segments.Count; i++)
+            {
+                float a = math.max(from, starts[i]), b = math.min(to, starts[i] + Segments[i].Length);
+                if (b > a) part.Add(Segments[i].Curvature, b - a);
+            }
+            return part;
+        }
+
         /// <summary>Signed turn between two stations, in radians.</summary>
         // Each segment starts at the heading the last one ended on, so the turn is the difference of the headings.
         public float TurnBetween(float from, float to) =>

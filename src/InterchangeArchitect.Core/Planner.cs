@@ -604,7 +604,7 @@ namespace InterchangeArchitect.Core
         private static InterchangePlan PlanAt(PlanRequest request, CancellationToken cancel)
         {
             var plan = PlanOnFrame(request, cancel);
-            for (int frame = 1; frame < plan.Frames && frame < Design.Site.MostFrames && Shortfall(plan) > 0; frame++)
+            for (int frame = 1; frame < plan.Frames && frame < Design.Site.MostTries && Shortfall(plan) > 0; frame++)
             {
                 cancel.ThrowIfCancellationRequested();
                 plan = Keep(plan, PlanOnFrame(request.OnFrame(frame), cancel));

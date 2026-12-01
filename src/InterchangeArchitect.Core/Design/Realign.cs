@@ -41,6 +41,9 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         internal const int MostFrames = 3;
 
+        /// <summary>Every frame the planner may try: the best few, the one with most room after its approaches, the legs as drawn.</summary>
+        internal const int MostTries = MostFrames + 2;
+
         /// <summary>Which of the best frames to lay out on (0: the best), and how many different ones the search found.</summary>
         public int FrameChoice, FrameCount = 1;
 
@@ -56,6 +59,9 @@ namespace InterchangeArchitect.Core.Design
             public float Line, Turn, Radius;
             public int First, Second;
             public float Bend, Room;
+
+            /// <summary>The frame's own straight before the crossing, after the approach: where ramps can leave and join.</summary>
+            public float Reach;
             public float2 Core;
             public Path Path;
         }
@@ -116,6 +122,9 @@ namespace InterchangeArchitect.Core.Design
             var fits = new Fit[count];
             // The best few frames, best first: copies only when one makes the list.
             var top = new List<(float Score, float2 Centre, Fit[] Fits, float2[] Outward)>();
+            // And the best judged by the room after each approach alone: a frame that swings a highway far onto it counts that
+            // swing as room above, and can leave the ramps none (his 30 November site: a 395 m swing left 134 m).
+            (float Score, float2 Centre, Fit[] Fits, float2[] Outward) reaching = (float.MinValue, float2.zero, null, null);
             int combinations = 1;
             for (int i = 0; i < routes.Count + free.Count; i++) combinations *= angles.Count;
 
@@ -148,6 +157,8 @@ namespace InterchangeArchitect.Core.Design
                         }
                         if (!ok) continue;
                         float score = FrameScore(fits, outward, design, need);
+                        float reachScore = FrameScore(fits, outward, design, need, true);
+                        if (reachScore > reaching.Score) reaching = (reachScore, centre, (Fit[])fits.Clone(), (float2[])outward.Clone());
                         if (top.Count == TopKept && score <= top[TopKept - 1].Score) continue;
                         int at = 0;
                         while (at < top.Count && top[at].Score >= score) at++;
@@ -160,18 +171,17 @@ namespace InterchangeArchitect.Core.Design
             var frames = new List<(float Score, float2 Centre, Fit[] Fits, float2[] Outward)>();
             foreach (var candidate in top)
             {
-                bool different = true;
-                foreach (var frame in frames)
-                {
-                    float turned = 0f;
-                    for (int i = 0; i < count; i++) turned = math.max(turned, math.abs(Plan.Turn(frame.Outward[i], candidate.Outward[i])));
-                    if (math.distance(frame.Centre, candidate.Centre) < spread * 0.1f && math.degrees(turned) < 4f) { different = false; break; }
-                }
-                if (different) frames.Add(candidate);
+                if (!frames.Exists(frame => Same(frame.Centre, frame.Outward, candidate.Centre, candidate.Outward, spread))) frames.Add(candidate);
                 if (frames.Count == MostFrames) break;
             }
-            FrameCount = frames.Count;
-            var chosen = frames[math.min(FrameChoice, frames.Count - 1)];
+            // Then the frame with the most room after its approaches, when it is another; last of all, the legs as the player drew
+            // them: highways that don't line up (a city's offset junction) can leave the swung legs no room for their ramps where
+            // each road kept on its own line has plenty (his 30 November site: a frame swung a highway 13° over 190 m).
+            if (reaching.Fits != null && !frames.Exists(frame => Same(frame.Centre, frame.Outward, reaching.Centre, reaching.Outward, spread)))
+                frames.Add(reaching);
+            FrameCount = frames.Count + 1;
+            if (FrameChoice >= frames.Count) { Note?.Invoke("frame: as drawn"); return; }
+            var chosen = frames[FrameChoice];
             float bestScore = chosen.Score;
             float2 bestCentre = chosen.Centre;
             var bestFits = chosen.Fits;
@@ -186,6 +196,14 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var (from, to) in new[] { (Legs[a].In, Legs[b].Out), (Legs[b].In, Legs[a].Out) })
                     offsets[from] = offsets[to] = (offsets[from] + offsets[to]) * 0.5f;
             for (int i = 0; i < count; i++) Swing(Legs[i], bestFits[i], -bestOutward[i], offsets);
+        }
+
+        /// <summary>Neighbours of one frame: the crossing within a tenth of the legs' spread and no highway turned 4° or more.</summary>
+        private static bool Same(float2 centreA, float2[] outwardA, float2 centreB, float2[] outwardB, float spread)
+        {
+            float turned = 0f;
+            for (int i = 0; i < outwardA.Length; i++) turned = math.max(turned, math.abs(Plan.Turn(outwardA[i], outwardB[i])));
+            return math.distance(centreA, centreB) < spread * 0.1f && math.degrees(turned) < 4f;
         }
 
         /// <summary>Every highway leg already aims at the middle, and every pair across it runs straight on.</summary>
@@ -229,7 +247,7 @@ namespace InterchangeArchitect.Core.Design
                 fit.Kind = FitKind.Along;
                 fit.Core = mouth;
                 fit.Radius = float.PositiveInfinity;
-                fit.Room = along;
+                fit.Room = fit.Reach = along;
                 return fit;
             }
             // The corner where the leg's line meets the frame's: mouth + heading t = centre + outward s.
@@ -250,7 +268,10 @@ namespace InterchangeArchitect.Core.Design
             fit.Turn = turn;
             fit.Radius = radius;
             fit.Bend = math.abs(turn);
+            // The room is the frame's own straight: no ramp leaves or joins along the approach (his 30 November site: a frame
+            // that swung a highway over 395 m scored that as room and left its ramps 134 m).
             fit.Room = fit.Line + radius * math.abs(turn) + reachArc;
+            fit.Reach = reachArc;
             return fit;
         }
 
@@ -280,6 +301,7 @@ namespace InterchangeArchitect.Core.Design
                     fit.Core = core;
                     fit.Bend = turning;
                     fit.Room = length + reach;
+                    fit.Reach = reach;
                     return fit;
                 }
             }
@@ -309,13 +331,14 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Higher is better: room before the crossing on the tightest leg, open angles between legs, gentle approaches.</summary>
-        private static float FrameScore(Fit[] fits, float2[] outward, float design, float need)
+        private static float FrameScore(Fit[] fits, float2[] outward, float design, float need, bool afterApproach = false)
         {
             float room = float.MaxValue, bends = 0f, tight = 0f, shortfall = 0f;
             foreach (var fit in fits)
             {
-                room = math.min(room, fit.Room);
-                shortfall += math.max(0f, need - fit.Room);
+                float own = afterApproach ? fit.Reach : fit.Room;
+                room = math.min(room, own);
+                shortfall += math.max(0f, need - own);
                 bends += math.degrees(fit.Bend);
                 if (fit.Kind == FitKind.Arc || fit.Kind == FitKind.Reverse) tight += design / fit.Radius - 1f;
             }

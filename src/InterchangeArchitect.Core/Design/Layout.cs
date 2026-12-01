@@ -5,7 +5,8 @@ using Unity.Mathematics;
 
 namespace InterchangeArchitect.Core.Design
 {
-    internal enum NodeKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange, Junction }
+    /// <summary>Joint: one road carrying on as another (a one-way road's first ramp becoming the road, Grammar.DropMissingHalves).</summary>
+    internal enum NodeKind { OpenEnd, Diverge, Merge, Fork, Join, Terminal, LaneChange, Junction, Joint }
 
     internal sealed class LayoutNode
     {
@@ -484,6 +485,47 @@ namespace InterchangeArchitect.Core.Design
             return false;
         }
 
+        /// <summary>Takes out nodes no road uses any more, every node id renumbered to match; then the index is rebuilt.</summary>
+        public void RemoveNodes(HashSet<int> gone)
+        {
+            if (gone.Count == 0) return;
+            var map = new int[Nodes.Count];
+            var kept = new List<LayoutNode>();
+            int baseNodes = 0;
+            foreach (var node in Nodes)
+            {
+                if (gone.Contains(node.Id)) { map[node.Id] = -1; continue; }
+                if (node.Id < BaseNodes) baseNodes++;
+                map[node.Id] = kept.Count;
+                node.Id = kept.Count;
+                kept.Add(node);
+            }
+            Nodes.Clear();
+            Nodes.AddRange(kept);
+            BaseNodes = baseNodes;
+            foreach (var strand in Strands)
+            {
+                strand.StartNode = map[strand.StartNode];
+                strand.EndNode = map[strand.EndNode];
+                for (int i = 0; i < strand.Attachments.Count; i++)
+                    strand.Attachments[i] = (strand.Attachments[i].Station, map[strand.Attachments[i].Node], strand.Attachments[i].Kind);
+            }
+            foreach (var key in new List<int>(ShareNodes.Keys)) ShareNodes[key] = ShareNodes[key] >= 0 ? map[ShareNodes[key]] : -1;
+            // Placements replayed from shared parts are the parts' own records: renumber copies, never them.
+            for (int i = 0; i < Log.Count; i++)
+            {
+                var placed = Log[i];
+                Log[i] = new Placement
+                {
+                    Role = placed.Role, Path = placed.Path, Movement = placed.Movement, LeadStart = placed.LeadStart, LeadEnd = placed.LeadEnd,
+                    Radius = placed.Radius, Lanes = placed.Lanes,
+                    StartNode = placed.StartNode >= 0 && placed.StartNode < map.Length ? map[placed.StartNode] : -1,
+                    EndNode = placed.EndNode >= 0 && placed.EndNode < map.Length ? map[placed.EndNode] : -1,
+                };
+            }
+            Reindex();
+        }
+
         /// <summary>The spatial index and the cut cache rebuilt from the roads as they are now.</summary>
         public void Reindex()
         {
@@ -697,6 +739,14 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         public static float LoopLeadRadius(float loopRadius) => math.max(2f * loopRadius, 70f);
 
+        /// <summary>How far from one end a road must run before anything leaves or joins it: a steep merge's first piece, else 0.</summary>
+        private float SteepRoom(Strand host, bool atStart)
+        {
+            if (!Smooth.Merges(this, host, atStart)) return 0f;
+            var end = Site.Request.Ends[Nodes[atStart ? host.StartNode : host.EndNode].End];
+            return end.Highway && GameRules.SteepMerge(end) ? math.min(GameRules.MergeFreePiece(end), GameRules.LongestEdge) + 1f : 0f;
+        }
+
         private List<Pose> Poses(Anchor anchor, bool start, float clearHalfWidth, bool loop, float loopRadius, bool shortTaper)
         {
             var poses = new List<Pose>();
@@ -775,6 +825,10 @@ namespace InterchangeArchitect.Core.Design
                     float clear = host.HalfWidth + clearHalfWidth + 1.5f + anchor.Apart;
                     float margin = Standards.MinimumPiece(host.Width) + 2f;
                     float from = math.max(anchor.From, host.SplitStart + margin), to = math.min(anchor.To, host.Path.Length - host.SplitEnd - margin);
+                    // A highway's end carried on up a grade over 5 % needs its first piece long and uncut (GameRules.SteepMerge): no
+                    // ramp leaves or joins on it (his 30 November cloverleaf broke only that, an exit 92 m from a 6 % end).
+                    from = math.max(from, SteepRoom(host, true));
+                    to = math.min(to, host.Path.Length - SteepRoom(host, false));
                     // About twenty-five places along the road at most, however long it is.
                     float step = math.max(Site.Tight ? StationStep * 0.5f : StationStep, (to - from) / 26f);
                     for (float station = from; station <= to; station += step)
