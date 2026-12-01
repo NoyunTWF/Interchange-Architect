@@ -95,10 +95,11 @@ namespace InterchangeArchitect.Core.Design
 
         /// <summary>
         /// The one-way street a slip road is built of: the game's one-lane one-way street (16 m with its pavements, GAME-FACTS 10),
-        /// or its two-lane one where the street that carries on has three lanes or more each way.
+        /// or its three-lane one, as wide, where the street that carries on has three lanes or more each way, so its turning
+        /// traffic isn't squeezed into fewer lanes (the game names 'Small Road Oneway' a two-lane road, '- 3 lanes' a three-lane one).
         /// </summary>
         private static (string Prefab, int Lanes, float Width) SlipKind(Leg a, Leg b) =>
-            math.max(math.max(a.In.Lanes, a.Out.Lanes), math.max(b.In.Lanes, b.Out.Lanes)) >= 3 ? ("Small Road Oneway", 2, SlipWidth) : ("Small Road Oneway - 1 lane", 1, SlipWidth);
+            math.max(math.max(a.In.Lanes, a.Out.Lanes), math.max(b.In.Lanes, b.Out.Lanes)) >= 3 ? ("Small Road Oneway - 3 lanes", 3, SlipWidth) : ("Small Road Oneway - 1 lane", 1, SlipWidth);
 
         /// <summary>Both one-way streets a slip road is built of are 16 m kerb to kerb (GAME-FACTS 10).</summary>
         private const float SlipWidth = 16f;
