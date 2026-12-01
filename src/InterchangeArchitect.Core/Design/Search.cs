@@ -167,7 +167,7 @@ namespace InterchangeArchitect.Core.Design
             if (best == null)
             {
                 plan.SummaryLine = ends + ": no design fits.";
-                plan.Messages.Add(Short(site) ?? Explain(results, refused));
+                plan.Messages.Add(Short(site) ?? Explain(results, refused, site.Standards.Size));
                 if (Steep(site) is string steep) plan.Messages.Add(steep);
                 return;
             }
@@ -570,7 +570,7 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>Why nothing fits, in plain words: the most common reason, with what to do about it.</summary>
-        private static string Explain(List<Result> results, List<string> refused)
+        private static string Explain(List<Result> results, List<string> refused, float size)
         {
             var counts = new Dictionary<string, int>();
             string most = null;
@@ -587,7 +587,9 @@ namespace InterchangeArchitect.Core.Design
             if (refused.Count > 0) return "No design passed every rule here (" + refused[0] + "). Try a bigger area or another Size.";
             // No design at all: the grammar found no way to pair the roads (two run too nearly side by side).
             if (results.Count == 0 || most == null) return "No design fits here: none of the designs takes roads meeting at this angle. Draw the area where they cross more squarely.";
-            if (most.Contains("leave the area") || most.Contains("no room")) return "Not enough room for any design here: draw a bigger area or set Size towards Compact.";
+            // Already at Compact (the last tries always are), a smaller Size doesn't help: only more room does.
+            if (most.Contains("leave the area") || most.Contains("no room"))
+                return size <= 0.05f ? "Not enough room for any design here, even at Compact: draw a bigger area." : "Not enough room for any design here: draw a bigger area or set Size towards Compact.";
             return "No design fits here: " + most + ". Try a bigger area or another Size.";
         }
     }
