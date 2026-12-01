@@ -404,9 +404,10 @@ namespace InterchangeArchitect.Core.Design
             known = true;
             if (!float.IsNaN(n.FixedHeight)) return n.FixedHeight;
             if (n.Host >= 0 && n.Host != asking) return HeightAt(layout.Strands[n.Host], n.HostStation);
-            // A fork or join belongs to the trunk that ends there.
+            // A fork or join belongs to the trunk that ends there; a joint where a ramp carries on as a one-way road's main line
+            // (Grammar.DropMissingHalves) to that main line, so the ramp meets it at its height.
             foreach (var strand in layout.Strands)
-                if (strand.Role == Role.Trunk && strand.Id != asking && (strand.StartNode == node || strand.EndNode == node))
+                if ((strand.Role == Role.Trunk || (n.Kind == NodeKind.Joint && strand.Role == Role.Mainline)) && strand.Id != asking && (strand.StartNode == node || strand.EndNode == node))
                     return HeightAt(strand, strand.StartNode == node ? 0f : strand.Path.Length);
             known = false;
             return 0f;
