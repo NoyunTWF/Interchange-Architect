@@ -159,6 +159,24 @@ namespace InterchangeArchitect.Core
             return copy;
         }
 
+        /// <summary>The same request with every highway end (and where it could start instead) read as a city road; null when there is none.</summary>
+        internal PlanRequest WithHighwaysAsStreets()
+        {
+            if (Ends == null || !System.Array.Exists(Ends, end => Modes.Of(end) == LegClass.Highway)) return null;
+            OpenEnd Street(OpenEnd end)
+            {
+                if (end == null || Modes.Of(end) != LegClass.Highway) return end;
+                var copy = end.Copy();
+                copy.Highway = false;
+                copy.Class = LegClass.Arterial;
+                copy.Back = Street(end.Back);
+                return copy;
+            }
+            var request = (PlanRequest)MemberwiseClone();
+            request.Ends = System.Array.ConvertAll(Ends, Street);
+            return request;
+        }
+
         internal PlanRequest WithLargeSearch(LargeSiteSearch search)
         {
             var copy = (PlanRequest)MemberwiseClone();
@@ -177,7 +195,16 @@ namespace InterchangeArchitect.Core
         /// <summary>The same request with every road that can start further back starting there; null when none can.</summary>
         internal PlanRequest Back(bool highwaysOnly = false)
         {
-            bool Rebuild(OpenEnd end) => end?.Back != null && (!highwaysOnly || Modes.Of(end) == LegClass.Highway);
+            // The two halves of a divided road rebuilt from places too far apart along it no longer pair (his north pair: the
+            // 6-lane half from 152 m back, the 4-lane one from 266 m, "no partner" for both): such a pair keeps its own ends.
+            var kept = new System.Collections.Generic.HashSet<OpenEnd>();
+            if (Ends != null)
+                for (int a = 0; a < Ends.Length; a++)
+                    for (int b = 0; b < Ends.Length; b++)
+                        if (a != b && Site.Halves(Ends[a], Ends[b]) && (Ends[a].Back != null || Ends[b].Back != null)
+                            && !Site.Halves(Ends[a].Back ?? Ends[a], Ends[b].Back ?? Ends[b]))
+                        { kept.Add(Ends[a]); kept.Add(Ends[b]); }
+            bool Rebuild(OpenEnd end) => end?.Back != null && !kept.Contains(end) && (!highwaysOnly || Modes.Of(end) == LegClass.Highway);
             if (Ends == null || !System.Array.Exists(Ends, Rebuild)) return null;
             if (highwaysOnly && !System.Array.Exists(Ends, end => end?.Back != null && !Rebuild(end))) return null;
             var copy = (PlanRequest)MemberwiseClone();
@@ -477,9 +504,54 @@ namespace InterchangeArchitect.Core
                 if (Site.HasWideApproaches(request) && (!plan.Buildable || plan.Unconnected.Count > 0) &&
                     System.Array.Exists(request.Ends, end => end != null && Modes.IsStreet(Modes.Of(end))))
                     plan = Keep(plan, PlanSite(request.WithTwoWayArterials(), cancel), Site.WideRoadCount(request) > 6);
+                if (!plan.Buildable) plan = AsStreets(request, plan, cancel);
                 return plan;
             }
             return PlanLarge(request, new LargeSiteSearch(cancel));
+        }
+
+        /// <summary>Said first on a plan made with the highways read as city roads.</summary>
+        internal const string StreetsLine = "A highway interchange has no room here, so this is a city-road design: the highways meet as city roads, with junctions for the turns.";
+
+        /// <summary>
+        /// No highway design fits (his 15.9 ha cross of three 28 m highways and a pair): the street designs with the highways read
+        /// as arterials. Only a grade-separated street design is kept, and only then, so a site any design fitted plans as before.
+        /// </summary>
+        private static InterchangePlan AsStreets(PlanRequest request, InterchangePlan plan, CancellationToken cancel)
+        {
+            var streets = request?.WithHighwaysAsStreets();
+            if (streets == null || !StreetSite(streets)) return plan;
+            var street = Plan(streets, cancel);
+            string family = Design.Picker.FamilyOf(street.Label);
+            if (!street.Buildable || street.AtGrade || (family != StreetDesigns.FlyoverName && family != StreetDesigns.UnderpassName && family != StreetDesigns.RoundaboutName))
+                return plan;
+            street.SiteLine = plan.SiteLine;
+            street.Milliseconds += plan.Milliseconds;
+            street.Messages.Insert(0, StreetsLine);
+            foreach (var alternative in street.Alternatives) alternative.Messages.Insert(0, StreetsLine);
+            // The picker keeps the highway families' own reasons (read as streets they would only say they need highways).
+            var fits = new List<DesignFit>(plan.Fits);
+            foreach (var fit in street.Fits)
+            {
+                int at = fits.FindIndex(each => each.Name == fit.Name);
+                if (at < 0) fits.Add(fit); else if (fit.Applies) fits[at] = fit;
+            }
+            street.Fits.Clear();
+            street.Fits.AddRange(fits);
+            return street;
+        }
+
+        /// <summary>Streets crossing or meeting that a street design can take, as the ends are or started further back.</summary>
+        private static bool StreetSite(PlanRequest request)
+        {
+            foreach (var each in new[] { request, request.Back() })
+            {
+                if (each == null) continue;
+                var site = new Site(each, considerArterials: true);
+                site.ReadLegs();
+                if (site.Kind == SiteKind.Street3 || site.Kind == SiteKind.Street4) return true;
+            }
+            return false;
         }
 
         internal static InterchangePlan PlanLarge(PlanRequest request, LargeSiteSearch search)

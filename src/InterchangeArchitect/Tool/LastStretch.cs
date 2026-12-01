@@ -60,6 +60,13 @@ namespace InterchangeArchitect.Tool
         public bool CutAtEnd;
         public float KeptStartElevation, KeptEndElevation;
 
+        /// <summary>
+        /// The length of the edge of this road left whole beyond <see cref="Outer"/> when the stretch starts there (one the build
+        /// mustn't touch, one too short to cut, or the last before the road ends): a piece carrying the road on merges with it
+        /// (GameRules.SteepMerge). 0 when there is none or another road meets there.
+        /// </summary>
+        public float BeyondLength;
+
         /// <summary>Where the outermost edge is cut: the rebuilt road's start.</summary>
         public float3 CutPoint => CutAtEnd ? Kept.Value.d : Kept.Value.a;
 
@@ -106,7 +113,12 @@ namespace InterchangeArchitect.Tool
                 var ends = entities.GetComponentData<Edge>(edge);
                 var outer = ends.m_Start == node ? ends.m_End : ends.m_Start;
                 string untouchable = Untouchable(entities, edge, outer);
-                if (untouchable != null) { stretch.Stopped = untouchable; break; }
+                if (untouchable != null)
+                {
+                    stretch.Stopped = untouchable;
+                    stretch.BeyondLength = MathUtils.Length(entities.GetComponentData<Curve>(edge).m_Bezier);
+                    break;
+                }
                 var old = Old(entities, edge);
                 // Leaves the area anywhere along it (a road bowing out of a concave area, or the node beyond outside): cut just
                 // inside where it first leaves, the rest built again from the node beyond. The edge's own curve is checked, not
@@ -118,13 +130,14 @@ namespace InterchangeArchitect.Tool
                 {
                     bool street = end.Class == LegClass.Arterial || end.Class == LegClass.Local || end.Class == LegClass.BusRoad || end.Class == LegClass.BikeRoad;
                     if (Cut(stretch, old, outer, line, exit, street ? StreetKept : ShortestPiece)) stretch.Edges.Add(old);
+                    else stretch.BeyondLength = MathUtils.Length(old.Curve);
                     break;
                 }
                 var others = new List<Entity>();
                 foreach (var connected in entities.GetBuffer<ConnectedEdge>(outer, true))
                     if (connected.m_Edge != edge && !entities.HasComponent<Temp>(connected.m_Edge) && !entities.HasComponent<Deleted>(connected.m_Edge)) others.Add(connected.m_Edge);
                 // A piece of road loose in the area, open at both ends: nothing behind it to start from.
-                if (others.Count == 0) break;
+                if (others.Count == 0) { stretch.BeyondLength = MathUtils.Length(old.Curve); break; }
                 stretch.Edges.Add(old);
                 stretch.Length += MathUtils.Length(old.Curve);
                 stretch.Outer = outer;
@@ -253,9 +266,9 @@ namespace InterchangeArchitect.Tool
                 // Joined at the node it starts from; a cut start joins the rebuilt outside part by sharing its end point.
                 Node = stretch.Kept.HasValue ? 0L : SiteSnapshot.Pack(stretch.Outer),
                 Edge = SiteSnapshot.Pack(outermost.Edge),
-                // The outside part built again is the city edge a piece carrying the road on would merge with; past the stretch's
-                // own start node, the edge beyond isn't known here.
-                EdgeLength = stretch.Kept.HasValue ? MathUtils.Length(stretch.Kept.Value) : 0f,
+                // The city edge a piece carrying the road on would merge with: the outside part built again, else the edge left
+                // whole beyond the start node (unknown, 0, at a junction or where the road changes).
+                EdgeLength = stretch.Kept.HasValue ? MathUtils.Length(stretch.Kept.Value) : stretch.BeyondLength,
                 Position = position,
                 Direction = SiteGeometry.Heading(direction, end.Direction),
                 Elevation = elevation,

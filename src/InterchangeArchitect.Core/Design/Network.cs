@@ -284,7 +284,8 @@ namespace InterchangeArchitect.Core.Design
                 if (alone != null) { best = alone; none = false; }
             }
             plan.DesignsTried = tried + (core?.Solved.Count ?? 0);
-            plan.DesignsPassed = core?.Solved.Count ?? 0;
+            // The network itself passed when it builds: "1 tried, 0 passed" over a plan with pieces read as a failure (his 21:49:38).
+            plan.DesignsPassed = math.max(core?.Solved.Count ?? 0, best != null && best.Pieces.Count > 0 ? 1 : 0);
             if (best == null)
             {
                 plan.SummaryLine = ends + ": no network fits.";
