@@ -507,7 +507,6 @@ namespace InterchangeArchitect.Core.Design
         /// </summary>
         private const float FourWayRoom = 300f, ThreeWayRoom = 250f;
 
-        /// <summary>A highway that ends too near the middle for any design of its site, named, with what to change.</summary>
         /// <summary>
         /// A highway running into the area at over 5 %: the game joins a road carried straight on from it with its last edge, so
         /// its first stretch takes no ramp (GameRules.SteepMerge, Layout.SteepRoom). Null when no end is that steep.
@@ -525,29 +524,25 @@ namespace InterchangeArchitect.Core.Design
             return null;
         }
 
+        /// <summary>
+        /// Highways that end too near the middle for any design of their site, in one short line: how much more room each side
+        /// needs, the shortest first ("Too small: needs about 130 m more to the south, 110 m east.").
+        /// </summary>
         private static string Short(Site site)
         {
             if (site.Kind != SiteKind.System4 && site.Kind != SiteKind.System3) return null;
             float need = site.Kind == SiteKind.System4 ? FourWayRoom : ThreeWayRoom;
-            // Every leg that is short, the shortest first, with how much further out it must start.
-            bool rebuilt = site.Request.Rebuilt;
-            var shorts = new List<(float Room, string Words)>();
+            var shorts = new List<(float More, string Side)>();
             foreach (var leg in site.Legs)
             {
                 float room = math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre);
-                if (room < need) shorts.Add((room, string.Format(CultureInfo.InvariantCulture, rebuilt
-                    ? "the highway from the {0} reaches only {1:0} m from the middle inside the area, about {2:0} m short"
-                    : "the highway from the {0} ends {1:0} m from the middle, about {2:0} m short",
-                    Network.Compass(site, leg), room, math.ceil((need - room) / 10f) * 10f)));
+                if (room < need) shorts.Add((math.ceil((need - room) / 10f) * 10f, Network.Compass(site, leg)));
             }
             if (shorts.Count == 0) return null;
-            shorts.Sort((a, b) => a.Room.CompareTo(b.Room));
-            string those = shorts.Count == 1 ? "that highway" : "those highways";
-            return string.Format(CultureInfo.InvariantCulture,
-                "Not enough room for a {0} interchange: its ramps need about {1:0} m of highway on every side of the middle, even at the most compact size, and {2}. {3}",
-                site.Kind == SiteKind.System4 ? "four-way" : "three-way", need, string.Join("; ", shorts.ConvertAll(x => x.Words)),
-                rebuilt ? "Draw the area further out along " + those + ": the last stretch inside it is rebuilt to make room."
-                    : "End " + those + " further out, then draw the area again.");
+            shorts.Sort((a, b) => b.More.CompareTo(a.More));
+            var parts = shorts.ConvertAll(x => string.Format(CultureInfo.InvariantCulture, "{0:0} m", x.More));
+            for (int i = 0; i < parts.Count; i++) parts[i] += (i == 0 ? " more to the " : " ") + shorts[i].Side;
+            return "Too small: needs about " + string.Join(", ", parts) + ".";
         }
 
         /// <summary>Why no street design fits, in a few plain words: room for the slip roads, or the most common reason.</summary>

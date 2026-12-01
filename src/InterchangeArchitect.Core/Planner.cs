@@ -177,7 +177,16 @@ namespace InterchangeArchitect.Core
         /// <summary>The same request with every road that can start further back starting there; null when none can.</summary>
         internal PlanRequest Back(bool highwaysOnly = false)
         {
-            bool Rebuild(OpenEnd end) => end?.Back != null && (!highwaysOnly || Modes.Of(end) == LegClass.Highway);
+            // The two halves of a divided road rebuilt from places too far apart along it no longer pair (his north pair: the
+            // 6-lane half from 152 m back, the 4-lane one from 266 m, "no partner" for both): such a pair keeps its own ends.
+            var kept = new System.Collections.Generic.HashSet<OpenEnd>();
+            if (Ends != null)
+                for (int a = 0; a < Ends.Length; a++)
+                    for (int b = 0; b < Ends.Length; b++)
+                        if (a != b && Site.Halves(Ends[a], Ends[b]) && (Ends[a].Back != null || Ends[b].Back != null)
+                            && !Site.Halves(Ends[a].Back ?? Ends[a], Ends[b].Back ?? Ends[b]))
+                        { kept.Add(Ends[a]); kept.Add(Ends[b]); }
+            bool Rebuild(OpenEnd end) => end?.Back != null && !kept.Contains(end) && (!highwaysOnly || Modes.Of(end) == LegClass.Highway);
             if (Ends == null || !System.Array.Exists(Ends, Rebuild)) return null;
             if (highwaysOnly && !System.Array.Exists(Ends, end => end?.Back != null && !Rebuild(end))) return null;
             var copy = (PlanRequest)MemberwiseClone();

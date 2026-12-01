@@ -252,22 +252,16 @@ namespace InterchangeArchitect.Core.Design
             var ends = Request.Ends;
             var used = new bool[ends.Length];
             var candidates = new List<(float Cost, int In, int Out)>();
-            bool Skip(int index) => ends[index] == null || (Include != null && (index >= Include.Length || !Include[index]));
+            bool Skip(int index) => ends[index] == null || (Include != null && (index >= Include.Length || !Include[index])) || Invisible(ends[index]);
+            for (int index = 0; index < ends.Length; index++)
+                if (ends[index] != null && Invisible(ends[index]) && (Include == null || (index < Include.Length && Include[index])))
+                    Messages.Add(string.Format(CultureInfo.InvariantCulture,
+                        "The invisible path ending at ({0:0}, {1:0}) (another mod's hidden connector) is left as it is.", ends[index].Position.x, ends[index].Position.z));
             for (int a = 0; a < ends.Length; a++)
             {
-                if (Skip(a) || !(ends[a].LanesIn > 0 && ends[a].LanesOut == 0)) continue;
+                if (Skip(a)) continue;
                 for (int b = 0; b < ends.Length; b++)
-                {
-                    if (Skip(b) || !(ends[b].LanesOut > 0 && ends[b].LanesIn == 0) || Modes.Of(ends[a]) != Modes.Of(ends[b])) continue;
-                    float2 headingA = math.normalizesafe(Canonical(ends[a].Direction.xz)), headingB = math.normalizesafe(Canonical(ends[b].Direction.xz));
-                    float angle = math.degrees(math.acos(math.clamp(math.dot(headingA, headingB), -1f, 1f)));
-                    float2 mean = math.normalizesafe(headingA + headingB);
-                    float2 offset = Canonical(ends[b].Position.xz) - Canonical(ends[a].Position.xz);
-                    float along = math.abs(math.dot(offset, mean)), across = math.abs(Plan.Cross(mean, offset));
-                    // Halves of one divided road: near-parallel, side by side, not far apart (the runner's pairs sit 24–36 m apart).
-                    if (angle > 20f || along > 40f || across < 4f || across > 90f) continue;
-                    candidates.Add((angle + along + math.abs(across - 30f) * 0.2f, a, b));
-                }
+                    if (!Skip(b) && Halves(ends[a], ends[b], out float cost)) candidates.Add((cost, a, b));
             }
             candidates.Sort((x, y) => x.Cost != y.Cost ? x.Cost.CompareTo(y.Cost) : x.In != y.In ? x.In.CompareTo(y.In) : x.Out.CompareTo(y.Out));
             foreach (var (_, a, b) in candidates)
@@ -302,6 +296,33 @@ namespace InterchangeArchitect.Core.Design
                 if (Network && leg.Class != LegClass.Highway) leg.KeptTwoWay = leg.TwoWay;
                 if (leg.TwoWay && !leg.KeptTwoWay) SplitTwoWay(leg);
             }
+        }
+
+        /// <summary>
+        /// Another mod's hidden connector ('Invisible Car Path', 'Invisible Road Path': a few metres wide, one lane, joining an
+        /// asset to the road network): not a road to build an interchange for.
+        /// </summary>
+        internal static bool Invisible(OpenEnd end) => (end.Prefab ?? "").StartsWith("Invisible ", System.StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Whether an end traffic arrives at and one it leaves by are the two halves of one divided road: the same kind of road,
+        /// near-parallel, side by side, not far apart (the runner's pairs sit 24-36 m apart). Mirroring keeps every measure.
+        /// </summary>
+        internal static bool Halves(OpenEnd inbound, OpenEnd outbound) => Halves(inbound, outbound, out _);
+
+        private static bool Halves(OpenEnd inbound, OpenEnd outbound, out float cost)
+        {
+            cost = 0f;
+            if (inbound == null || outbound == null || !(inbound.LanesIn > 0 && inbound.LanesOut == 0) || !(outbound.LanesOut > 0 && outbound.LanesIn == 0)
+                || Modes.Of(inbound) != Modes.Of(outbound)) return false;
+            float2 headingA = math.normalizesafe(inbound.Direction.xz), headingB = math.normalizesafe(outbound.Direction.xz);
+            float angle = math.degrees(math.acos(math.clamp(math.dot(headingA, headingB), -1f, 1f)));
+            float2 mean = math.normalizesafe(headingA + headingB);
+            float2 offset = outbound.Position.xz - inbound.Position.xz;
+            float along = math.abs(math.dot(offset, mean)), across = math.abs(Plan.Cross(mean, offset));
+            if (angle > 20f || along > 40f || across < 4f || across > 90f) return false;
+            cost = angle + along + math.abs(across - 30f) * 0.2f;
+            return true;
         }
 
         private Carriageway Carriage(int index, bool inbound)
