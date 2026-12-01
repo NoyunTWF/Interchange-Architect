@@ -413,7 +413,9 @@ namespace InterchangeArchitect.Core.Design
         internal static Strand MainlineAlong(Layout layout, Carriageway from, Carriageway to, Path path, int corridor, bool atRamps = false)
         {
             var standards = layout.Standards;
-            var strand = layout.AddStrand(Role.Mainline, path, layout.EndNode(from), layout.EndNode(to), from.Lanes, OneWayWidth(from), CarriagePrefab(from), corridor);
+            // From a one-way road's missing half the line is the road it becomes (Grammar.DropMissingHalves): as wide as that, so
+            // the spacing round the crossing isn't the other road's.
+            var strand = layout.AddStrand(Role.Mainline, path, layout.EndNode(from), layout.EndNode(to), from.Lanes, OneWayWidth(from.Missing ? to : from), CarriagePrefab(from), corridor);
             strand.EndPrefab = CarriagePrefab(to);
             strand.SplitStart = from.SplitLength;
             strand.SplitEnd = to.SplitLength;
