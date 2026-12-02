@@ -69,7 +69,7 @@ Created by **TevBenji** under the **GNU General Public License v3.0** (source on
 - Parts of the build code are adapted from **Placemaker** by jackwrichards (GPL-3.0), which credits **ParkManager** (tomkpunkt, GPL-3.0), **Grid Road Generator** (Ti4goc, GPL-3.0) and **CS2-NetworkTools** (Luca Rager, MIT).
 - **Road Builder** by JadHajjar (MIT), for reading Road Builder highways and matching ramps when installed (no code copied).
 - **section2change** by Ifliz / zilianli (MIT), for the named crossing clearance limits and bridge-pillar avoidance ideas.
-- **OpenStreetMap**: real-world proportion ranges were measured from about 400 real interchanges across ten countries. Contains information from OpenStreetMap, © OpenStreetMap contributors, available under the Open Database Licence (ODbL) (https://www.openstreetmap.org/copyright).
+- **OpenStreetMap**: real-world proportion ranges were measured from about 400 real interchanges across ten countries. Contains information from OpenStreetMap, (c) OpenStreetMap contributors, available under the Open Database Licence (ODbL) (https://www.openstreetmap.org/copyright).
 - Engineering standards referenced from published road design manuals (Caltrans HDM, WSDOT Design Manual, UK DMRB CD 122 under the Open Government Licence, and German RAA 2008).
 
 Cities: Skylines II is a trademark of Paradox Interactive. Interchange Architect is an independent mod and is not made or endorsed by Paradox Interactive or Colossal Order.
