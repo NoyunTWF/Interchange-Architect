@@ -2,53 +2,95 @@
 	<!--Empty for the first upload. The publisher prints "Mod published with Id=NNNNNN": it goes here, or the next upload makes a second listing-->
 	<ModId Value="" />
 	<DisplayName Value="Interchange Architect" />
-	<ShortDescription Value="Draw an area over the open ends of your highways, and the mod designs the interchange that joins them and builds it with the game's own roads. In development." />
+	<ShortDescription Value="Click the highways you want to join, or draw an area over their open ends, check the preview and press Build. Interchange Architect designs a real interchange that fits your angle, terrain, traffic side and Road Builder roads, and removes it again in one click." />
 	<!--Every upload sends exactly this page: change it here, not on the website, or the next upload overwrites the website-->
 	<LongDescription>
-Building a good interchange by hand takes hours of careful ramp work. Interchange Architect will do it for you: draw an area over the open ends of the highways you want to join, look at the preview, and press Build.
+Building a clean interchange by hand takes hours of ramp fiddling, and fixed interchange assets rarely match your road angles or hills. **Interchange Architect** designs one for the exact roads in front of you, shows every ramp and bridge before anything is placed, and builds it with the game's own road tools.
 
-### In development
+### What it does
 
-This early version draws the area and finds the open road ends inside it. It doesn't design or build interchanges yet.
-
-### What it will do
-
-- **Read each open end**: where it is, which way it points, how high it sits, and how many lanes come in and go out
-- **Design the interchange that fits**, from engineering rules and a score, at any angle, on hills, for left- or right-hand traffic
-- **Show it before it is built**, then build it with the game's own roads and bridges
-- **Keep your Road Builder roads** as they are
-- **No other mods needed**, Anarchy included
-- **Undo** the last build
+- **Designs for your site**: works at any angle, on flat or hilly ground, and for left- or right-hand traffic automatically.
+- **No fixed templates**: builds from real road engineering rules and scores the options against real-world proportions (trumpet, diamond, parclo, single-point, diverging diamond, dumbbell, cloverleaf, cloverstack, turbine, stack, pretzel, and more).
+- **Keeps your Road Builder roads**: if your highways are Road Builder roads and Road Builder is installed, the ramps match them automatically.
+- **Tight spots too**: where a full highway interchange has no room, it builds a city-road flyover instead of giving up.
+- **No other mods needed**: works on its own, no Anarchy, Move It, or Traffic mod required.
+- **Safe by default**: previews every piece at its planned height, refuses to place anything the game flags as broken, checks every route and clearance afterwards, and undoes the whole build in one click.
+- **Pick or customize**: let Auto choose the best design, pick any named type yourself, or tweak individual turns, collector roads and levels and save your own reusable custom designs.
 
 ### How to use it
 
-1. Press **Ctrl+Shift+J**, or the button in the toolbar.
-2. Click corners on the map, then click the first corner to close the area.
-3. The panel shows how many open road ends are inside it.
+1. **Open the tool** with **Ctrl+Shift+J** or the Interchange Architect button in the toolbar.
+2. **Choose your roads**:
+   - **Pick roads** (default): click each road you want to join, or click once on the ground near the gap to grab every open end there. Click a highway that already meets another at grade to replace that crossing. Click a road again (or right-click near its end) to leave it out, **Ctrl+Z** to undo, or **Esc** to clear and close.
+   - **Draw an area instead**: switch modes in the panel to click corners around the open ends yourself. Drag a corner or edge midpoint to reshape, or right-click a corner to remove it. The design stays inside your area, and every open end inside it is joined.
+3. **Check the preview**: the panel lists the ends it found (marked on the map: green incoming, orange outgoing, blue two-way) and shows the interchange coloured by level, with crossing rings, pillar lines, and any ground reshaping. If your road ends sit too close together, the panel highlights in red any short road stretch inside the area it will rebuild, it never touches stretches with buildings, zoning, transit stops, or side roads. If a turn still needs more space, **Make it bigger** expands the area and re-plans.
+4. **Pick a design**:
+   - Press **Next design** to cycle through other designs that fit the site.
+   - Open **Design type** (Auto by default) to search and pick a specific type. Designs that fit appear first; others are greyed out with a short reason why.
+   - Use **Change this design** to switch turns between loops and flyovers, toggle collector roads, or cap the number of levels, then **Save** it under a name in Custom to reuse on any matching site in any city.
+5. **Press Build**: the ground is shaped first, then every road goes in at once using the game's own road tools. If the game refuses any piece, nothing is built and the panel tells you what failed and where. Afterwards, the panel reports what it verified (pieces built, bridge clearances, no unintended at-grade joins, and every movement drivable).
+6. **Undo anytime**: **Remove last interchange** takes away everything the build placed, restores your original road ends (including any rebuilt stretch), and puts the ground back as it was.
 
-Built for game version **1.6.***.
+### Settings
+
+All planning controls live right in the panel and re-plan immediately when changed:
+
+- **Priority**: tells the planner what to favour when several designs fit, *Balanced* (default), *Traffic flow*, *Looks*, *Compact*, *Cheapest*, *Low profile*, *Quiet*, *Fits the land*, *Room to grow*, or *Safety*.
+- **Size**: slider from *Compact* (city-friendly lengths) to *Realistic* (full real-world ramp and merge lengths), set in the middle by default.
+- **Shape the ground**: on by default. Cuts and fills slopes so ramps sit on embankments where they can instead of tall bridges. Undone if you remove the interchange.
+- **Lanes**: *Auto* by default, or inspect one road end at a time and assign lane counts by hand (the planner still keeps lane balance valid).
+- **Traffic side**: follows your city's left- or right-hand traffic setting automatically.
+- **Hotkey**: **Ctrl+Shift+J** by default (rebindable under Options , Interchange Architect).
+
+### Known limits
+
+- **Open road ends and simple crossings**: works from open road ends or replaces a single at-grade highway junction; it does not rebuild an existing multi-ramp interchange in place.
+- **Geometry, not live traffic counts**: designs are scored from engineering rules, lane balance, and geometry rather than your city's measured vehicle flow.
+- **Traffic mod lane connections**: does not edit Traffic mod rules; the panel warns you if building will reset custom lane connections on joined or rebuilt road ends.
+- **Protected road stretches**: never rebuilds a road segment that has buildings, zoning, transit stops, or another road attached, clear a little space or draw a wider area if the site is tight.
+- **Vanilla and Road Builder prefabs**: builds with the game's own highways (or matching Road Builder roads when installed) and does not add custom road assets.
+- Built for Cities: Skylines II **1.6.***.
 
 ### Found a bug?
 
-Open an issue at https://github.com/TevBenji/Interchange-Architect/issues with a screenshot and your InterchangeArchitect.log, or press **Report a bug** in the mod's Options page.
+Open an issue at https://github.com/TevBenji/Interchange-Architect/issues with a screenshot and your InterchangeArchitect.log (from %USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Logs), or click **Report a bug** in Options , Interchange Architect.
 
-### More mods by me
+### More mods by TevBenji
 
-- **Big City Performance**: a million-person city runs at about normal speed instead of crawling. https://mods.paradoxplaza.com/mods/166756/Windows
-- **Footbridge Builder**: point at a road and it builds a pedestrian bridge that cims use. https://mods.paradoxplaza.com/mods/166416/Windows
-- **Stepped Streets**: draw an area on a hillside and it builds a whole neighbourhood. https://mods.paradoxplaza.com/mods/166090/Windows
+- **Big City Performance**: https://mods.paradoxplaza.com/mods/166756/Windows
+- **Footbridge Builder**: https://mods.paradoxplaza.com/mods/166416/Windows
+- **Stepped Streets**: https://mods.paradoxplaza.com/mods/166090/Windows
 
-### Credits
+### Credits and licence
 
-The tool, panel and build steps started from my own mods Stepped Streets, Footbridge Builder and Big City Performance. Parts of the build code are adapted from **Placemaker** by jackwrichards (GPL-3.0), which in turn credits ParkManager and Grid Road Generator. Interchange Architect is GPL-3.0 too; the full source is on GitHub (link on this page).
+Created by **TevBenji** under the **GNU General Public License v3.0** (source on GitHub, link on this page).
+
+- **Stepped Streets** (terrain grading, area tool, preview, build/remove chain, settings), **Footbridge Builder** (raised road pieces, folding panel, hotkey) and **Big City Performance** (crash check and Options help), all by TevBenji (GPL-3.0).
+- Parts of the build code are adapted from **Placemaker** by jackwrichards (GPL-3.0), which credits **ParkManager** (tomkpunkt, GPL-3.0), **Grid Road Generator** (Ti4goc, GPL-3.0) and **CS2-NetworkTools** (Luca Rager, MIT).
+- **Road Builder** by JadHajjar (MIT), for reading Road Builder highways and matching ramps when installed (no code copied).
+- **section2change** by Ifliz / zilianli (MIT), for the named crossing clearance limits and bridge-pillar avoidance ideas.
+- **OpenStreetMap**: real-world proportion ranges were measured from about 400 real interchanges across ten countries. Contains information from OpenStreetMap, © OpenStreetMap contributors, available under the Open Database Licence (ODbL) (https://www.openstreetmap.org/copyright).
+- Engineering standards referenced from published road design manuals (Caltrans HDM, WSDOT Design Manual, UK DMRB CD 122 under the Open Government Licence, and German RAA 2008).
+
+Cities: Skylines II is a trademark of Paradox Interactive. Interchange Architect is an independent mod and is not made or endorsed by Paradox Interactive or Colossal Order.
 	</LongDescription>
-	<!--A missing picture is silently replaced by a default one: add Properties/Thumbnail.png and screenshots before the first upload.
-	At most 10 screenshots, each under 2.1 MB: Paradox Mods refuses more-->
+	<!--At most 10 screenshots, each under 2.1 MB: Paradox Mods refuses more-->
+	<Thumbnail Value="Properties/Thumbnail.png" />
+	<Screenshot Value="Properties/Screenshots/01.png" />
+	<Screenshot Value="Properties/Screenshots/02.png" />
+	<Screenshot Value="Properties/Screenshots/03.png" />
+	<Screenshot Value="Properties/Screenshots/04.png" />
+	<Screenshot Value="Properties/Screenshots/05.png" />
+	<Screenshot Value="Properties/Screenshots/06.png" />
+	<Screenshot Value="Properties/Screenshots/07.png" />
+	<Screenshot Value="Properties/Screenshots/08.png" />
+	<Screenshot Value="Properties/Screenshots/09.png" />
+	<Screenshot Value="Properties/Screenshots/10.png" />
 	<Tag Value="Code Mod" />
-	<ModVersion Value="0.1.0" />
+	<ModVersion Value="1.0.0" />
 	<GameVersion Value="1.6.*" />
-	<ChangeLog Value="- First version: draw an area and see the open road ends inside it." />
+	<ChangeLog Value="- First release: designs and builds interchanges for the highways you pick or the area you draw." />
 	<ExternalLink Type="github" Url="https://github.com/TevBenji/Interchange-Architect" />
-	<!--Public, Unlisted or Private, exactly as written. Private until the mod designs and builds interchanges.-->
-	<AccessLevel Value="Private" />
+	<!--Public, Unlisted or Private, exactly as written.-->
+	<AccessLevel Value="Public" />
 </Publish>
