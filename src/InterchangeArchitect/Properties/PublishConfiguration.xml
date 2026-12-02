@@ -2,7 +2,7 @@
 	<!--Empty for the first upload. The publisher prints "Mod published with Id=NNNNNN": it goes here, or the next upload makes a second listing-->
 	<ModId Value="" />
 	<DisplayName Value="Interchange Architect" />
-	<ShortDescription Value="Click the highways you want to join, or draw an area over their open ends, check the preview and press Build. Interchange Architect designs a real interchange that fits your angle, terrain, traffic side and Road Builder roads, and removes it again in one click." />
+	<ShortDescription Value="Pick the highways you want to join, check the preview and press Build. It designs an interchange that fits your angle, terrain, traffic side and Road Builder roads." />
 	<!--Every upload sends exactly this page: change it here, not on the website, or the next upload overwrites the website-->
 	<LongDescription>
 Building a clean interchange by hand takes hours of ramp fiddling, and fixed interchange assets rarely match your road angles or hills. **Interchange Architect** designs one for the exact roads in front of you, shows every ramp and bridge before anything is placed, and builds it with the game's own road tools.
