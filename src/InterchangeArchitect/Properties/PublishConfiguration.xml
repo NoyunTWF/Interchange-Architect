@@ -66,10 +66,10 @@ For a bug, click **Report a bug** in Options, Interchange Architect, or open an 
 
 ### Credits and licence
 
-Created by **TevBenji** under the **GNU General Public License v3.0** (source on GitHub, link on this page).
+Created by **TevBenji** under the **GNU General Public License v3.0** (source and full credits in CREDITS.md on GitHub, link on this page).
 
 - **Stepped Streets** (terrain grading, area tool, preview, build/remove chain, settings), **Footbridge Builder** (raised road pieces, folding panel, hotkey) and **Big City Performance** (crash check and Options help), all by TevBenji (GPL-3.0).
-- Parts of the build code are adapted from **Placemaker** by jackwrichards (GPL-3.0), which credits **ParkManager** (tomkpunkt, GPL-3.0), **Grid Road Generator** (Ti4goc, GPL-3.0) and **CS2-NetworkTools** (Luca Rager, MIT).
+- Patterns from **ParkManager** (tomkpunkt, GPL-3.0), **Grid Road Generator** (Ti4goc, GPL-3.0) and **CS2-NetworkTools** (Luca Rager, MIT).
 - **Road Builder** by JadHajjar (MIT), for reading Road Builder highways and matching ramps when installed (no code copied).
 - **section2change** by Ifliz / zilianli (MIT), for the named crossing clearance limits and bridge-pillar avoidance ideas.
 - **OpenStreetMap**: real-world proportion ranges were measured from about 400 real interchanges across ten countries. Contains information from OpenStreetMap, (c) OpenStreetMap contributors, available under the Open Database Licence (ODbL) (https://www.openstreetmap.org/copyright).
@@ -79,6 +79,7 @@ Cities: Skylines II is a trademark of Paradox Interactive. Interchange Architect
 	</LongDescription>
 	<!--At most 10 screenshots, each under 2.1 MB: Paradox Mods refuses more-->
 	<Thumbnail Value="Properties/Thumbnail.png" />
+	<Screenshot Value="Properties/Screenshots/10.png" />
 	<Screenshot Value="Properties/Screenshots/01.png" />
 	<Screenshot Value="Properties/Screenshots/02.png" />
 	<Screenshot Value="Properties/Screenshots/03.png" />
@@ -88,7 +89,6 @@ Cities: Skylines II is a trademark of Paradox Interactive. Interchange Architect
 	<Screenshot Value="Properties/Screenshots/07.png" />
 	<Screenshot Value="Properties/Screenshots/08.png" />
 	<Screenshot Value="Properties/Screenshots/09.png" />
-	<Screenshot Value="Properties/Screenshots/10.png" />
 	<Tag Value="Code Mod" />
 	<ModVersion Value="1.0.1" />
 	<GameVersion Value="1.6.*" />
