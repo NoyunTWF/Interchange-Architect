@@ -29,7 +29,7 @@ Building a clean interchange by hand takes hours of ramp fiddling, and fixed int
    - Open **Design type** (Auto by default) to search and pick a specific type. Designs that fit appear first; others are greyed out with a short reason why.
    - Use **Change this design** to switch turns between loops and flyovers, toggle collector roads, or cap the number of levels, then **Save** it under a name in Custom to reuse on any matching site in any city.
 5. **Press Build**: the ground is shaped first, then every road goes in at once using the game's own road tools. If the game refuses any piece, nothing is built and the panel tells you what failed and where. Afterwards, the panel reports what it verified (pieces built, bridge clearances, no unintended at-grade joins, and every movement drivable).
-6. **Undo anytime**: **Remove last interchange** takes away everything the build placed, restores your original road ends (including any rebuilt stretch), and puts the ground back as it was.
+6. **Undo the last build**: before you build another interchange or load a city, **Remove last interchange** takes away everything the build placed, restores your original road ends (including any rebuilt stretch), and puts the ground back as it was.
 
 ### Settings
 
