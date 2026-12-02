@@ -2,7 +2,7 @@
 
 <img align="right" src="src/InterchangeArchitect/Properties/Thumbnail.png" alt="Interchange Architect" width="260">
 
-<img alt="Version" src="https://img.shields.io/badge/version-1.0.0-1f6feb">
+<img alt="Version" src="https://img.shields.io/badge/version-1.0.1-1f6feb">
 <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-c2410c"></a>
 <img alt="Game version" src="https://img.shields.io/badge/Cities%3A%20Skylines%20II-1.6-0e7490">
 
@@ -118,6 +118,9 @@ Traffic side follows your city's setting. The hotkey can be changed in Options â
 - The planner runs outside the game, so it's tested on thousands of generated sites as well as players' own.
 
 ## Found a bug?
+
+Questions and ideas are welcome in [this thread](https://discord.com/channels/263634513861541888/1577506235677417512) on the official Cities: Skylines Discord; the
+**Discord** button in Options opens it too.
 
 Click **Report a bug** in Options â†’ Interchange Architect, or [open an issue](https://github.com/TevBenji/Interchange-Architect/issues).
 Add a screenshot and the log at

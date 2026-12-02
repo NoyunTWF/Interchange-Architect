@@ -18,7 +18,7 @@ namespace InterchangeArchitect.Settings
         public const string ToggleToolAction = "ToggleInterchangeTool";
         public const string BugReportAddress = "https://github.com/TevBenji/Interchange-Architect/issues/new";
         // TODO: this mod's own Discord thread. While it is empty, the Discord buttons stay hidden here and in the panel.
-        public const string DiscordAddress = "";
+        public const string DiscordAddress = "https://discord.com/channels/263634513861541888/1577506235677417512";
 
         private const string Section = "Main";
         private const string ToolGroup = "Tool";
