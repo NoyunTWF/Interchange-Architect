@@ -1,9 +1,10 @@
 <Publish>
 	<!--Empty for the first upload. The publisher prints "Mod published with Id=NNNNNN": it goes here, or the next upload makes a second listing-->
-	<ModId Value="" />
+	<ModId Value="170399" />
 	<DisplayName Value="Interchange Architect" />
 	<ShortDescription Value="Pick the highways you want to join, check the preview and press Build. It designs an interchange that fits your angle, terrain, traffic side and Road Builder roads." />
-	<!--Every upload sends exactly this page: change it here, not on the website, or the next upload overwrites the website-->
+	<!--Every upload sends exactly this page: change it here, not on the website, or the next upload overwrites the website.
+	No Windows paths like %USERPROFILE%\AppData in it: Paradox's firewall answers the upload with HTTP 406 (1 December 2026).-->
 	<LongDescription>
 Building a clean interchange by hand takes hours of ramp fiddling, and fixed interchange assets rarely match your road angles or hills. **Interchange Architect** designs one for the exact roads in front of you, shows every ramp and bridge before anything is placed, and builds it with the game's own road tools.
 
@@ -53,7 +54,7 @@ All planning controls live right in the panel and re-plan immediately when chang
 
 ### Found a bug?
 
-Open an issue at https://github.com/TevBenji/Interchange-Architect/issues with a screenshot and your InterchangeArchitect.log (from %USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Logs), or click **Report a bug** in Options , Interchange Architect.
+Open an issue at https://github.com/TevBenji/Interchange-Architect/issues with a screenshot and your InterchangeArchitect.log (in the game's Logs folder), or click **Report a bug** in Options , Interchange Architect.
 
 ### More mods by TevBenji
 
