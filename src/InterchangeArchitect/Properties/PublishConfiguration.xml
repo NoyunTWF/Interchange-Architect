@@ -54,7 +54,7 @@ All planning controls live right in the panel and re-plan immediately when chang
 
 ### Found a bug?
 
-Questions, ideas and bug reports are welcome in the Interchange Architect thread on the official Cities: Skylines Discord: https://discord.com/channels/263634513861541888/1577506235677417512 (the **Discord** button in Options, Interchange Architect opens it too).
+Questions, ideas and bug reports are welcome in the Discussion tab on this page, or in the Interchange Architect thread on the official Cities: Skylines Discord: https://discord.com/channels/263634513861541888/1577506235677417512 (the **Discord** button in Options, Interchange Architect opens it too).
 
 For a bug, click **Report a bug** in Options, Interchange Architect, or open an issue at https://github.com/TevBenji/Interchange-Architect/issues, with a screenshot and your InterchangeArchitect.log (in the game's Logs folder).
 
@@ -93,6 +93,8 @@ Cities: Skylines II is a trademark of Paradox Interactive. Interchange Architect
 	<ModVersion Value="1.0.1" />
 	<GameVersion Value="1.6.*" />
 	<ChangeLog Value="- A Discord button in Options opens the mod's thread on the official Cities: Skylines Discord, for questions, ideas and bug reports." />
+	<!--The forum thread whose replies show as the Discussion on the mod page-->
+	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/mod-interchange-architect-interchanges-that-fit-your-roads-discussion-feedback.1952803/" />
 	<ExternalLink Type="github" Url="https://github.com/TevBenji/Interchange-Architect" />
 	<!--Public, Unlisted or Private, exactly as written.-->
 	<AccessLevel Value="Public" />

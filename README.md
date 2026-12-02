@@ -119,7 +119,7 @@ Traffic side follows your city's setting. The hotkey can be changed in Options â
 
 ## Found a bug?
 
-Questions and ideas are welcome in [this thread](https://discord.com/channels/263634513861541888/1577506235677417512) on the official Cities: Skylines Discord; the
+Questions and ideas are welcome on the [forum thread](https://forum.paradoxplaza.com/forum/threads/mod-interchange-architect-interchanges-that-fit-your-roads-discussion-feedback.1952803/) or in [this thread](https://discord.com/channels/263634513861541888/1577506235677417512) on the official Cities: Skylines Discord; the
 **Discord** button in Options opens it too.
 
 Click **Report a bug** in Options â†’ Interchange Architect, or [open an issue](https://github.com/TevBenji/Interchange-Architect/issues).
