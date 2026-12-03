@@ -2,9 +2,9 @@
 
 <img align="right" src="src/InterchangeArchitect/Properties/Thumbnail.png" alt="Interchange Architect" width="260">
 
-<img alt="Version" src="https://img.shields.io/badge/version-1.0.1-1f6feb">
+<img alt="Version" src="https://img.shields.io/badge/version-1.0.2-1f6feb">
 <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-c2410c"></a>
-<img alt="Game version" src="https://img.shields.io/badge/Cities%3A%20Skylines%20II-1.6-0e7490">
+<img alt="Game version" src="https://img.shields.io/badge/Cities%3A%20Skylines%20II-1.7-0e7490">
 
 A Cities: Skylines II mod that designs and builds a highway interchange for the roads in front of you.
 
@@ -95,7 +95,7 @@ Traffic side follows your city's setting. The hotkey can be changed in Options â
 - A road stretch with buildings, zoning, transit stops or another road joined to it is never rebuilt: clear a little
   space or draw a wider area when a site is tight.
 - It builds with the game's own highways, or matching Road Builder roads, and adds no road assets of its own.
-- Built for Cities: Skylines II 1.6.
+- Built for Cities: Skylines II 1.7.
 
 ## Works with other mods
 
