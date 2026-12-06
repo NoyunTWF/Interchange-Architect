@@ -506,7 +506,7 @@ namespace InterchangeArchitect.Tool
             taskSnapshot = snapshot;
             taskRequest = request;
             taskSignature = settings?.PlanSignature() ?? "";
-            planTask = Task.Run(() => Planner.Plan(request, cancel.Token), cancel.Token);
+            planTask = Core.Design.PlannerThreads.Run(() => Planner.Plan(request, cancel.Token), cancel.Token);
             State.Stage = ToolStage.Planning;
             Touch();
             Log(Invariant($"planning an area of {State.AreaSquareMetres / 10000f:0.0} ha with {boundary.Length} corners; snapshot {captureMilliseconds:0} ms, {snapshot.RoadEdges} road edges, {snapshot.Ends.Length} open ends, {snapshot.Obstacles.Length} obstacles, ground {snapshot.Terrain.Columns}x{snapshot.Terrain.Rows} at {snapshot.Terrain.Cell:0.#} m, {(snapshot.LeftHandTraffic ? "left" : "right")}-hand traffic, {request.Priority}, size {request.Size:0.00}, ground shaping {(request.ShapeGround ? "on" : "off")}, fingerprint {snapshot.Fingerprint}"));

@@ -16,8 +16,11 @@
     <Configurations>Debug;Release;Dev</Configurations>
   </PropertyGroup>
   <!-- The owner's local test runner: its own build configuration, so it can never reach bin\Release. Its folder isn't in the public repo. -->
+  <!-- Built optimized, as Release is, so a test run's timings are the players' (the JIT optimizer off, the planner ran about
+       three and a half times slower, 6 December 2026). -->
   <PropertyGroup Condition="'$(Configuration)' == 'Dev'">
     <DefineConstants>$(DefineConstants);IA_DEV</DefineConstants>
+    <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup Condition="'$(Configuration)' != 'Dev'">
     <Compile Remove="Dev\**" />

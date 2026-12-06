@@ -7,6 +7,10 @@
     <Nullable>disable</Nullable>
     <RootNamespace>InterchangeArchitect.Core</RootNamespace>
   </PropertyGroup>
+  <!-- The local test runner's build (InterchangeArchitect.csproj's Dev) runs the planner optimized, as Release does. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Dev'">
+    <Optimize>true</Optimize>
+  </PropertyGroup>
   <ItemGroup>
     <!-- The planner's inner steps stay internal; the off-game tests check them directly. -->
     <InternalsVisibleTo Include="InterchangeArchitect.Tests" />

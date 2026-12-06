@@ -177,12 +177,16 @@ namespace InterchangeArchitect.Core.Design
             return roads <= 8 && lanes >= 30 && highways >= 6 ? roads : 0;
         }
 
+        /// <summary>Each ramp's sorted candidate list, made once and read by every design laid out on this site (Layout.Place).</summary>
+        internal readonly System.Collections.Concurrent.ConcurrentDictionary<Layout.CandidateKey, Layout.Candidate[]> Candidates =
+            new System.Collections.Concurrent.ConcurrentDictionary<Layout.CandidateKey, Layout.Candidate[]>();
+
         // Spend the shared allowance in index order so scheduling cannot change the last candidate reached.
         internal void ForCandidates(int count, CancellationToken cancel, Action<int> evaluate)
         {
             if (Request.LargeSearch == null)
             {
-                Parallel.For(0, count, new ParallelOptions { CancellationToken = cancel }, evaluate);
+                Parallel.For(0, count, new ParallelOptions { CancellationToken = cancel, TaskScheduler = PlannerThreads.Scheduler }, evaluate);
                 return;
             }
             for (int index = 0; index < count; index++)

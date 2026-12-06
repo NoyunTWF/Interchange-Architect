@@ -209,7 +209,7 @@ namespace InterchangeArchitect.Tool
             roomCancel = cancel;
             roomVersion = requestedVersion;
             var steps = State.Picking ? PickSteps : Room.Steps;
-            roomTask = Task.Run(() => Room.Advise(request, plan, cancel.Token, steps), cancel.Token);
+            roomTask = Core.Design.PlannerThreads.Run(() => Room.Advise(request, plan, cancel.Token, steps), cancel.Token);
         }
 
         private void AdoptRoom()

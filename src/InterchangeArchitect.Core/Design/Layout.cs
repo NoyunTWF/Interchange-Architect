@@ -654,7 +654,7 @@ namespace InterchangeArchitect.Core.Design
 
         // ── ramps ──
 
-        private struct Pose
+        internal struct Pose
         {
             /// <summary>Where the ramp's middle (its CSC) starts or ends, and its heading there.</summary>
             public float2 Point;
@@ -911,7 +911,7 @@ namespace InterchangeArchitect.Core.Design
             return poses;
         }
 
-        private struct Candidate
+        internal struct Candidate
         {
             public float Cost;
             public int Start, End;
@@ -920,34 +920,12 @@ namespace InterchangeArchitect.Core.Design
             public Path Curve;
         }
 
-        /// <summary>Places a ramp; false (with <see cref="Failure"/> set) when no candidate passes.</summary>
-        public Strand Place(RampSpec spec)
+        /// <summary>
+        /// Every curve kind and radius between every start and end, cheapest first. Reads only what <see cref="CandidateKey"/>
+        /// holds, so equal keys make equal lists, in the same order.
+        /// </summary>
+        private static Candidate[] MakeCandidates(RampSpec spec, bool loop, float[] radii, List<Pose> starts, List<Pose> ends)
         {
-            var placed = Place(spec, spec.Radius);
-            if (placed != null || !WiderApproaches || spec.MinimumRadius <= 0f || spec.Radius >= 1.5f * spec.MinimumRadius) return placed;
-            // A wider arc can carry a shared approach past the neighbouring carriageway before it merges.
-            Failure = null;
-            return Place(spec, 1.5f * spec.MinimumRadius);
-        }
-
-        private Strand Place(RampSpec spec, float radius)
-        {
-            int lanes = math.max(1, spec.Lanes);
-            float halfWidth = (spec.Width > 0f ? spec.Width : Standards.OneWayWidth(lanes)) * 0.5f;
-            bool loop = spec.Form == RampForm.Loop;
-            var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
-            var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
-            // The curve search compares every start/end pose pair, including the pairs that yield no viable curve.
-            Site.Request.LargeSearch?.Spend(1L + (long)starts.Count * ends.Count / LargeSiteSearch.BlockSize);
-            if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
-            float minimum = float.IsNaN(spec.LeastRadius) ? Standards.MinimumRadius(spec.Role) : spec.LeastRadius;
-            // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit); an explicit
-            // LeastRadius on the spec is already that floor, so never scale below it.
-            float tightRadius = float.IsNaN(spec.LeastRadius) ? minimum * 0.8f : minimum;
-            var radii = Site.Tight ? new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f), tightRadius }
-                : new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f) };
-            if (spec.MinimumRadius > 0f)
-                for (int r = 0; r < radii.Length; r++) radii[r] = math.max(spec.MinimumRadius, radii[r]);
             var candidates = new List<Candidate>();
             for (int s = 0; s < starts.Count; s++)
                 for (int e = 0; e < ends.Count; e++)
@@ -993,9 +971,92 @@ namespace InterchangeArchitect.Core.Design
                             candidates.Add(new Candidate { Cost = cost, Start = s, End = e, Radius = radii[r], Kind = kind });
                         }
                 }
-            if (candidates.Count == 0) { Failure = spec.Name + ": no curve fits between its ends"; return null; }
             candidates.Sort((x, y) => x.Cost != y.Cost ? x.Cost.CompareTo(y.Cost) : x.Start != y.Start ? x.Start.CompareTo(y.Start)
                 : x.End != y.End ? x.End.CompareTo(y.End) : x.Kind != y.Kind ? x.Kind.CompareTo(y.Kind) : x.Radius.CompareTo(y.Radius));
+            return candidates.ToArray();
+        }
+
+        /// <summary>
+        /// What a candidate list is made from, compared bit for bit: the ramp's form, first radius, extra turn and longest length,
+        /// the radii tried, and each start's and end's point, heading and lead length.
+        /// </summary>
+        internal sealed class CandidateKey : IEquatable<CandidateKey>
+        {
+            private readonly int[] bits;
+            private readonly int hash;
+
+            private CandidateKey(List<float> values)
+            {
+                bits = new int[values.Count];
+                int h = 17;
+                for (int i = 0; i < bits.Length; i++) { bits[i] = math.asint(values[i]); h = unchecked(h * 31 + bits[i]); }
+                hash = h;
+            }
+
+            internal static CandidateKey For(RampSpec spec, bool loop, float[] radii, List<Pose> starts, List<Pose> ends)
+            {
+                var values = new List<float>(8 + radii.Length + 4 * (starts.Count + ends.Count))
+                {
+                    (float)spec.Form, spec.FirstRadius, spec.ExtraTurn, spec.MostLength, loop ? 1f : 0f, radii.Length, starts.Count, ends.Count,
+                };
+                values.AddRange(radii);
+                foreach (var poses in new[] { starts, ends })
+                    foreach (var pose in poses) { values.Add(pose.Point.x); values.Add(pose.Point.y); values.Add(pose.Angle); values.Add(pose.LeadPath.Length); }
+                return new CandidateKey(values);
+            }
+
+            public bool Equals(CandidateKey other)
+            {
+                if (other == null || other.hash != hash || other.bits.Length != bits.Length) return false;
+                for (int i = 0; i < bits.Length; i++) if (other.bits[i] != bits[i]) return false;
+                return true;
+            }
+
+            public override bool Equals(object obj) => Equals(obj as CandidateKey);
+
+            public override int GetHashCode() => hash;
+        }
+
+        /// <summary>Places a ramp; false (with <see cref="Failure"/> set) when no candidate passes.</summary>
+        public Strand Place(RampSpec spec)
+        {
+            var placed = Place(spec, spec.Radius);
+            if (placed != null || !WiderApproaches || spec.MinimumRadius <= 0f || spec.Radius >= 1.5f * spec.MinimumRadius) return placed;
+            // A wider arc can carry a shared approach past the neighbouring carriageway before it merges.
+            Failure = null;
+            return Place(spec, 1.5f * spec.MinimumRadius);
+        }
+
+        private Strand Place(RampSpec spec, float radius)
+        {
+            int lanes = math.max(1, spec.Lanes);
+            float halfWidth = (spec.Width > 0f ? spec.Width : Standards.OneWayWidth(lanes)) * 0.5f;
+            bool loop = spec.Form == RampForm.Loop;
+            var starts = Poses(spec.Start, true, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
+            var ends = Poses(spec.End, false, halfWidth, loop, spec.Radius, spec.MinimumRadius == 0f);
+            // The curve search compares every start/end pose pair, including the pairs that yield no viable curve.
+            Site.Request.LargeSearch?.Spend(1L + (long)starts.Count * ends.Count / LargeSiteSearch.BlockSize);
+            if (starts.Count == 0 || ends.Count == 0) { Failure = spec.Name + ": no room to leave or join"; return null; }
+            float minimum = float.IsNaN(spec.LeastRadius) ? Standards.MinimumRadius(spec.Role) : spec.LeastRadius;
+            // A tight site may also take the tightest curve the rules allow (with a margin for the cubic's fit); an explicit
+            // LeastRadius on the spec is already that floor, so never scale below it.
+            float tightRadius = float.IsNaN(spec.LeastRadius) ? minimum * 0.8f : minimum;
+            var radii = Site.Tight ? new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f), tightRadius }
+                : new[] { radius, radius * 1.35f, math.max(minimum, radius * 0.8f) };
+            if (spec.MinimumRadius > 0f)
+                for (int r = 0; r < radii.Length; r++) radii[r] = math.max(spec.MinimumRadius, radii[r]);
+            // The same ramp between the same starts and ends always makes the same sorted list, and the designs laid out on
+            // one site share most of their ramps: on player site 06:24:36 (6 December 2026) 91% of the lists were repeats,
+            // and making and sorting them was three quarters of the time spent placing ramps. So each list is made once per
+            // site and read by every design after it. A list of curves of their own (ContinuousTurn) is made each time.
+            var key = spec.ContinuousTurn ? null : CandidateKey.For(spec, loop, radii, starts, ends);
+            Candidate[] candidates;
+            if (key == null || !Site.Candidates.TryGetValue(key, out candidates))
+            {
+                candidates = MakeCandidates(spec, loop, radii, starts, ends);
+                if (key != null) candidates = Site.Candidates.GetOrAdd(key, candidates);
+            }
+            if (candidates.Length == 0) { Failure = spec.Name + ": no curve fits between its ends"; return null; }
 
             // The cheapest few that pass, then the one with the fewest crossings (each crossing is a bridge).
             Strand best = null;
@@ -1011,7 +1072,7 @@ namespace InterchangeArchitect.Core.Design
             // When crossing avoidance is weighted strongly (CrossingCost >= 500, e.g. outer ramps around loops or windmill
             // blades), keep scanning past crossing candidates until a zero-crossing path is found.
             bool seekClean = spec.CrossingCost >= 500f;
-            for (int c = 0; c < candidates.Count && checkedCount < 250 && (seekClean ? clean == 0 && (passed < spec.Candidates || checkedCount < 90) : passed < spec.Candidates); c++)
+            for (int c = 0; c < candidates.Length && checkedCount < 250 && (seekClean ? clean == 0 && (passed < spec.Candidates || checkedCount < 90) : passed < spec.Candidates); c++)
             {
                 var candidate = candidates[c];
                 if (candidate.Cost > bestCost) break;
