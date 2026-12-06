@@ -112,35 +112,42 @@ namespace InterchangeArchitect.Core.Design
             }
             // A pick this kind of site can't take is settled on the first try: the tight and rebuilt tries needn't search again.
             if (picking && Picker.Settled(request)) { Picker.Fail(site, request, plan, ends, null, new List<string>()); return; }
-            var results = Evaluate(site, cancel);
+            // The planner's last resort (Planner.LeavingOutMore) asks again only for three or four turns left out: every design
+            // serving more, and the network, already failed on these same tries.
+            bool more = request.LeaveOutMore && site.Kind == SiteKind.System4 && site.Tight && !picking;
+            var results = more ? new List<Result>() : Evaluate(site, cancel);
             plan.DesignsTried = results.Count;
             var solved = new List<Result>();
             foreach (var result in results) if (result.Failure == null) solved.Add(result);
             solved.Sort(Compare);
             plan.DesignsPassed = solved.Count;
             // The design picker: what fits here, then only the picked family's or recipe's designs from here on.
-            Picker.Record(site, request, plan, results, solved, cancel);
+            if (!more) Picker.Record(site, request, plan, results, solved, cancel);
             if (picking) solved = Picker.Picked(request, solved);
             var refused = new List<string>();
             var best = Choose(site, request, plan, solved, refused, cancel);
             // Nothing serves every turn within the rules: on the tight try, the designs again, each allowed to leave out a turn
             // (then two) whose ramp can't fit.
-            for (int leaveOut = 1; leaveOut <= 2 && best == null && site.Tight && !picking && (site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4); leaveOut++)
+            void LeaveOut(int fewest, int most)
             {
-                site.MayLeaveOut = leaveOut;
-                site.FourLegs = null;
-                // The shapes real ones have (opposite left turns alike: stack, turbine, cloverleaf and their halves): a tenth of the designs.
-                var partial = Evaluate(site, cancel, site.Kind == SiteKind.System4 ? Network.Symmetric : (Predicate<Design>)null);
-                plan.DesignsTried += partial.Count;
-                var partialSolved = new List<Result>();
-                foreach (var result in partial) if (result.Failure == null && result.LeftOut.Count > 0) partialSolved.Add(result);
-                partialSolved.Sort(Compare);
-                best = Choose(site, request, plan, partialSolved, refused, cancel);
-                if (best != null) { solved = partialSolved; plan.DesignsPassed += partialSolved.Count; }
-                else if (partialSolved.Count == 0) results = partial;
+                for (int leaveOut = fewest; leaveOut <= most && best == null && site.Tight && !picking && (site.Kind == SiteKind.System3 || site.Kind == SiteKind.System4); leaveOut++)
+                {
+                    site.MayLeaveOut = leaveOut;
+                    site.FourLegs = null;
+                    // The shapes real ones have (opposite left turns alike: stack, turbine, cloverleaf and their halves): a tenth of the designs.
+                    var partial = Evaluate(site, cancel, site.Kind == SiteKind.System4 ? Network.Symmetric : (Predicate<Design>)null);
+                    plan.DesignsTried += partial.Count;
+                    var partialSolved = new List<Result>();
+                    foreach (var result in partial) if (result.Failure == null && result.LeftOut.Count > 0) partialSolved.Add(result);
+                    partialSolved.Sort(Compare);
+                    best = Choose(site, request, plan, partialSolved, refused, cancel);
+                    if (best != null) { solved = partialSolved; plan.DesignsPassed += partialSolved.Count; }
+                    else if (partialSolved.Count == 0) results = partial;
+                }
             }
+            if (!more) LeaveOut(1, 2);
 
-            if (best == null && site.Tight && !picking)
+            if (best == null && site.Tight && !picking && !more)
             {
                 // None of the one-interchange designs fits all the legs at once, even on the tight try: the network's builder
                 // tries smaller cores with the other legs joined by ramps of their own before anything is given up.
@@ -176,6 +183,7 @@ namespace InterchangeArchitect.Core.Design
                     return;
                 }
             }
+            if (more) LeaveOut(3, 4);
             if (best == null && picking) { Picker.Fail(site, request, plan, ends, Short(site), refused); return; }
             if (best == null)
             {

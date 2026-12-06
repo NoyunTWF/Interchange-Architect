@@ -84,7 +84,19 @@ namespace InterchangeArchitect.Core.Design
             return cut;
         }
 
-        private static float CutOf(Layout layout, Strand strand, int nodeId)
+        /// <summary>
+        /// A road's prefab at a station, as Pieces builds it: a street, path, track or ring with a prefab of its own keeps its
+        /// start's prefab to half way and its end's beyond (a city road meeting a highway straight across is one street of both).
+        /// </summary>
+        internal static string PrefabAt(Strand strand, float station) =>
+            (strand.Role == Role.Crossroad || strand.Role == Role.Street || strand.Role == Role.Path || strand.Role == Role.Track || (strand.Role == Role.Ring && strand.Prefab != ""))
+            && strand.EndPrefab != "" && station >= strand.Path.Length * 0.5f ? strand.EndPrefab : strand.Prefab;
+
+        /// <summary>
+        /// The same cut, worked out now and not kept: for checks made while the node's roads are still being placed. Given
+        /// <paramref name="toward"/>, only the side of a road through the node that heads that way (the piece the rule measures).
+        /// </summary>
+        internal static float CutOf(Layout layout, Strand strand, int nodeId, float2 toward = default)
         {
             var node = layout.Nodes[nodeId];
             var roads = new List<(float2, float, float, int)>();
@@ -96,7 +108,7 @@ namespace InterchangeArchitect.Core.Design
                 {
                     if (other.Id == strand.Id) own.Add(roads.Count);
                     float2 direction = Plan.Direction(other.Path.AngleAt(math.clamp(station, 0f, other.Path.Length))) * sign;
-                    roads.Add((direction, other.HalfWidth + 0.5f, NodeOffset(other.Role, other.Class, other.Width, other.Prefab), other.Id));
+                    roads.Add((direction, other.HalfWidth + 0.5f, NodeOffset(other.Role, other.Class, other.Width, PrefabAt(other, station)), other.Id));
                     street |= other.Role == Role.Crossroad || other.Role == Role.Street || other.Role == Role.Path || other.Role == Role.Track || other.Class != LegClass.Highway;
                 }
                 if (other.StartNode == nodeId) Add(0f, 1f);
@@ -109,7 +121,8 @@ namespace InterchangeArchitect.Core.Design
             bool junction = (node.Kind == NodeKind.Terminal || node.Kind == NodeKind.Junction) && street && roads.Count >= 3;
             // A road through the node is cut on both sides: the larger serves for either.
             float cut = 0f;
-            foreach (int self in own) cut = math.max(cut, Cut(self, roads, junction, out _));
+            foreach (int self in own)
+                if (math.all(toward == float2.zero) || math.dot(roads[self].Item1, toward) > 0f) cut = math.max(cut, Cut(self, roads, junction, out _));
             return cut;
         }
 

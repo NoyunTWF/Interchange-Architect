@@ -1183,8 +1183,8 @@ namespace InterchangeArchitect.Core.Design
             bool isLoop = spec.Role == Role.Loop;
             if (spec.Start.Kind == AnchorKind.Exit && !Spacing(spec.Start.Host, start.Station, true, isLoop, start.Lead)) return "too close to another ramp";
             if (spec.End.Kind == AnchorKind.Entry && !Spacing(spec.End.Host, end.Station, false, isLoop, end.Lead)) return "too close to another ramp";
-            if (spec.Start.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.Start.Host, start)) return "too close to another junction";
-            if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end)) return "too close to another junction";
+            if (spec.Start.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.Start.Host, start, halfWidth, true)) return "too close to another junction";
+            if (spec.End.Kind == AnchorKind.Terminal && !TerminalSpacing(spec.End.Host, end, halfWidth, false)) return "too close to another junction";
             // Room to climb from each end: past its lead (no piece ends there) and a piece, then the climb itself.
             float piece = Standards.MinimumPiece(2f * halfWidth) + Step;
             string why = Clear(path, halfWidth, spec.Start.Node, spec.Start.Host, start.Lead, spec.End.Node, spec.End.Host, end.Lead, out crossings,
@@ -1340,7 +1340,7 @@ namespace InterchangeArchitect.Core.Design
             return false;
         }
 
-        private bool TerminalSpacing(int host, Pose pose)
+        private bool TerminalSpacing(int host, Pose pose, float halfWidth, bool leaving)
         {
             float station = pose.Station;
             // Nothing joins the host beside a slip road's lead: the host would break there, and the lead would lie over a piece
@@ -1365,6 +1365,40 @@ namespace InterchangeArchitect.Core.Design
                 if (math.abs(other - station) < gap) return false;
                 if (pose.SlipTo > pose.SlipFrom && other > pose.SlipFrom - piece && other < pose.SlipTo + piece) return false;
                 if (SlipZone(node, out float from, out float to) && station > from - piece && station < to + piece) return false;
+            }
+            return !streetTier || HighwayStreetRoom(Strands[host], pose, halfWidth, leaving);
+        }
+
+        /// <summary>
+        /// A street interchange's street that keeps a highway's prefab at either end (highways read as city roads,
+        /// Planner.AsStreets): the game cuts it back at each junction by the highway's node offset and the corner (GameShapes),
+        /// far more than a city road's, so the fixed junction spacing above can fall short: on a two-way highway cross with its
+        /// ends 225 m from the middle (6 December 2026) the city-road flyover left 47-50 m between two slip roads' junctions where
+        /// the rule needed 81 m, and failed. Room here for this junction's cut and the cut at each neighbouring junction and at
+        /// the street's own ends (an open end, a divided street's parting node, a stem's frontage road) on the pieces between.
+        /// </summary>
+        private bool HighwayStreetRoom(Strand host, Pose pose, float halfWidth, bool leaving)
+        {
+            if (GameShapes.NodeOffset(host.Role, host.Class, host.Width, host.Prefab) <= 0f && GameShapes.NodeOffset(host.Role, host.Class, host.Width, host.EndPrefab) <= 0f)
+                return true;
+            float station = pose.Station;
+            float offset = GameShapes.NodeOffset(host.Role, host.Class, host.Width, GameShapes.PrefabAt(host, station));
+            float2 along = Plan.Direction(host.Path.AngleAt(station));
+            float2 away = leaving ? Plan.Direction(pose.LeadPath.StartAngle) : -Plan.Direction(pose.LeadPath.EndAngle);
+            // As GameShapes.CutOf reads a node: the host through it both ways, and the slip road this junction adds.
+            var roads = new List<(float2, float, float, int)>
+            {
+                (along, host.HalfWidth + 0.5f, offset, host.Id), (-along, host.HalfWidth + 0.5f, offset, host.Id), (away, halfWidth + 0.5f, 0f, -1),
+            };
+            // Each piece is cut at its two ends on the sides facing each other: towards the far end (0) or back to the start (1).
+            float ahead = GameShapes.Cut(0, roads, true, out _), behind = GameShapes.Cut(1, roads, true, out _);
+            if (station < behind + GameShapes.CutOf(this, host, host.StartNode, Plan.Direction(host.Path.StartAngle)) + 0.2f) return false;
+            if (host.Path.Length - station < ahead + GameShapes.CutOf(this, host, host.EndNode, -Plan.Direction(host.Path.EndAngle)) + 0.2f) return false;
+            foreach (var (other, node, _) in host.Attachments)
+            {
+                bool further = other > station;
+                float2 towardThis = Plan.Direction(host.Path.AngleAt(other)) * (further ? -1f : 1f);
+                if (math.abs(other - station) < (further ? ahead : behind) + GameShapes.CutOf(this, host, node, towardThis) + 0.2f) return false;
             }
             return true;
         }
