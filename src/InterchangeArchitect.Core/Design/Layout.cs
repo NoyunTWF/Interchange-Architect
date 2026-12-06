@@ -1370,17 +1370,19 @@ namespace InterchangeArchitect.Core.Design
         }
 
         /// <summary>
-        /// A street interchange's street that keeps a highway's prefab (highways read as city roads, Planner.AsStreets): the game
-        /// cuts it back at each junction by the highway's node offset and the corner (GameShapes), far more than a city road's, so
-        /// the fixed junction spacing above can fall short: on a two-way highway cross with its ends 225 m from the middle (6
-        /// December 2026) the city-road flyover left 47-50 m between two slip roads' junctions where the rule needed 81 m, and
-        /// failed. Room here for this junction's cut and each neighbour's (and the open end's offset) on the pieces between them.
+        /// A street interchange's street that keeps a highway's prefab at either end (highways read as city roads,
+        /// Planner.AsStreets): the game cuts it back at each junction by the highway's node offset and the corner (GameShapes),
+        /// far more than a city road's, so the fixed junction spacing above can fall short: on a two-way highway cross with its
+        /// ends 225 m from the middle (6 December 2026) the city-road flyover left 47-50 m between two slip roads' junctions where
+        /// the rule needed 81 m, and failed. Room here for this junction's cut and the cut at each neighbouring junction and at
+        /// the street's own ends (an open end, a divided street's parting node, a stem's frontage road) on the pieces between.
         /// </summary>
         private bool HighwayStreetRoom(Strand host, Pose pose, float halfWidth, bool leaving)
         {
-            float offset = GameShapes.NodeOffset(host.Role, host.Class, host.Width, host.Prefab);
-            if (offset <= 0f) return true;
+            if (GameShapes.NodeOffset(host.Role, host.Class, host.Width, host.Prefab) <= 0f && GameShapes.NodeOffset(host.Role, host.Class, host.Width, host.EndPrefab) <= 0f)
+                return true;
             float station = pose.Station;
+            float offset = GameShapes.NodeOffset(host.Role, host.Class, host.Width, GameShapes.PrefabAt(host, station));
             float2 along = Plan.Direction(host.Path.AngleAt(station));
             float2 away = leaving ? Plan.Direction(pose.LeadPath.StartAngle) : -Plan.Direction(pose.LeadPath.EndAngle);
             // As GameShapes.CutOf reads a node: the host through it both ways, and the slip road this junction adds.
@@ -1390,8 +1392,8 @@ namespace InterchangeArchitect.Core.Design
             };
             // Each piece is cut at its two ends on the sides facing each other: towards the far end (0) or back to the start (1).
             float ahead = GameShapes.Cut(0, roads, true, out _), behind = GameShapes.Cut(1, roads, true, out _);
-            if (Nodes[host.StartNode].Kind == NodeKind.OpenEnd && station < offset + behind + 0.2f) return false;
-            if (Nodes[host.EndNode].Kind == NodeKind.OpenEnd && host.Path.Length - station < offset + ahead + 0.2f) return false;
+            if (station < behind + GameShapes.CutOf(this, host, host.StartNode, Plan.Direction(host.Path.StartAngle)) + 0.2f) return false;
+            if (host.Path.Length - station < ahead + GameShapes.CutOf(this, host, host.EndNode, -Plan.Direction(host.Path.EndAngle)) + 0.2f) return false;
             foreach (var (other, node, _) in host.Attachments)
             {
                 bool further = other > station;

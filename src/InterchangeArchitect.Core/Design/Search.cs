@@ -122,7 +122,7 @@ namespace InterchangeArchitect.Core.Design
             solved.Sort(Compare);
             plan.DesignsPassed = solved.Count;
             // The design picker: what fits here, then only the picked family's or recipe's designs from here on.
-            Picker.Record(site, request, plan, results, solved, cancel);
+            if (!more) Picker.Record(site, request, plan, results, solved, cancel);
             if (picking) solved = Picker.Picked(request, solved);
             var refused = new List<string>();
             var best = Choose(site, request, plan, solved, refused, cancel);

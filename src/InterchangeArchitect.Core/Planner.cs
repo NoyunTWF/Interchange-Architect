@@ -529,24 +529,13 @@ namespace InterchangeArchitect.Core
             var clock = Stopwatch.StartNew();
             var tight = request.At(0f, true);
             tight.LeaveOutMore = true;
-            tight.Survey = null;
             var more = Tight(PlanAt(tight, cancel), request.Size);
-            // The rebuilt try is a copy of the first, so the two record into one survey for the picker.
             var back = tight.Back();
             if (back != null) more = Keep(more, Tight(PlanAt(back, cancel), request.Size));
             if (!more.Buildable) return plan;
-            Design.Picker.Finish(tight, more);
-            // The picker keeps the full search's reasons: this pass looked only at the symmetric shapes with turns left out, so
-            // it marks just the families it found fitting (the rest would read as designs the planner doesn't have).
-            var fits = new List<DesignFit>(plan.Fits);
-            foreach (var fit in more.Fits)
-            {
-                if (!fit.Fits) continue;
-                int at = fits.FindIndex(each => each.Name == fit.Name);
-                if (at < 0) fits.Add(fit); else fits[at] = fit;
-            }
-            more.Fits.Clear();
-            more.Fits.AddRange(fits);
+            // This pass records nothing for the design picker (Search): its partial designs are no family's. The picker shows the
+            // full search's list, with each family's own reason it doesn't fit.
+            more.Fits.AddRange(plan.Fits);
             more.Milliseconds = plan.Milliseconds + clock.Elapsed.TotalMilliseconds;
             return more;
         }
