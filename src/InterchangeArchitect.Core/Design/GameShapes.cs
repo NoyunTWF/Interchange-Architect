@@ -84,7 +84,11 @@ namespace InterchangeArchitect.Core.Design
             return cut;
         }
 
-        private static float CutOf(Layout layout, Strand strand, int nodeId)
+        /// <summary>
+        /// The same cut, worked out now and not kept: for checks made while the node's roads are still being placed. Given
+        /// <paramref name="toward"/>, only the side of a road through the node that heads that way (the piece the rule measures).
+        /// </summary>
+        internal static float CutOf(Layout layout, Strand strand, int nodeId, float2 toward = default)
         {
             var node = layout.Nodes[nodeId];
             var roads = new List<(float2, float, float, int)>();
@@ -109,7 +113,8 @@ namespace InterchangeArchitect.Core.Design
             bool junction = (node.Kind == NodeKind.Terminal || node.Kind == NodeKind.Junction) && street && roads.Count >= 3;
             // A road through the node is cut on both sides: the larger serves for either.
             float cut = 0f;
-            foreach (int self in own) cut = math.max(cut, Cut(self, roads, junction, out _));
+            foreach (int self in own)
+                if (math.all(toward == float2.zero) || math.dot(roads[self].Item1, toward) > 0f) cut = math.max(cut, Cut(self, roads, junction, out _));
             return cut;
         }
 

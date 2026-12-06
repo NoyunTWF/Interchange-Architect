@@ -143,6 +143,9 @@ namespace InterchangeArchitect.Core
         /// <summary>Each road that can start further back starts there (<see cref="OpenEnd.Back"/>): its last stretch is rebuilt.</summary>
         internal bool Rebuilt;
 
+        /// <summary>The last resort on four highways meeting (Planner.LeavingOutMore): only designs leaving out three or four turns.</summary>
+        internal bool LeaveOutMore;
+
         /// <summary>Plans without the smooth pass (Smooth), for comparing before and after.</summary>
         internal bool Rough;
 
@@ -505,9 +508,47 @@ namespace InterchangeArchitect.Core
                     System.Array.Exists(request.Ends, end => end != null && !Site.Invisible(end) && Modes.IsStreet(Modes.Of(end))))
                     plan = Keep(plan, PlanSite(request.WithTwoWayArterials(), cancel), Site.WideRoadCount(request) > 6);
                 if (!plan.Buildable) plan = AsStreets(request, plan, cancel);
+                if (!plan.Buildable) plan = LeavingOutMore(request, plan, cancel);
                 return plan;
             }
             return PlanLarge(request, new LargeSiteSearch(cancel));
+        }
+
+        /// <summary>
+        /// Four highways meeting where no design serves every turn and no city-road design fits either (AsStreets): the tight tries
+        /// once more, each allowed to leave out three or four turns (only those: Search), so the through roads and the turns that
+        /// fit are built rather than nothing. The plan names the turns it leaves out.
+        /// </summary>
+        private static InterchangePlan LeavingOutMore(PlanRequest request, InterchangePlan plan, CancellationToken cancel)
+        {
+            if (request?.Ends == null || request.Ends.Length == 0 || Design.Picker.Picking(request) || System.Array.Exists(request.Ends, end => end?.AtJunction == true))
+                return plan;
+            var site = new Site(request, considerArterials: true);
+            site.ReadLegs();
+            if (site.Kind != SiteKind.System4) return plan;
+            var clock = Stopwatch.StartNew();
+            var tight = request.At(0f, true);
+            tight.LeaveOutMore = true;
+            tight.Survey = null;
+            var more = Tight(PlanAt(tight, cancel), request.Size);
+            // The rebuilt try is a copy of the first, so the two record into one survey for the picker.
+            var back = tight.Back();
+            if (back != null) more = Keep(more, Tight(PlanAt(back, cancel), request.Size));
+            if (!more.Buildable) return plan;
+            Design.Picker.Finish(tight, more);
+            // The picker keeps the full search's reasons: this pass looked only at the symmetric shapes with turns left out, so
+            // it marks just the families it found fitting (the rest would read as designs the planner doesn't have).
+            var fits = new List<DesignFit>(plan.Fits);
+            foreach (var fit in more.Fits)
+            {
+                if (!fit.Fits) continue;
+                int at = fits.FindIndex(each => each.Name == fit.Name);
+                if (at < 0) fits.Add(fit); else fits[at] = fit;
+            }
+            more.Fits.Clear();
+            more.Fits.AddRange(fits);
+            more.Milliseconds = plan.Milliseconds + clock.Elapsed.TotalMilliseconds;
+            return more;
         }
 
         /// <summary>Said first on a plan made with the highways read as city roads.</summary>

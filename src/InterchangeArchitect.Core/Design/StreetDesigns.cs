@@ -201,6 +201,7 @@ namespace InterchangeArchitect.Core.Design
             var main = Street(layout, mainPath, layout.EndNode(a.In), layout.EndNode(b.Out), a, b, 0);
             main.Tier = mainOver ? 2 : 1;
             main.Dips = dips;
+            var junctions = JunctionRoom(main);
             float2 centre = mainPath.PointAt(mainAt);
             var specs = new List<RampSpec>();
             Strand cross = null;
@@ -264,7 +265,7 @@ namespace InterchangeArchitect.Core.Design
                     float steepestGrade = Standards.SteepestGrade - 0.01f;
                     float gentle = span + halfRise / grade + 8f;
                     float steepest = span + halfRise / steepestGrade + 6f;
-                    float minRoom = Layout.TerminalEndGap + Layout.StreetJunctionGap + 2f + OffChoice;
+                    float minRoom = junctions.End + junctions.Least + OffChoice;
                     float avail = math.min(mainAt, mainPath.Length - mainAt) - minRoom;
                     if (avail < gentle)
                     {
@@ -405,7 +406,7 @@ namespace InterchangeArchitect.Core.Design
             // The slip roads on first, each nearest the crossing; then each slip road off, a junction's room further out from the
             // one on beside it on the same side of the crossing (on the street's other side, so the two are never one crossroads
             // that slip road traffic could drive straight across).
-            float gap = Layout.StreetJunctionGap + 2f;
+            float gap = junctions.Least, window = Window + (junctions.Most - junctions.Least);
             var onAt = new Dictionary<bool, float>();
             foreach (bool onFirst in new[] { true, false })
                 foreach (var spec in specs)
@@ -417,8 +418,8 @@ namespace InterchangeArchitect.Core.Design
                         bool after = spec.Start.From > mainAt;
                         if (onAt.TryGetValue(after, out float placed))
                         {
-                            if (after) { spec.Start.From = math.max(spec.Start.From, placed + gap); spec.Start.To = spec.Start.From + Window; }
-                            else { spec.Start.To = math.min(spec.Start.To, placed - gap); spec.Start.From = spec.Start.To - Window; }
+                            if (after) { spec.Start.From = math.max(spec.Start.From, placed + gap); spec.Start.To = spec.Start.From + window; }
+                            else { spec.Start.To = math.min(spec.Start.To, placed - gap); spec.Start.From = spec.Start.To - window; }
                             spec.Start.From = math.max(0f, spec.Start.From);
                             spec.Start.To = math.min(main.Path.Length, spec.Start.To);
                         }
@@ -463,17 +464,41 @@ namespace InterchangeArchitect.Core.Design
             // Each side of the crossing has one direction's slip road off and the other's on, on opposite sides of the street.
             // The one on sits nearer the crossing; the one off leaves the approaching traffic further out (Build narrows it to a
             // junction's room past the one on, once that is placed).
-            if (off) near += Layout.StreetJunctionGap + 2f;
-            float far = near + Window;
+            var junctions = JunctionRoom(main);
+            if (off) near += junctions.Least;
+            float far = near + Window + (junctions.Most - junctions.Least);
             bool before = off == (travel > 0);
             float from = before ? at - far : at + near, to = before ? at - near : at + far;
             // The one on leaves the one off its junction's room further out, a few places to choose from, and its room from the
             // street's end (Layout.TerminalSpacing), or the one off finds no place on a short street.
-            float room = off ? Layout.TerminalEndGap : Layout.TerminalEndGap + Layout.StreetJunctionGap + 2f + OffChoice;
+            float room = off ? junctions.End : junctions.End + junctions.Least + OffChoice;
             var anchor = Anchor.Terminal(main.Id, math.max(room, from), math.min(main.Path.Length - room, to), -travel, -1, off ? travel : -travel, SlipDegrees);
             // Its straight off the street runs until the slip road is clear of the street beside it.
             anchor.Lead = (main.HalfWidth + SlipWidth * 0.5f + 3f) / math.sin(math.radians(SlipDegrees));
             return anchor;
+        }
+
+        /// <summary>
+        /// The street a slip road meets: how far apart two of its junctions need to be (least and most, the slip roads meeting it
+        /// at <see cref="SlipDegrees"/>) and how far one sits from an open end. A city road keeps the fixed gaps. A street that
+        /// keeps a highway's prefab (highways read as city roads, Planner.AsStreets) is cut back at a junction by the highway's
+        /// node offset and the corner (GameShapes): on a 4-lane two-way highway 30 m on a slip road's wide side and 51 m on its
+        /// sharp one, so two junctions need 63-105 m between them, not 47.
+        /// </summary>
+        private static (float Least, float Most, float End) JunctionRoom(Strand main)
+        {
+            float offset = GameShapes.NodeOffset(main.Role, main.Class, main.Width, main.Prefab);
+            if (offset <= 0f) return (Layout.StreetJunctionGap + 2f, Layout.StreetJunctionGap + 2f, Layout.TerminalEndGap);
+            float slant = math.radians(SlipDegrees);
+            // As GameShapes.CutOf reads a junction: the street through it both ways, and the slip road at its angle.
+            var roads = new List<(float2, float, float, int)>
+            {
+                (new float2(1f, 0f), main.HalfWidth + 0.5f, offset, main.Id), (new float2(-1f, 0f), main.HalfWidth + 0.5f, offset, main.Id),
+                (new float2(math.cos(slant), math.sin(slant)), SlipWidth * 0.5f + 0.5f, 0f, -1),
+            };
+            float sharp = GameShapes.Cut(0, roads, true, out _), wide = GameShapes.Cut(1, roads, true, out _);
+            // The windows are as wide as either side could need; Layout.HighwayStreetRoom then checks the side each faces.
+            return (2f * wide + 2f, 2f * sharp + 2f, math.max(Layout.TerminalEndGap, offset + wide + 2f));
         }
 
         private static RampSpec Slip(Layout layout, (string Prefab, int Lanes, float Width) kind, string name)
