@@ -24,7 +24,6 @@ namespace InterchangeArchitect.Tool
     public sealed partial class InterchangePreviewSystem : GameSystemBase
     {
         private static readonly Color Outline = new Color(0.75f, 0.9f, 1f, 0.95f);
-        private static readonly Color Fill = new Color(0.45f, 0.7f, 1f, 0.10f);
         private static readonly Color CornerColour = new Color(0.35f, 0.65f, 1f, 1f);
         private static readonly Color HoverColour = new Color(1f, 1f, 1f, 1f);
         private static readonly Color Incoming = new Color(0.3f, 0.9f, 0.4f, 1f);
@@ -203,8 +202,8 @@ namespace InterchangeArchitect.Tool
                 float3 end = snapped.HasValue ? Ground(snapped.Value) : tool.Cursor.Value;
                 Line(buffer, Ground(corners[corners.Count - 1]), end, new Color(Outline.r, Outline.g, Outline.b, 0.6f), width * 0.75f);
             }
-            // A light fill, so the drawn area reads as one shape.
-            if (tool.AreaClosed && corners.Count >= 3) FillArea(buffer, corners, Ground);
+            // No fill inside the outline: drawn over the ground it cost the game 12-15 ms a frame on a player's 40.8 ha site
+            // (06:24:36, 6 December 2026), solid or hatched; the outline and its corners show the area.
             // A picked area is the tool's own: no corners to drag.
             for (int index = 0; index < corners.Count && !tool.State.Picking; index++)
             {
@@ -216,27 +215,6 @@ namespace InterchangeArchitect.Tool
             if (snapped.HasValue)
                 buffer.DrawCircle(HoverColour, new Color(1f, 1f, 1f, 0f), width * 0.6f, OverlayRenderSystem.StyleFlags.Projected,
                     new float2(0f, 1f), Ground(snapped.Value), width * 7f);
-        }
-
-        private static void FillArea(OverlayRenderSystem.Buffer buffer, IReadOnlyList<float2> corners, Func<float2, float3> ground)
-        {
-            // ponytail: a scanline fill of 10 m strips; a mesh would be smoother if the strips show.
-            float low = float.MaxValue, high = float.MinValue;
-            foreach (var corner in corners) { low = math.min(low, corner.y); high = math.max(high, corner.y); }
-            var crossingsAtZ = new List<float>();
-            for (float z = low + 5f; z < high; z += 10f)
-            {
-                crossingsAtZ.Clear();
-                for (int index = 0; index < corners.Count; index++)
-                {
-                    float2 a = corners[index], b = corners[(index + 1) % corners.Count];
-                    if ((a.y <= z) == (b.y <= z)) continue;
-                    crossingsAtZ.Add(a.x + (z - a.y) / (b.y - a.y) * (b.x - a.x));
-                }
-                crossingsAtZ.Sort();
-                for (int index = 0; index + 1 < crossingsAtZ.Count; index += 2)
-                    Line(buffer, ground(new float2(crossingsAtZ[index], z)), ground(new float2(crossingsAtZ[index + 1], z)), Fill, 10f);
-            }
         }
 
         private static void Line(OverlayRenderSystem.Buffer buffer, float3 start, float3 end, Color colour, float width) =>
