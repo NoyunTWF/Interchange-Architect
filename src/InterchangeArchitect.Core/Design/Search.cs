@@ -639,6 +639,8 @@ namespace InterchangeArchitect.Core.Design
                 merged.TryGetValue(cause, out int was);
                 merged[cause] = was + 1;
             }
+            // A line with nothing left once its numbers are taken out would show as " x5": drop it.
+            foreach (string key in new List<string>(merged.Keys)) if (key.Trim().Length == 0) merged.Remove(key);
             if (merged.Count == 0) return "";
             var ranked = new List<KeyValuePair<string, int>>(merged);
             ranked.Sort((a, b) => b.Value.CompareTo(a.Value));
