@@ -65,7 +65,8 @@ namespace InterchangeArchitect.Panel
                 });
                 Trigger<bool>("setShapeGround", value => SavePlanSetting(settings => settings.ShapeGround = value));
                 // The language button: saved like the panel place, and no plan depends on it.
-                Trigger<string>("setLanguage", value => SavePanel(settings => settings.Language = value == "en" ? "en" : "zh"));                AddBinding(new TriggerBinding<double, double>(Group, "setPanelPlace", (x, y) => Safe("setPanelPlace", () => SavePanel(settings =>
+                Trigger<string>("setLanguage", value => SavePanel(settings => settings.Language = value == "en" ? "en" : "zh"));
+                AddBinding(new TriggerBinding<double, double>(Group, "setPanelPlace", (x, y) => Safe("setPanelPlace", () => SavePanel(settings =>
                 {
                     if (double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(y) || double.IsInfinity(y)) return;
                     bool usual = x < 0 || y < 0;
