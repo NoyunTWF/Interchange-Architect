@@ -102,7 +102,10 @@ namespace InterchangeArchitect.Core.Design
                 foreach (var (station, start) in new[] { (0f, true), (length, false) })
                 {
                     var node = layout.Nodes[start ? strand.StartNode : strand.EndNode];
-                    if (!Smooth.Merges(layout, strand, start) || !site.Request.Ends[node.End].Highway || !GameRules.SteepMerge(site.Request.Ends[node.End])) continue;
+                    if (!Smooth.Merges(layout, strand, start)) continue;
+                    // A highway's prefab read as a city road (Planner.AsStreets) merges as a highway too (GameRules.SteepMerges).
+                    var end = site.Request.Ends[node.End];
+                    if (!(end.Highway || (end.Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase)) || !GameRules.SteepMerge(end)) continue;
                     // Never longer than the game builds one: with the city's edge unknown (0) the merge-free piece is 205 m, and
                     // holding that much uncut made a 482 m piece the rules refused (his 30 November site's highway link).
                     rooms[station] = math.max(rooms[station], math.min(math.min(GameRules.MergeFreePiece(site.Request.Ends[node.End]), length), GameRules.LongestEdge));
@@ -209,7 +212,7 @@ namespace InterchangeArchitect.Core.Design
                         if (!Smooth.Merges(layout, strand, first) || length < 3f * Smooth.CityPiece) continue;
                         // Up a steep end the first piece must be long instead (the room above).
                         var cityEnd = site.Request.Ends[layout.Nodes[first ? strand.StartNode : strand.EndNode].End];
-                        if (cityEnd.Highway && GameRules.SteepMerge(cityEnd)) continue;
+                        if ((cityEnd.Highway || (cityEnd.Prefab ?? "").StartsWith("Highway", System.StringComparison.OrdinalIgnoreCase)) && GameRules.SteepMerge(cityEnd)) continue;
                         float station = first ? Smooth.CityPiece : length - Smooth.CityPiece;
                         // Only where the road runs straight on there: a cut inside a bend would crowd out the one where it starts.
                         if (math.abs(strand.Path.TurnBetween(first ? 0f : station, first ? station : length)) > math.radians(1f)) continue;

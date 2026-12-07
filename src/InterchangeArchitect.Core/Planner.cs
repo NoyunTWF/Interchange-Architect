@@ -158,6 +158,16 @@ namespace InterchangeArchitect.Core
         internal LargeSiteSearch LargeSearch;
         internal bool KeepArterialsTwoWay;
 
+        /// <summary>The same request with nothing picked: Auto.</summary>
+        internal PlanRequest Unpicked()
+        {
+            var copy = (PlanRequest)MemberwiseClone();
+            copy.Family = "";
+            copy.Recipe = null;
+            copy.RecipeName = "";
+            return copy;
+        }
+
         internal PlanRequest WithTwoWayArterials()
         {
             var copy = (PlanRequest)MemberwiseClone();
@@ -585,9 +595,8 @@ namespace InterchangeArchitect.Core
         /// <summary>
         /// Two highways crossing where no highway design and no city-road design fits (four one-way pairs on 10 ha): one highway
         /// carries on and the other is read as a city road it crosses, a diamond's junctions on that road serving every turn
-        /// (Grammar.BuildService). Each highway is tried as the city road, in the legs' order round the middle; the first that
-        /// joins everything is kept. A design picked in the picker is looked for here too (as AsStreets), since the plan's list
-        /// marks these designs as fitting.
+        /// (Grammar.BuildService). The quieter highway is tried as the city road first; the first that joins everything is kept.
+        /// A design picked in the picker is looked for here too (as AsStreets), since the plan's list marks these designs as fitting.
         /// </summary>
         private static InterchangePlan OneAsStreet(PlanRequest request, InterchangePlan plan, CancellationToken cancel)
         {
@@ -596,7 +605,22 @@ namespace InterchangeArchitect.Core
             var site = new Site(request, considerArterials: true);
             site.ReadLegs();
             if (site.Kind != SiteKind.System4) return plan;
-            for (int first = 0; first < 2; first++)
+            // Fewer lanes, then narrower, then ending nearer the middle: the busier, longer highway carries on whichever way round
+            // the site is drawn.
+            (int, float, float) Quieter(int axis)
+            {
+                int lanes = 0;
+                float width = 0f, reach = float.MaxValue;
+                foreach (var leg in new[] { site.Legs[axis], site.Legs[axis + 2] })
+                {
+                    lanes += leg.In.Lanes + leg.Out.Lanes;
+                    width += leg.In.Width + leg.Out.Width;
+                    reach = math.min(reach, math.distance(leg.Realigned ? leg.OpenMouth : leg.Mouth, site.Centre));
+                }
+                return (lanes, width, reach);
+            }
+            InterchangePlan refusedPick = null;
+            foreach (int first in Quieter(1).CompareTo(Quieter(0)) < 0 ? new[] { 1, 0 } : new[] { 0, 1 })
             {
                 var ends = new HashSet<int>();
                 foreach (var leg in new[] { site.Legs[first], site.Legs[first + 2] })
@@ -607,6 +631,34 @@ namespace InterchangeArchitect.Core
                 // Only a design joining every end with every turn: anything less is the last resort's (LeavingOutMore).
                 var each = PlanSite(service, cancel);
                 if (Shortfall(each) == 0 && !each.AtGrade) return Adopt(plan, each, OneStreetLine);
+                if (refusedPick != null || !Design.Picker.Picking(request)) continue;
+                // A pick for another kind of site is settled on the first try, before the tight tries find what fits here: Auto's
+                // list says what does.
+                if (!each.Fits.Exists(fit => fit.Fits))
+                {
+                    var auto = PlanSite(service.Unpicked(), cancel);
+                    each.Fits.Clear();
+                    each.Fits.AddRange(auto.Fits);
+                }
+                if (each.Fits.Exists(fit => fit.Fits)) refusedPick = each;
+            }
+            // A pick that builds neither way: the city-road designs that fit join the picker's list and the families to try, and a
+            // pick made for this kind of site (a service design picked on two highways crossing) gives its own reason, not that it
+            // is for another kind of site.
+            if (refusedPick != null)
+            {
+                Merge(plan.Fits, refusedPick.Fits);
+                if (plan.Others.Count == 0)
+                    foreach (var fit in Design.Picker.Others(request, plan.Fits))
+                        if (plan.Others.Count < 3) plan.Others.Add(fit.Name);
+                var pick = refusedPick.Fits.Find(fit => request.Recipe != null ? fit.Saved && fit.Name == request.RecipeName : !fit.Saved && fit.Name == request.Family);
+                if (pick != null && pick.Applies)
+                {
+                    plan.PickFailed = refusedPick.PickFailed;
+                    plan.SummaryLine = refusedPick.SummaryLine;
+                    plan.Messages.Clear();
+                    plan.Messages.AddRange(refusedPick.Messages);
+                }
             }
             return plan;
         }
@@ -620,14 +672,20 @@ namespace InterchangeArchitect.Core
             foreach (var alternative in street.Alternatives) alternative.Messages.Insert(0, line);
             // The picker keeps the highway families' own reasons (read as streets they would only say they need highways).
             var fits = new List<DesignFit>(plan.Fits);
-            foreach (var fit in street.Fits)
-            {
-                int at = fits.FindIndex(each => each.Name == fit.Name);
-                if (at < 0) fits.Add(fit); else if (fit.Applies) fits[at] = fit;
-            }
+            Merge(fits, street.Fits);
             street.Fits.Clear();
             street.Fits.AddRange(fits);
             return street;
+        }
+
+        /// <summary>A city-road plan's design list into a highway one's: each family once, the city-road reason where it applies.</summary>
+        private static void Merge(List<DesignFit> into, List<DesignFit> from)
+        {
+            foreach (var fit in from)
+            {
+                int at = into.FindIndex(each => each.Name == fit.Name);
+                if (at < 0) into.Add(fit); else if (fit.Applies) into[at] = fit;
+            }
         }
 
         /// <summary>Streets crossing or meeting that a street design can take, as the ends are or started further back.</summary>

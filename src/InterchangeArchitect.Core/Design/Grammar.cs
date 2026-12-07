@@ -1394,6 +1394,9 @@ namespace InterchangeArchitect.Core.Design
             // A crossroad of one-way pairs (a highway read as a city road: Planner.OneAsStreet) runs two-way along their middle
             // past the junctions, then parts into its halves (as StreetDesigns' divided street); a two-way one runs end to end.
             bool divided = !r0.TwoWay;
+            // A spread design's junctions sit past where a divided crossroad's halves part (SpreadExtra is more than TightTerminal
+            // at every Size, and the parting is at most TightTerminal past a tight design's junctions).
+            if (divided && design.Spread) { layout.Failure = "main line: no room for spread junctions before the divided crossroad parts"; return false; }
             var crossPath = divided ? layout.Through(Middle(r0, r0.In), Middle(r1, r1.Out), Role.Crossroad, standards.CrossroadRadius, Standards.MinimumRadius(Role.Crossroad))
                 : layout.Through(r0.In, r1.Out, Role.Crossroad, standards.CrossroadRadius, Standards.MinimumRadius(Role.Crossroad));
             if (crossPath == null) { layout.Failure = "main line: the roads don't line up for a crossroad"; return false; }

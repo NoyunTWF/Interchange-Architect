@@ -521,12 +521,7 @@ namespace InterchangeArchitect.Core.Design
             request.Survey = null;
             if (fits != null) plan.Fits.AddRange(fits);
             if (!Picking(request)) return;
-            string own = request.Recipe != null ? null : request.Family;
-            var others = new List<DesignFit>();
-            foreach (var fit in plan.Fits)
-                if (fit.Fits && !fit.Saved && fit.Name != own) others.Add(fit);
-            // Roomy ones first, then by score; the best of them is what Auto would show.
-            others.Sort((a, b) => a.Squeezed != b.Squeezed ? (a.Squeezed ? 1 : -1) : a.Score.CompareTo(b.Score));
+            var others = Others(request, plan.Fits);
             if (!plan.Buildable)
             {
                 for (int index = 0; index < others.Count && plan.Others.Count < 3; index++) plan.Others.Add(others[index].Name);
@@ -544,6 +539,17 @@ namespace InterchangeArchitect.Core.Design
                     Lower(shown.Label == Label.Custom ? "design" : FamilyOf(shown.Label)), list, roomy != null ? ", or try " + roomy.Name : "");
                 if (roomy != null) shown.Others.Add(roomy.Name);
             }
+        }
+
+        /// <summary>The families that fit other than the pick: roomy ones first, then by score; the best of them is what Auto would show.</summary>
+        internal static List<DesignFit> Others(PlanRequest request, List<DesignFit> fits)
+        {
+            string own = request.Recipe != null ? null : request.Family;
+            var others = new List<DesignFit>();
+            foreach (var fit in fits)
+                if (fit.Fits && !fit.Saved && fit.Name != own) others.Add(fit);
+            others.Sort((a, b) => a.Squeezed != b.Squeezed ? (a.Squeezed ? 1 : -1) : a.Score.CompareTo(b.Score));
+            return others;
         }
 
         private static IEnumerable<InterchangePlan> Shown(InterchangePlan plan)
