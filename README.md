@@ -2,7 +2,7 @@
 
 <img align="right" src="src/InterchangeArchitect/Properties/Thumbnail.png" alt="Interchange Architect" width="260">
 
-<img alt="Version" src="https://img.shields.io/badge/version-1.0.2-1f6feb">
+<img alt="Version" src="https://img.shields.io/badge/version-1.1.0-1f6feb">
 <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-c2410c"></a>
 <img alt="Game version" src="https://img.shields.io/badge/Cities%3A%20Skylines%20II-1.7-0e7490">
 
@@ -32,8 +32,10 @@ fits your angle, ground, traffic side and roads, and builds it with the game's o
 - **No fixed templates**: designs are built from road engineering rules and scored against the proportions of about 400
   real interchanges.
 - **Tight spots too**: where a full highway interchange has no room, it builds a city-road flyover instead of giving up,
-  with a low bridge over a shallow cutting when space is very short. Where four highways meet in too little room even for
-  that, it builds the through roads and the turns that fit, and names the turns it leaves out.
+  with a low bridge over a shallow cutting when space is very short. Two highways of one-way pairs crossing in a city
+  spot of about 320 × 320 m still get every turn: one carries on, and the other crosses it as a divided city road with a
+  diamond or single-point junction. Where even that has no room, it builds the through roads and the turns that fit, and
+  names the turns it leaves out.
 - **One-way highways** that only leave or only arrive are joined as roads of their own.
 - **Railways and paths** keep their line: tracks pass under highways in tunnels and cuttings, paths cross ramps on
   footbridges or through underpasses.

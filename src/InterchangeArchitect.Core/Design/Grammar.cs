@@ -1368,6 +1368,13 @@ namespace InterchangeArchitect.Core.Design
         private static bool BuildService(Layout layout, Design design) =>
             design.Terminal != ServiceTerminal.Junctions ? ServiceRings.Build(layout, design) : BuildService(layout, design, layout.Site.Parts, -1);
 
+        /// <summary>A stand-in carriageway on a one-way pair's middle line, heading as <paramref name="carriage"/> does.</summary>
+        private static Carriageway Middle(Leg leg, Carriageway carriage)
+        {
+            float2 point = (leg.In.Point + leg.Out.Point) * 0.5f;
+            return new Carriageway { Point = point, Node = point, Angle = carriage.Angle };
+        }
+
         /// <summary>A service site's highway direction as a main line (the roundabout families share the grammar's).</summary>
         internal static Strand ServiceMainline(Layout layout, Carriageway from, Carriageway to) => Mainline(layout, from, to, 0);
 
@@ -1384,15 +1391,76 @@ namespace InterchangeArchitect.Core.Design
             }
             var directions = new[] { Mainline(layout, h0.In, h1.Out, 0), Mainline(layout, h1.In, h0.Out, 0) };
             if (directions[0] == null || directions[1] == null) { layout.Failure = "main line: the highways don't line up"; return false; }
-            var crossPath = layout.Through(r0.In, r1.Out, Role.Crossroad, standards.CrossroadRadius, Standards.MinimumRadius(Role.Crossroad));
+            // A crossroad of one-way pairs (a highway read as a city road: Planner.OneAsStreet) runs two-way along their middle
+            // past the junctions, then parts into its halves (as StreetDesigns' divided street); a two-way one runs end to end.
+            bool divided = !r0.TwoWay;
+            // A spread design's junctions sit past where a divided crossroad's halves part (SpreadExtra is more than TightTerminal
+            // at every Size, and the parting is at most TightTerminal past a tight design's junctions).
+            if (divided && design.Spread) { layout.Failure = "main line: no room for spread junctions before the divided crossroad parts"; return false; }
+            var crossPath = divided ? layout.Through(Middle(r0, r0.In), Middle(r1, r1.Out), Role.Crossroad, standards.CrossroadRadius, Standards.MinimumRadius(Role.Crossroad))
+                : layout.Through(r0.In, r1.Out, Role.Crossroad, standards.CrossroadRadius, Standards.MinimumRadius(Role.Crossroad));
             if (crossPath == null) { layout.Failure = "main line: the roads don't line up for a crossroad"; return false; }
             var end0 = site.Request.Ends[r0.In.End];
-            var crossroad = layout.AddStrand(Role.Crossroad, crossPath, layout.EndNode(r0.In), layout.EndNode(r1.Out),
-                r0.In.Lanes + r0.Out.Lanes, end0.Width > 0f ? end0.Width : 8f + 4f * (r0.In.Lanes + r0.Out.Lanes - 2), r0.Prefab, 1);
-            crossroad.EndPrefab = r1.Prefab;
+            float highwayWidth = math.max(directions[0].Width, directions[1].Width);
+            float near = Standards.CarriagewayGap(highwayWidth) * 0.5f + highwayWidth * 0.5f + 12f;
+            // How high the crossroad climbs over the highway. Split level on a divided one: the highway dips half way into a
+            // cutting so the crossroad climbs half as high and is back down in half the distance, leaving its halves room to part.
+            bool splitLevel = divided && site.Request.ShapeGround;
+            float dipDepth = (Standards.CrossingGap + 0.4f) * 0.5f;
+            float rise = splitLevel ? dipDepth + 0.4f : Standards.CrossingGap + 0.4f;
+            int crossLanes = r0.In.Lanes + r0.Out.Lanes;
+            float crossWidth = end0.Width > 0f ? end0.Width : 8f + 4f * (crossLanes - 2);
+            string crossPrefab = r0.Prefab, crossEndPrefab = r1.Prefab;
+            int crossStart = layout.EndNode(r0.In), crossEnd = layout.EndNode(r1.Out);
+            float crossGrade = standards.Grade(Role.Crossroad);
+            if (divided)
+            {
+                // The game's two-way highways of 2 and 4 lanes in all, 12 and 20 m wide (GAME-FACTS): one or two lanes each way.
+                int each = math.max(math.max(r0.In.Lanes, r0.Out.Lanes), math.max(r1.In.Lanes, r1.Out.Lanes));
+                if (each > 2) { layout.Failure = "main line: no two-way highway has the divided crossroad's lanes"; return false; }
+                crossLanes = 2 * each;
+                crossWidth = Standards.OneWayWidth(crossLanes);
+                crossPrefab = crossEndPrefab = "Highway Twoway - " + crossLanes + " lanes";
+                var probe = new Layout(site);
+                var line = probe.AddStrand(Role.Crossroad, crossPath, 0, 0, 1, 8f, "", 0);
+                if (!Crossing(line, directions[0], out float at0, out _) || !Crossing(line, directions[1], out float at1, out _))
+                { layout.Failure = "main line: the crossroad doesn't cross the highway inside the area"; return false; }
+                // The halves part a junction's room (Layout.StreetJunctionGap: the two nodes' cuts, 12 + 29 m on the game's
+                // four-lane two-way highway) past the diagonals' junctions, nearer on a short leg so they keep room to curve out to
+                // their ends, never within 35 m of an end (as StreetDesigns' divided street). Where that leaves them less than 75 m,
+                // the crossroad climbs more steeply, up to the steepest allowed (as StreetDesigns' split level), and its junctions
+                // come in closer.
+                float centreAt = (at0 + at1) * 0.5f, shortest = math.min(centreAt, crossPath.Length - centreAt);
+                float gap = Layout.StreetJunctionGap + 1f, first = near + rise / crossGrade;
+                if (shortest - first - gap < 75f)
+                {
+                    first = math.max(near + rise / (Standards.SteepestGrade - 0.01f), shortest - gap - 75f);
+                    crossGrade = rise / (first - near);
+                }
+                float least = first + gap, reach = first + standards.TightTerminal + Layout.StreetJunctionGap;
+                float out0 = math.clamp(reach, least, math.max(least, centreAt - 75f));
+                float out1 = math.clamp(reach, least, math.max(least, crossPath.Length - centreAt - 75f));
+                if (out0 > centreAt - 35f || out1 > crossPath.Length - centreAt - 35f)
+                { layout.Failure = "main line: no room past the junctions for the divided crossroad's halves to part"; return false; }
+                crossPath = crossPath.Between(centreAt - out0, centreAt + out1);
+                crossStart = layout.AddNode(NodeKind.Terminal, crossPath.StartPoint).Id;
+                crossEnd = layout.AddNode(NodeKind.Terminal, crossPath.EndPoint).Id;
+            }
+            var crossroad = layout.AddStrand(Role.Crossroad, crossPath, crossStart, crossEnd, crossLanes, crossWidth, crossPrefab, 1);
+            crossroad.EndPrefab = crossEndPrefab;
             crossroad.TwoWay = true;
             crossroad.Class = Modes.Of(end0);
-            crossroad.Grade = standards.Grade(Role.Crossroad);
+            crossroad.Grade = crossGrade;
+            if (divided)
+            {
+                foreach (int node in new[] { crossStart, crossEnd }) layout.Nodes[node].Host = crossroad.Id;
+                layout.Nodes[crossEnd].HostStation = crossPath.Length;
+                string why = StreetDesigns.Halves(layout, r0, crossStart, -Plan.Direction(crossPath.StartAngle), 0)
+                    ?? StreetDesigns.Halves(layout, r1, crossEnd, Plan.Direction(crossPath.EndAngle), 0);
+                if (why != null) { layout.Failure = why; return false; }
+                if (splitLevel)
+                    foreach (var main in directions) { main.Dips = true; main.DipDepth = dipDepth; }
+            }
 
             // Where the crossroad crosses each carriageway.
             var crossAt = new float[2];
@@ -1401,8 +1469,6 @@ namespace InterchangeArchitect.Core.Design
                 if (!Crossing(crossroad, directions[d], out crossAt[d], out directionAt[d])) { layout.Failure = "main line: the crossroad doesn't cross the highway inside the area"; return false; }
             float middle = (crossAt[0] + crossAt[1]) * 0.5f;
             float2 centre = crossPath.PointAt(middle);
-            float highwayWidth = math.max(directions[0].Width, directions[1].Width);
-            float near = Standards.CarriagewayGap(highwayWidth) * 0.5f + highwayWidth * 0.5f + 12f;
 
             layout.BaseNodes = layout.Nodes.Count;
             if (parts != null && !design.SinglePoint && !design.Collectors)
@@ -1442,7 +1508,7 @@ namespace InterchangeArchitect.Core.Design
                 // Diagonals' terminals sit tight by the highway or spread out (the design's choice), but never on the bridge:
                 // where the crossroad is back down from its deck (a terminal near the deck holds the deck up to it, a raised
                 // stub); loops reach out as far as they need.
-                float bridgeEnd = (Standards.CrossingGap + 0.4f) / math.max(0.02f, crossroad.Grade);
+                float bridgeEnd = rise / math.max(0.02f, crossroad.Grade);
                 float first = near + bridgeEnd + (design.Spread ? standards.SpreadExtra : 0f), last = first + standards.TightTerminal;
                 // A loop's terminal too is off the bridge (a loop hooking onto the deck was every parclo's flaw in review).
                 float loopNear = near + bridgeEnd;
@@ -1457,6 +1523,14 @@ namespace InterchangeArchitect.Core.Design
                 {
                     if (collectorBoth) first = math.max(first, loopNear + 2.8f * standards.LoopRadius);
                     last = math.max(last, first) + (collectorBoth ? 3f : 2f) * standards.TightTerminal;
+                }
+                if (divided)
+                {
+                    // Every junction keeps a junction's room from where the crossroad's halves part.
+                    float room = (outward > 0 ? crossPath.Length - middle : middle) - Layout.StreetJunctionGap;
+                    last = math.min(last, room);
+                    loopLast = math.min(loopLast, room);
+                    if (first > last) { layout.Failure = "main line: no room for the junctions before the divided crossroad parts"; return false; }
                 }
                 float from = math.min(middle + outward * first, middle + outward * last), to = math.max(middle + outward * first, middle + outward * last);
                 float loopFrom = math.min(middle + outward * loopNear, middle + outward * loopLast), loopTo = math.max(middle + outward * loopNear, middle + outward * loopLast);

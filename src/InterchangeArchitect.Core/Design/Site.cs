@@ -497,8 +497,11 @@ namespace InterchangeArchitect.Core.Design
                 }
                 bool facing = math.dot(h0.Heading, h1.Heading) < -0.6f && math.dot(r0.Heading, r1.Heading) < -0.6f;
                 // ponytail: a service interchange's highway that only comes in (or only leaves) isn't laid out yet: the network joins it.
-                if (!facing || !r0.TwoWay || !r1.TwoWay || h0.OneWay || h1.OneWay) Kind = SiteKind.Unsupported;
-                else { r0.KeptTwoWay = r1.KeptTwoWay = true; }
+                // The crossroad is two-way, or one-way pairs both ends (a highway read as a city road, Planner.OneAsStreet: it parts
+                // into them past the junctions).
+                bool roads = Request.DividedCrossroad ? r0.TwoWay == r1.TwoWay && !r0.OneWay && !r1.OneWay : r0.TwoWay && r1.TwoWay;
+                if (!facing || !roads || h0.OneWay || h1.OneWay) Kind = SiteKind.Unsupported;
+                else { r0.KeptTwoWay = r0.TwoWay; r1.KeptTwoWay = r1.TwoWay; }
             }
             if (Kind == SiteKind.System4)
             {
