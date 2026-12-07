@@ -16,6 +16,7 @@ import chevronIcon from "../assets/chevron.svg";
 import closeIcon from "../assets/close.svg";
 import checkIcon from "../assets/check.svg";
 import panel from "../Panel.module.css";
+import { zh } from "../lib/zh";
 import styles from "./DesignPicker.module.css";
 
 const classes = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(" ");
@@ -124,8 +125,8 @@ function Advice({ text, others, auto, disabled }: { text: string; others: string
         <div className={styles.adviceBody}>
             <div className={panel.warningText}>{text}</div>
             {others.length > 0 ? <div className={styles.adviceTitle}>{auto ? "These fit:" : "Try instead:"}</div> : null}
-            {others.map(name => <Tip key={name} label={name} text={`Plans a ${name.toLowerCase()} here.`}><div className={styles.adviceAction}>
-                <Button className={classes(panel.pill, styles.advicePill)} disabled={disabled} onSelect={() => act("pickDesign", `family:${name}`)}>{name}</Button>
+            {others.map(name => <Tip key={name} label={zh(name)} text={zh(`Plans a ${name.toLowerCase()} here.`)}><div className={styles.adviceAction}>
+                <Button className={classes(panel.pill, styles.advicePill)} disabled={disabled} onSelect={() => act("pickDesign", `family:${name}`)}>{zh(name)}</Button>
             </div></Tip>)}
             {auto ? <Tip label="Auto" text={TIPS.auto}><div className={styles.adviceAction}>
                 <Button className={classes(panel.pill, styles.advicePill)} disabled={disabled} onSelect={() => act("pickDesign", "")}>Auto</Button>

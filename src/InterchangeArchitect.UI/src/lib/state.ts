@@ -137,6 +137,7 @@ const object = (value: unknown): Record<string, unknown> =>
 const text = (value: unknown): string => typeof value === "string" ? zh(value) : "";
 // 同一个，但不翻译：用于要回传给 mod 的值（方案名、选择 id）。
 const asText = (value: unknown): string => typeof value === "string" ? value : "";
+const raws = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const texts = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").map(zh) : [];
 const flag = (value: unknown, fallback: boolean): boolean => typeof value === "boolean" ? value : fallback;
 const number = (value: unknown, fallback: number, minimum: number, maximum: number): number =>
@@ -157,7 +158,7 @@ export function readPicker(raw: unknown): PickerState {
             applies: flag(option.applies, false), fits: flag(option.fits, false), squeezed: flag(option.squeezed, false), reason: text(option.reason),
         })).filter(option => option.name.length > 0),
         failed: text(picker.failed),
-        others: texts(picker.others).slice(0, 3),
+        others: raws(picker.others).slice(0, 3),
         cramped: text(picker.cramped),
         canSave: flag(picker.canSave, false),
         custom: flag(picker.custom, false),
