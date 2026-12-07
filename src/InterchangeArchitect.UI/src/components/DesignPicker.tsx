@@ -97,12 +97,12 @@ export function DesignPicker({ picker, disabled }: { picker: PickerState; disabl
                 {groups.map(group => <React.Fragment key={group.band}>
                     <div className={styles.groupTitle}>{group.title}</div>
                     {group.options.map(option => {
-                        const entry = <Entry name={option.name} note={noteOf(option)} selected={picker.pick === optionId(option)}
+                        const entry = <Entry name={option.label} note={noteOf(option)} selected={picker.pick === optionId(option)}
                             short={!option.fits} disabled={!canPick(option)} tip={tipOf(option)} onSelect={() => choose(optionId(option))} />;
                         return option.saved ? <div key={optionId(option)} className={styles.entryRow}>
                             <div className={styles.entryRowMain}>{entry}</div>
-                            <Tip label={`Delete ${option.name}`} text={TIPS.delete}><div>
-                                <Button className={styles.remove} label={`Delete ${option.name}`} onSelect={() => act("deleteDesign", option.name)}>
+                            <Tip label={`Delete ${option.label}`} text={TIPS.delete}><div>
+                                <Button className={styles.remove} label={`Delete ${option.label}`} onSelect={() => act("deleteDesign", option.name)}>
                                     <img className={panel.closeIcon} src={closeIcon} />
                                 </Button>
                             </div></Tip>

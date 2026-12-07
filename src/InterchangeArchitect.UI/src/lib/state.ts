@@ -42,6 +42,8 @@ const FORMS: readonly TurnForm[] = ["Loop", "Flyover", "Sweep", "Diagonal", "Bot
 
 /** One entry of the design picker: a named family or a saved design, and whether it fits the site. */
 export interface DesignOption {
+    /** 显示用：name 经过翻译词典。回传给 mod 时仍用 name。 */
+    label: string;
     name: string;
     /** The kind of site it is for; "Custom" for saved designs. */
     group: string;
@@ -133,6 +135,8 @@ export interface ToolState {
 const object = (value: unknown): Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string => typeof value === "string" ? zh(value) : "";
+// 同一个，但不翻译：用于要回传给 mod 的值（方案名、选择 id）。
+const asText = (value: unknown): string => typeof value === "string" ? value : "";
 const texts = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").map(zh) : [];
 const flag = (value: unknown, fallback: boolean): boolean => typeof value === "boolean" ? value : fallback;
 const number = (value: unknown, fallback: number, minimum: number, maximum: number): number =>
@@ -147,9 +151,9 @@ export function readPicker(raw: unknown): PickerState {
     const picker = object(raw);
     const mostLevels = whole(picker.mostLevels, 6, 1, 20);
     return {
-        pick: text(picker.pick),
+        pick: asText(picker.pick),
         options: list(picker.options).slice(0, 500).map(option => ({
-            name: text(option.name), group: text(option.group), also: text(option.also), saved: flag(option.saved, false),
+            name: asText(option.name), label: zh(asText(option.name)), group: text(option.group), also: text(option.also), saved: flag(option.saved, false),
             applies: flag(option.applies, false), fits: flag(option.fits, false), squeezed: flag(option.squeezed, false), reason: text(option.reason),
         })).filter(option => option.name.length > 0),
         failed: text(picker.failed),
