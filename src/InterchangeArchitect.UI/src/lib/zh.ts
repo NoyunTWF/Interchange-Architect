@@ -229,7 +229,7 @@ export function zh(text: string): string {
     if (exact !== undefined) return exact;
     // 结尾句号单独处理，免得字典要把带句号的写法也列一遍
     const bare = text.replace(/[.。]$/, "");
-    if (DICT[bare] !== undefined) return DICT[bare] + "。";
+    if (Object.prototype.hasOwnProperty.call(DICT, bare)) return DICT[bare] + "。";
     let out = text;
     for (const [pattern, replacement] of PHRASES) out = out.replace(pattern, replacement);
     return out;

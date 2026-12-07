@@ -5,7 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 async function stateModule() {
-    const source = fs.readFileSync(path.join(__dirname, "../src/lib/state.ts"), "utf8");
+    // state.ts 带一个 zh 导入；data: 模块无法解析相对路径，测试里把翻译换成恒等函数（这些测试只看解析结果）。
+    const source = fs.readFileSync(path.join(__dirname, "../src/lib/state.ts"), "utf8")
+        .replace(/^import \{ zh \} from "\.\/zh";$/m, "const zh = (text) => text;");
     const { transpileModule, ModuleKind } = require("typescript");
     const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.ESNext } });
     return import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
@@ -16,7 +18,7 @@ const CLOSED = {
     reason: "", description: "", design: 0, designs: 0, ramps: 0, bridges: 0, levels: 0, progress: 0, canBuild: false,
     canRemove: false, removeSummary: "", report: [], warning: "", messages: [], discord: false,
     picking: true, picked: 0, roomMetres: 0, roomLine: "", laneEnd: "", laneEndLanes: 0, laneWays: [],
-    settings: { panelX: -1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true },
+    settings: { panelX: -1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true, language: "en" },
     picker: {
         pick: "", options: [], failed: "", others: [], cramped: "", canSave: false, custom: false, canEdit: false, turns: [], choices: [],
         collectorsShown: false, collectors: false, levels: 0, mostLevels: 6, longestName: 32,
@@ -49,7 +51,7 @@ test("fields of the wrong type fall back, and numbers are clamped and whole wher
     assert.equal(state.summary, "");
     assert.deepEqual(state.messages, ["a", "b"]);
     assert.equal(state.discord, false);
-    assert.deepEqual(state.settings, { panelX: 1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true });
+    assert.deepEqual(state.settings, { panelX: 1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true, language: "en" });
 });
 
 test("the design, build and removal fields are read, clamped and fall back by type", async () => {
@@ -181,7 +183,8 @@ test("the picker's list, advice and editor are read, typed and clamped", async (
     } }).picker;
     assert.equal(good.pick, "family:Turbine");
     assert.equal(good.options.length, 2);
-    assert.deepEqual(good.options[1], { name: "Mine", group: "Custom", also: "", saved: true, applies: true, fits: true, squeezed: true, reason: "" });
+    // label 是 name 的显示用翻译（测试里 zh 是恒等函数）。
+    assert.deepEqual(good.options[1], { name: "Mine", label: "Mine", group: "Custom", also: "", saved: true, applies: true, fits: true, squeezed: true, reason: "" });
     assert.deepEqual(good.others, ["Trumpet A", "Trumpet B"]);
     assert.deepEqual(good.turns.map(turn => turn.form), ["Loop", "Sweep", "Windmill"]);
     assert.equal(good.choices[3].label, "Windmill ramp");
@@ -200,7 +203,7 @@ test("the picker's list, advice and editor are read, typed and clamped", async (
     assert.equal(bad.canSave, false);
     assert.equal(bad.levels, 5);
     assert.equal(bad.longestName, 1);
-    assert.deepEqual(bad.options, [{ name: "Stack", group: "", also: "", saved: false, applies: false, fits: false, squeezed: false, reason: "" }]);
+    assert.deepEqual(bad.options, [{ name: "Stack", label: "Stack", group: "", also: "", saved: false, applies: false, fits: false, squeezed: false, reason: "" }]);
     assert.deepEqual(bad.turns, [{ label: "", form: "Flyover" }]);
     assert.deepEqual(bad.choices, [{ form: "Both", label: "Both" }]);
     assert.equal(readState({ picker: "broken" }).picker.options.length, 0);

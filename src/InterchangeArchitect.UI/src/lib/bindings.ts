@@ -1,6 +1,7 @@
 // Bindings to Game/UI/PlacemakerUISystem (shapes: ../contract.ts, which is authoritative).
 // Adapted from Placemaker (jackwrichards, GPL-3.0). Modified by TevBenji, 2026-11: one defensive JSON state binding and the Interchange Architect triggers; by way of Footbridge Builder.
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { subscribeLang } from "./lang";
 import { bindValue, trigger, useValue, ValueBinding } from "cs2/api";
 import { readState } from "./state";
 

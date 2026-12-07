@@ -61,7 +61,7 @@ export const autoMatches = (query: string) => "auto best".includes(query.trim().
  */
 export function bands(options: DesignOption[], query: string): { band: Band; title: string; options: DesignOption[] }[] {
     const needle = query.trim().toLowerCase();
-    const shown = needle ? options.filter(option => `${option.name} ${option.also} ${option.group}`.toLowerCase().includes(needle)) : options;
+    const shown = needle ? options.filter(option => `${option.name} ${option.label} ${option.also} ${option.group}`.toLowerCase().includes(needle)) : options;
     return BANDS.map(({ band, title }) => {
         const inBand = shown.filter(option => bandOf(option) === band);
         const rank = (option: DesignOption) => (option.fits ? 0 : 2) + (option.squeezed ? 1 : 0) + (option.applies ? 0 : 4);

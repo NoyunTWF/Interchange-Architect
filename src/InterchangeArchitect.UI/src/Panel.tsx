@@ -10,7 +10,8 @@ import {
     stepPriority, ToolState,
 } from "./lib/state";
 import { HELP, Tip } from "./lib/tips";
-import { getLang, setLang, subscribeLang } from "./lib/lang";
+import { getLang, setLang } from "./lib/lang";
+import { zh } from "./lib/zh";
 import { vanilla } from "./lib/vanilla";
 import { DesignChanges, DesignPicker } from "./components/DesignPicker";
 import { changesShown } from "./lib/picker";
@@ -49,8 +50,8 @@ export function Button({ children, onSelect, disabled = false, className, label,
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
-    return <Tip label={label}><div className={styles.stat}>
-        <div className={styles.statLabel}>{label}</div>
+    return <Tip label={zh(label)}><div className={styles.stat}>
+        <div className={styles.statLabel}>{zh(label)}</div>
         <div className={styles.statValue}>{value}</div>
     </div></Tip>;
 }
@@ -60,11 +61,11 @@ function Section({ title, help, children }: React.PropsWithChildren<{ title: str
     const [open, setOpen] = useState(false);
     return <div className={styles.section}>
         <div className={styles.sectionHead}>
-            <div className={styles.sectionTitle}>{title}</div>
+            <div className={styles.sectionTitle}>{zh(title)}</div>
             <div className={styles.sectionRule} />
-            <Button className={classes(styles.help, open && styles.helpOpen)} label={`Help: ${title}`} onSelect={() => setOpen(!open)}>?</Button>
+            <Button className={classes(styles.help, open && styles.helpOpen)} label={`Help: ${zh(title)}`} onSelect={() => setOpen(!open)}>?</Button>
         </div>
-        {open ? <div className={styles.helpText}>{HELP[help]}</div> : null}
+        {open ? <div className={styles.helpText}>{zh(HELP[help])}</div> : null}
         {children}
     </div>;
 }
@@ -73,12 +74,12 @@ function Section({ title, help, children }: React.PropsWithChildren<{ title: str
 function Row({ label, help, children }: React.PropsWithChildren<{ label: string; help?: string }>) {
     const [open, setOpen] = useState(false);
     return <>
-        <Tip label={label}><div className={styles.row}>
-            <div className={styles.label}>{label}</div>
+        <Tip label={zh(label)}><div className={styles.row}>
+            <div className={styles.label}>{zh(label)}</div>
             <div className={styles.editor}>{children}</div>
-            {help ? <Button className={classes(styles.help, open && styles.helpOpen)} label={`Help: ${label}`} onSelect={() => setOpen(!open)}>?</Button> : null}
+            {help ? <Button className={classes(styles.help, open && styles.helpOpen)} label={`Help: ${zh(label)}`} onSelect={() => setOpen(!open)}>?</Button> : null}
         </div></Tip>
-        {help && open ? <div className={styles.helpText}>{HELP[help]}</div> : null}
+        {help && open ? <div className={styles.helpText}>{zh(HELP[help])}</div> : null}
     </>;
 }
 
@@ -249,9 +250,7 @@ function usePanelPlace(saved: PanelPlace | null, closed: boolean) {
 function InterchangePanel() {
     const state = useToolState();
     const place = usePanelPlace(panelPlace(state.settings), state.stage === "Closed");
-    // 语言：跟着存档里的选择，按钮切换时让整块面板重渲染一次。
-    const [, bumpLanguage] = useState(0);
-    useEffect(() => subscribeLang(() => bumpLanguage(count => count + 1)), []);
+    // 语言：跟着存档里的选择；useToolState 订阅了语言，切换时整块面板会重新解析并重渲染。
     useEffect(() => {
         const wanted = state.settings.language === "zh" ? "zh" : "en";
         if (wanted !== getLang()) setLang(wanted);
@@ -274,7 +273,7 @@ function InterchangePanel() {
                 <div className={styles.header} onMouseDown={place.startDrag} onDoubleClick={place.putBack}>
                     <div className={styles.accentBar} />
                     <img className={styles.headerIcon} src={icon} />
-                    <div className={styles.title}>Interchange Architect</div>
+                    <div className={styles.title}>{zh("Interchange Architect")}</div>
                     <div className={styles.headerButtons} onMouseDown={stopEvent} onDoubleClick={stopEvent}>
                         <Button className={styles.lang} label="Switch language" onSelect={() => {
                             const next = getLang() === "zh" ? "en" : "zh";
@@ -283,7 +282,7 @@ function InterchangePanel() {
                         }}>
                             <div className={styles.langText}>{getLang() === "zh" ? "EN" : "中"}</div>
                         </Button>
-                        <Button className={styles.close} label={collapsed ? "Expand" : "Collapse"} onSelect={() => act("setPanelCollapsed", !collapsed)}>
+                        <Button className={styles.close} label={zh(collapsed ? "Expand" : "Collapse")} onSelect={() => act("setPanelCollapsed", !collapsed)}>
                             <img className={classes(styles.closeIcon, !collapsed && styles.chevronOpen)} src={chevronIcon} />
                         </Button>
                         {links.map(link => <Tip key={link.key} label={link.label}><div>
@@ -320,7 +319,7 @@ function InterchangePanel() {
                                 <div className={styles.messageText}>{state.roomLine}</div>
                             </div>
                             <Tip label="Make it bigger"><div className={styles.actions}>
-                                <Button className={classes(styles.pill, styles.wide)} onSelect={() => act("growArea")}>{`Make it bigger (${Math.round(state.roomMetres)} m)`}</Button>
+                                <Button className={classes(styles.pill, styles.wide)} onSelect={() => act("growArea")}>{zh("Make it bigger") + ` (${Math.round(state.roomMetres)} m)`}</Button>
                             </div></Tip>
                         </> : null}
 
@@ -345,7 +344,7 @@ function InterchangePanel() {
                                 <Stat label="Design" value={designLine(state.design, state.designs)} />
                             </div>
                             <Tip label="Next design"><div className={styles.actions}>
-                                <Button className={classes(styles.pill, styles.wide)} disabled={state.designs < 2} onSelect={() => act("nextDesign")}>Next design</Button>
+                                <Button className={classes(styles.pill, styles.wide)} disabled={state.designs < 2} onSelect={() => act("nextDesign")}>{zh("Next design")}</Button>
                             </div></Tip>
                             </> : null}
                             {changesShown(planned, state.picker) ? <DesignChanges picker={state.picker} disabled={building} /> : null}
@@ -368,23 +367,23 @@ function InterchangePanel() {
                             {state.areaClosed ? <Tip label="Build"><div className={styles.actions}>
                                 <Button className={styles.primary} disabled={!state.canBuild || building}
                                     onSelect={() => act("build")}>
-                                    <div>Build</div>
+                                    <div>{zh("Build")}</div>
                                     {state.canBuild && !building ? <img className={styles.pillIcon} src={circleGoIcon} /> : null}
                                 </Button>
                             </div></Tip> : null}
                             {state.canRemove ? <Tip label="Remove last interchange" text={state.removeSummary ? `Takes away ${state.removeSummary}.` : undefined}>
                                 <div className={styles.actions}>
-                                    <Button className={classes(styles.pill, styles.wide)} disabled={building} onSelect={() => act("removeLast")}>Remove last interchange</Button>
+                                    <Button className={classes(styles.pill, styles.wide)} disabled={building} onSelect={() => act("removeLast")}>{zh("Remove last interchange")}</Button>
                                 </div>
                             </Tip> : null}
                         </Section> : null}
 
                         {state.corners > 0 || state.picked > 0 ? <Tip label={state.picking ? "Clear roads" : "Clear area"}><div className={styles.actions}>
-                            <Button className={classes(styles.pill, styles.wide)} disabled={building} onSelect={() => act("clearArea")}>{state.picking ? "Clear roads" : "Clear area"}</Button>
+                            <Button className={classes(styles.pill, styles.wide)} disabled={building} onSelect={() => act("clearArea")}>{zh(state.picking ? "Clear roads" : "Clear area")}</Button>
                         </div></Tip> : null}
-                        <Tip label={state.picking ? "Draw an area instead" : "Pick roads instead"}><div className={styles.actions}>
+                        <Tip label={zh(state.picking ? "Draw an area instead" : "Pick roads instead")}><div className={styles.actions}>
                             <Button className={classes(styles.pill, styles.wide)} disabled={building} onSelect={() => act("setPicking", !state.picking)}>
-                                {state.picking ? "Draw an area instead" : "Pick roads instead"}
+                                {zh(state.picking ? "Draw an area instead" : "Pick roads instead")}
                             </Button>
                         </div></Tip>
                     </div>

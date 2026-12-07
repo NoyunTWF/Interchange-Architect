@@ -55,11 +55,11 @@ function Scroll({ children }: React.PropsWithChildren<unknown>) {
 function Entry({ name, note, selected, short, disabled, tip, onSelect }: {
     name: string; note: string; selected: boolean; short: boolean; disabled: boolean; tip: string; onSelect: () => void;
 }) {
-    return <Tip label={name} text={tip}><div className={styles.entryCell}>
+    return <Tip label={zh(name)} text={tip}><div className={styles.entryCell}>
         <Button className={classes(styles.entry, selected && styles.entrySelected, short && styles.entryShort)} disabled={disabled} onSelect={onSelect}>
             <div className={styles.entryText}>
-                <div className={styles.entryName}>{name}</div>
-                {note ? <div className={styles.entryNote}>{note}</div> : null}
+                <div className={styles.entryName}>{zh(name)}</div>
+                {note ? <div className={styles.entryNote}>{zh(note)}</div> : null}
             </div>
             {selected ? <img className={styles.entryTick} src={checkIcon} /> : null}
         </Button>
@@ -82,16 +82,16 @@ export function DesignPicker({ picker, disabled }: { picker: PickerState; disabl
     const TextInput = vanilla.TextInput;
 
     return <>
-        <Tip label="Design type" text={TIPS.picker}><div className={panel.row}>
-            <Button className={styles.picker} disabled={disabled} label="Design type" onSelect={() => open ? close() : setOpen(true)}>
-                <div className={styles.pickerLabel}>{pickLabel(picker)}</div>
+        <Tip label={zh("Design type")} text={TIPS.picker}><div className={panel.row}>
+            <Button className={styles.picker} disabled={disabled} label={zh("Design type")} onSelect={() => open ? close() : setOpen(true)}>
+                <div className={styles.pickerLabel}>{zh(pickLabel(picker))}</div>
                 <img className={classes(styles.chevron, open && panel.chevronOpen)} src={chevronIcon} />
             </Button>
         </div></Tip>
         {/* An inline list rather than a popup: the panel scrolls, and a popup would be clipped by it. */}
         {open && !disabled ? <div className={styles.list}>
             {TextInput ? <div className={styles.searchRow}><TextInput ref={search} className={styles.search} value={query}
-                placeholder="Search designs" onChange={event => setQuery(event.target.value)} /></div> : null}
+                placeholder={zh("Search designs")} onChange={event => setQuery(event.target.value)} /></div> : null}
             <Scroll>
                 {autoMatches(query) ? <Entry name="Auto" note="Best for this site" selected={picker.pick === ""} short={false} disabled={false}
                     tip={TIPS.auto} onSelect={() => choose("")} /> : null}
@@ -124,12 +124,12 @@ function Advice({ text, others, auto, disabled }: { text: string; others: string
         <div className={panel.warningMark}>!</div>
         <div className={styles.adviceBody}>
             <div className={panel.warningText}>{text}</div>
-            {others.length > 0 ? <div className={styles.adviceTitle}>{auto ? "These fit:" : "Try instead:"}</div> : null}
+            {others.length > 0 ? <div className={styles.adviceTitle}>{zh(auto ? "These fit:" : "Try instead:")}</div> : null}
             {others.map(name => <Tip key={name} label={zh(name)} text={zh(`Plans a ${name.toLowerCase()} here.`)}><div className={styles.adviceAction}>
                 <Button className={classes(panel.pill, styles.advicePill)} disabled={disabled} onSelect={() => act("pickDesign", `family:${name}`)}>{zh(name)}</Button>
             </div></Tip>)}
-            {auto ? <Tip label="Auto" text={TIPS.auto}><div className={styles.adviceAction}>
-                <Button className={classes(panel.pill, styles.advicePill)} disabled={disabled} onSelect={() => act("pickDesign", "")}>Auto</Button>
+            {auto ? <Tip label={zh("Auto")} text={TIPS.auto}><div className={styles.adviceAction}>
+                <Button className={classes(panel.pill, styles.advicePill)} disabled={disabled} onSelect={() => act("pickDesign", "")}>{zh("Auto")}</Button>
             </div></Tip> : null}
         </div>
     </div>;
@@ -137,8 +137,8 @@ function Advice({ text, others, auto, disabled }: { text: string; others: string
 
 /** A setting of the editor: its name, then its control beside it or, for a turn's long name, under it. */
 function EditRow({ label, tip, stacked = false, children }: React.PropsWithChildren<{ label: string; tip: string; stacked?: boolean }>) {
-    return <Tip label={label} text={tip}><div className={stacked ? styles.turn : panel.row}>
-        <div className={stacked ? styles.turnLabel : panel.label}>{label}</div>
+    return <Tip label={zh(label)} text={tip}><div className={stacked ? styles.turn : panel.row}>
+        <div className={stacked ? styles.turnLabel : panel.label}>{zh(label)}</div>
         <div className={classes(panel.editor, stacked && styles.turnControl)}>{children}</div>
     </div></Tip>;
 }
