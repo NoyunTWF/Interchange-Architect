@@ -2,7 +2,7 @@
 
 <img align="right" src="src/InterchangeArchitect/Properties/Thumbnail.png" alt="Interchange Architect" width="260">
 
-<img alt="Version" src="https://img.shields.io/badge/version-1.0.2-1f6feb">
+<img alt="Version" src="https://img.shields.io/badge/version-1.1.0-1f6feb">
 <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-c2410c"></a>
 <img alt="Game version" src="https://img.shields.io/badge/Cities%3A%20Skylines%20II-1.7-0e7490">
 
