@@ -603,8 +603,12 @@ namespace InterchangeArchitect.Core.Design
             {
                 string causes = Causes(results, refused);
                 if (causes.Length == 0) return "No design passed every rule here (" + refused[0] + "). Try a bigger area or another Size.";
+                // The example goes through the same clean-up: the panel drops its places and road roles, so it would otherwise
+                // lose the whole sentence and show only "First".
+                string first = Shown(refused[0]);
                 return "No design passed every rule here. Causes: " + causes
-                    + ". First: " + refused[0] + ". Try a bigger area or another Size.";
+                    + (first.Length > 0 ? ". First: " + first : "")
+                    + ". Try a bigger area or another Size.";
             }
             // No design at all: the grammar found no way to pair the roads (two run too nearly side by side).
             if (results.Count == 0 || most == null) return "No design fits here: none of the designs takes roads meeting at this angle. Draw the area where they cross more squarely.";
@@ -617,38 +621,55 @@ namespace InterchangeArchitect.Core.Design
         /// <summary>
         /// Every failure of a run, one per rule with how many designs it turned down, the most common first: a site that fails
         /// three rules on every design then says all three. Geometry failures (which never reached a rule) are counted too.
+        /// A cause is shown through <see cref="Plain"/>, so the panel keeps it (its sanitiser drops places and road roles), and a
+        /// measured example keeps its numbers.
         /// </summary>
         private static string Causes(List<Result> results, List<string> refused)
         {
-            var merged = new Dictionary<string, int>();
+            var designs = new Dictionary<string, HashSet<string>>();
+            var samples = new Dictionary<string, string>();
+            void Add(string cause, string design, string sample)
+            {
+                if (!designs.TryGetValue(cause, out HashSet<string> seen)) designs[cause] = seen = new HashSet<string>();
+                seen.Add(design);
+                if (!samples.ContainsKey(cause)) samples[cause] = sample;
+            }
             foreach (var result in results)
             {
                 if (result.Failure == null) continue;
                 string raw = result.Failure;
                 int colon = raw.IndexOf(": ", StringComparison.Ordinal);
-                string cause = Plain(colon >= 0 ? raw.Substring(colon + 2) : raw);
-                merged.TryGetValue(cause, out int was);
-                merged[cause] = was + 1;
+                string cause = colon >= 0 ? raw.Substring(colon + 2) : raw;
+                Add(Plain(cause), result.Design.Key, cause);
             }
-            // The choice runs twice on some sites, so the same design can be refused twice: a line counts once.
-            var seen = new HashSet<string>();
             foreach (string line in refused)
             {
-                if (!seen.Add(line)) continue;
-                string cause = Cause(line);
-                merged.TryGetValue(cause, out int was);
-                merged[cause] = was + 1;
+                int colon = line.IndexOf(": ", StringComparison.Ordinal);
+                string design = colon > 0 ? line.Substring(0, colon) : line;
+                string cause = colon >= 0 ? line.Substring(colon + 2) : line;
+                Add(Plain(cause), design, cause);
             }
             // A line with nothing left once its numbers are taken out would show as " x5": drop it.
-            foreach (string key in new List<string>(merged.Keys)) if (key.Trim().Length == 0) merged.Remove(key);
-            if (merged.Count == 0) return "";
-            var ranked = new List<KeyValuePair<string, int>>(merged);
-            ranked.Sort((a, b) => b.Value.CompareTo(a.Value));
+            foreach (string key in new List<string>(designs.Keys)) if (key.Trim().Length == 0) designs.Remove(key);
+            if (designs.Count == 0) return "";
+            var ranked = new List<KeyValuePair<string, HashSet<string>>>(designs);
+            ranked.Sort((a, b) => b.Value.Count.CompareTo(a.Value.Count));
             var parts = new List<string>();
-            for (int index = 0; index < ranked.Count && index < 6; index++) parts.Add(ranked[index].Key + " x" + ranked[index].Value);
+            for (int index = 0; index < ranked.Count && index < 6; index++)
+            {
+                string shown = Shown(samples[ranked[index].Key]);
+                if (shown.Length == 0) shown = ranked[index].Key;
+                parts.Add(shown + " x" + ranked[index].Value.Count);
+            }
             return string.Join("; ", parts);
         }
 
+        /// <summary>The text as the panel shows it: the same clean-up the panel applies, so it does not drop the cause.</summary>
+        private static string Shown(string text)
+        {
+            var lines = InterchangeArchitect.Core.Plain.Lines(new[] { text });
+            return lines.Count > 0 ? lines[0].TrimEnd('.', ' ') : "";
+        }
         /// <summary>
         /// The text with its numbers and places taken out, so one fault counts once however many designs hit it
         /// ("two roads leaving one joint run side by side at (3320, -328) 4.0 m apart" and "... at (3313, -326) 5.0 m apart"
