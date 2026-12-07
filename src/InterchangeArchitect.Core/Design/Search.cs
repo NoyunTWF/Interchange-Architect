@@ -228,7 +228,14 @@ namespace InterchangeArchitect.Core.Design
                 string label = Label.Name(result.Layout, result.Design, (int)result.Metrics[(int)Term.Levels]);
                 if (best != null && labels.Contains(label) && spare.Count >= Alternatives) continue;
                 var built = Checked(site, request, result, plan.Movements, out var broken);
-                if (broken.Count > 0) { refused.Add(result.Design.Key + ": " + broken[0]); if (best == null) gameRefused ??= broken.Find(GameRefusal.Said); continue; }
+                if (broken.Count > 0)
+                {
+                    // Every rule a design broke, not only the first: the refusal summary counts each rule once, so a site that
+                    // fails three rules on every design says so instead of naming one.
+                    foreach (string text in broken) refused.Add(result.Design.Key + ": " + text);
+                    if (best == null) gameRefused ??= broken.Find(GameRefusal.Said);
+                    continue;
+                }
                 if (CollectorHybrid(result.Design)) hybrids.Add(built);
                 if (best != null) looked++;
                 if (best == null) best = built;
@@ -592,7 +599,13 @@ namespace InterchangeArchitect.Core.Design
                 counts[cause] = count + 1;
                 if (most == null || counts[cause] > counts[most]) most = cause;
             }
-            if (refused.Count > 0) return "No design passed every rule here (" + refused[0] + "). Try a bigger area or another Size.";
+            if (refused.Count > 0)
+            {
+                string causes = Causes(results, refused);
+                if (causes.Length == 0) return "No design passed every rule here (" + refused[0] + "). Try a bigger area or another Size.";
+                return "No design passed every rule here. Causes: " + causes
+                    + ". First: " + refused[0] + ". Try a bigger area or another Size.";
+            }
             // No design at all: the grammar found no way to pair the roads (two run too nearly side by side).
             if (results.Count == 0 || most == null) return "No design fits here: none of the designs takes roads meeting at this angle. Draw the area where they cross more squarely.";
             // Already at Compact (the last tries always are), a smaller Size doesn't help: only more room does.
@@ -600,5 +613,66 @@ namespace InterchangeArchitect.Core.Design
                 return size <= 0.05f ? "Not enough room for any design here, even at Compact: draw a bigger area." : "Not enough room for any design here: draw a bigger area or set Size towards Compact.";
             return "No design fits here: " + most + ". Try a bigger area or another Size.";
         }
-    }
+
+        /// <summary>
+        /// Every failure of a run, one per rule with how many designs it turned down, the most common first: a site that fails
+        /// three rules on every design then says all three. Geometry failures (which never reached a rule) are counted too.
+        /// </summary>
+        private static string Causes(List<Result> results, List<string> refused)
+        {
+            var merged = new Dictionary<string, int>();
+            foreach (var result in results)
+            {
+                if (result.Failure == null) continue;
+                string raw = result.Failure;
+                int colon = raw.IndexOf(": ", StringComparison.Ordinal);
+                string cause = Plain(colon >= 0 ? raw.Substring(colon + 2) : raw);
+                merged.TryGetValue(cause, out int was);
+                merged[cause] = was + 1;
+            }
+            // The choice runs twice on some sites, so the same design can be refused twice: a line counts once.
+            var seen = new HashSet<string>();
+            foreach (string line in refused)
+            {
+                if (!seen.Add(line)) continue;
+                string cause = Cause(line);
+                merged.TryGetValue(cause, out int was);
+                merged[cause] = was + 1;
+            }
+            if (merged.Count == 0) return "";
+            var ranked = new List<KeyValuePair<string, int>>(merged);
+            ranked.Sort((a, b) => b.Value.CompareTo(a.Value));
+            var parts = new List<string>();
+            for (int index = 0; index < ranked.Count && index < 6; index++) parts.Add(ranked[index].Key + " x" + ranked[index].Value);
+            return string.Join("; ", parts);
+        }
+
+        /// <summary>
+        /// The text with its numbers and places taken out, so one fault counts once however many designs hit it
+        /// ("two roads leaving one joint run side by side at (3320, -328) 4.0 m apart" and "... at (3313, -326) 5.0 m apart"
+        /// read alike).
+        /// </summary>
+        private static string Plain(string text)
+        {
+            var plain = new System.Text.StringBuilder(text.Length);
+            foreach (char character in text)
+            {
+                if (char.IsDigit(character) || character == '.' || character == '-' || character == ',')
+                {
+                    if (plain.Length == 0 || plain[plain.Length - 1] != '#') plain.Append('#');
+                }
+                else plain.Append(character);
+            }
+            string result = plain.ToString();
+            int at = result.IndexOf(" at ", StringComparison.Ordinal);
+            if (at > 12) result = result.Substring(0, at);
+            return result.Trim().TrimEnd('.', ' ');
+        }
+
+        /// <summary>The rule a refused design broke: its design key dropped, the rest as <see cref="Plain"/> makes it.</summary>
+        private static string Cause(string refusedLine)
+        {
+            int colon = refusedLine.IndexOf(": ", StringComparison.Ordinal);
+            return Plain(colon >= 0 ? refusedLine.Substring(colon + 2) : refusedLine);
+        }    }
 }
