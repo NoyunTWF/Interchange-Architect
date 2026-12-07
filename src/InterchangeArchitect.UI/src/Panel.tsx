@@ -10,6 +10,7 @@ import {
     stepPriority, ToolState,
 } from "./lib/state";
 import { HELP, Tip } from "./lib/tips";
+import { getLang, setLang, subscribeLang } from "./lib/lang";
 import { vanilla } from "./lib/vanilla";
 import { DesignChanges, DesignPicker } from "./components/DesignPicker";
 import { changesShown } from "./lib/picker";
@@ -248,6 +249,13 @@ function usePanelPlace(saved: PanelPlace | null, closed: boolean) {
 function InterchangePanel() {
     const state = useToolState();
     const place = usePanelPlace(panelPlace(state.settings), state.stage === "Closed");
+    // 语言：跟着存档里的选择，按钮切换时让整块面板重渲染一次。
+    const [, bumpLanguage] = useState(0);
+    useEffect(() => subscribeLang(() => bumpLanguage(count => count + 1)), []);
+    useEffect(() => {
+        const wanted = state.settings.language === "zh" ? "zh" : "en";
+        if (wanted !== getLang()) setLang(wanted);
+    }, [state.settings.language]);
     if (state.stage === "Closed") return null;
     const collapsed = state.settings.panelCollapsed;
     const links = LINKS.filter(link => link.key !== "discord" || state.discord);
@@ -268,6 +276,13 @@ function InterchangePanel() {
                     <img className={styles.headerIcon} src={icon} />
                     <div className={styles.title}>Interchange Architect</div>
                     <div className={styles.headerButtons} onMouseDown={stopEvent} onDoubleClick={stopEvent}>
+                        <Button className={styles.lang} label="Switch language" onSelect={() => {
+                            const next = getLang() === "zh" ? "en" : "zh";
+                            setLang(next);
+                            act("setLanguage", next);
+                        }}>
+                            <div className={styles.langText}>{getLang() === "zh" ? "EN" : "中"}</div>
+                        </Button>
                         <Button className={styles.close} label={collapsed ? "Expand" : "Collapse"} onSelect={() => act("setPanelCollapsed", !collapsed)}>
                             <img className={classes(styles.closeIcon, !collapsed && styles.chevronOpen)} src={chevronIcon} />
                         </Button>

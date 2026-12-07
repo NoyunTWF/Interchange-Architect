@@ -66,9 +66,18 @@ namespace InterchangeArchitect.Settings
 
         public bool NoDiscordAddress() => DiscordAddress.Length == 0;
 
-        public override void SetDefaults()
-        {
-            PanelX = PanelY = -1f;
+        /// <summary>Interface language: "zh" or "en". Saved with the other panel settings, set by the panel language button.</summary>
+        [SettingsUIHidden] public string Language { get; set; }
+
+        // The language a fresh install starts in. The mod is English; a build with IA_ZH_DEFAULT starts in Chinese instead.
+#if IA_ZH_DEFAULT
+        private const string DefaultLanguage = "zh";
+#else
+        private const string DefaultLanguage = "en";
+#endif
+
+        public override void SetDefaults()        {
+            Language = DefaultLanguage;            PanelX = PanelY = -1f;
             PanelCollapsed = false;
             Priority = Core.Priority.Balanced;
             Size = 0.5f;
