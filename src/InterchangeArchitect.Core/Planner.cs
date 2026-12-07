@@ -146,6 +146,9 @@ namespace InterchangeArchitect.Core
         /// <summary>The last resort on four highways meeting (Planner.LeavingOutMore): only designs leaving out three or four turns.</summary>
         internal bool LeaveOutMore;
 
+        /// <summary>One highway read as a city road (Planner.OneAsStreet): a crossroad of one-way pairs is a service site's too.</summary>
+        internal bool DividedCrossroad;
+
         /// <summary>Plans without the smooth pass (Smooth), for comparing before and after.</summary>
         internal bool Rough;
 
@@ -162,8 +165,11 @@ namespace InterchangeArchitect.Core
             return copy;
         }
 
-        /// <summary>The same request with every highway end (and where it could start instead) read as a city road; null when there is none.</summary>
-        internal PlanRequest WithHighwaysAsStreets()
+        /// <summary>
+        /// The same request with every highway end (or only the ends <paramref name="only"/> lists), and where it could start
+        /// instead, read as a city road; null when there is none.
+        /// </summary>
+        internal PlanRequest WithHighwaysAsStreets(ICollection<int> only = null)
         {
             if (Ends == null || !System.Array.Exists(Ends, end => Modes.Of(end) == LegClass.Highway)) return null;
             OpenEnd Street(OpenEnd end)
@@ -176,7 +182,8 @@ namespace InterchangeArchitect.Core
                 return copy;
             }
             var request = (PlanRequest)MemberwiseClone();
-            request.Ends = System.Array.ConvertAll(Ends, Street);
+            request.Ends = new OpenEnd[Ends.Length];
+            for (int index = 0; index < Ends.Length; index++) request.Ends[index] = only == null || only.Contains(index) ? Street(Ends[index]) : Ends[index];
             return request;
         }
 
@@ -508,6 +515,7 @@ namespace InterchangeArchitect.Core
                     System.Array.Exists(request.Ends, end => end != null && !Site.Invisible(end) && Modes.IsStreet(Modes.Of(end))))
                     plan = Keep(plan, PlanSite(request.WithTwoWayArterials(), cancel), Site.WideRoadCount(request) > 6);
                 if (!plan.Buildable) plan = AsStreets(request, plan, cancel);
+                if (!plan.Buildable) plan = OneAsStreet(request, plan, cancel);
                 if (!plan.Buildable) plan = LeavingOutMore(request, plan, cancel);
                 return plan;
             }
@@ -568,10 +576,48 @@ namespace InterchangeArchitect.Core
                         }
                 return plan;
             }
+            return Adopt(plan, street, StreetsLine);
+        }
+
+        /// <summary>Said first on a plan made with one highway read as a city road.</summary>
+        internal const string OneStreetLine = "A highway interchange has no room here, so one highway meets the other as a city road, with junctions for its turns.";
+
+        /// <summary>
+        /// Two highways crossing where no highway design and no city-road design fits (four one-way pairs on 10 ha): one highway
+        /// carries on and the other is read as a city road it crosses, a diamond's junctions on that road serving every turn
+        /// (Grammar.BuildService). Each highway is tried as the city road, in the legs' order round the middle; the first that
+        /// joins everything is kept. A design picked in the picker is looked for here too (as AsStreets), since the plan's list
+        /// marks these designs as fitting.
+        /// </summary>
+        private static InterchangePlan OneAsStreet(PlanRequest request, InterchangePlan plan, CancellationToken cancel)
+        {
+            if (request?.Ends == null || request.Ends.Length == 0 || System.Array.Exists(request.Ends, end => end?.AtJunction == true))
+                return plan;
+            var site = new Site(request, considerArterials: true);
+            site.ReadLegs();
+            if (site.Kind != SiteKind.System4) return plan;
+            for (int first = 0; first < 2; first++)
+            {
+                var ends = new HashSet<int>();
+                foreach (var leg in new[] { site.Legs[first], site.Legs[first + 2] })
+                    foreach (var carriage in new[] { leg.In, leg.Out })
+                        if (carriage.End >= 0) ends.Add(carriage.End);
+                var service = request.WithHighwaysAsStreets(ends);
+                service.DividedCrossroad = true;
+                // Only a design joining every end with every turn: anything less is the last resort's (LeavingOutMore).
+                var each = PlanSite(service, cancel);
+                if (Shortfall(each) == 0 && !each.AtGrade) return Adopt(plan, each, OneStreetLine);
+            }
+            return plan;
+        }
+
+        /// <summary>A plan made with highways read as city roads, said so first, keeping the highway families' reasons for the picker.</summary>
+        private static InterchangePlan Adopt(InterchangePlan plan, InterchangePlan street, string line)
+        {
             street.SiteLine = plan.SiteLine;
             street.Milliseconds += plan.Milliseconds;
-            street.Messages.Insert(0, StreetsLine);
-            foreach (var alternative in street.Alternatives) alternative.Messages.Insert(0, StreetsLine);
+            street.Messages.Insert(0, line);
+            foreach (var alternative in street.Alternatives) alternative.Messages.Insert(0, line);
             // The picker keeps the highway families' own reasons (read as streets they would only say they need highways).
             var fits = new List<DesignFit>(plan.Fits);
             foreach (var fit in street.Fits)

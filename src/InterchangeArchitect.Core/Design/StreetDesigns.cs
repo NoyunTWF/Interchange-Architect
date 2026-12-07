@@ -523,7 +523,7 @@ namespace InterchangeArchitect.Core.Design
         /// A divided street's two one-way halves from one node out to their own ends, each leaving on its own side of the other
         /// (<paramref name="ahead"/> is the street's line, pointing away from the node); null when they fit, else why not.
         /// </summary>
-        private static string Halves(Layout layout, Leg leg, int node, float2 ahead, int tier)
+        internal static string Halves(Layout layout, Leg leg, int node, float2 ahead, int tier)
         {
             var site = layout.Site;
             float2 point = layout.Nodes[node].Position, left = Plan.Left(ahead);

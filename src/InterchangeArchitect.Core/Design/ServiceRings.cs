@@ -104,6 +104,8 @@ namespace InterchangeArchitect.Core.Design
                 if (leg.Highway) { if (h0 == null) h0 = leg; else h1 = leg; }
                 else { if (r0 == null) r0 = leg; else r1 = leg; }
             }
+            // ponytail: a crossroad of one-way pairs takes the plain junctions only (Grammar.BuildService parts it).
+            if (!r0.TwoWay || !r1.TwoWay) { layout.Failure = "main line: a divided crossroad takes plain junctions only"; return null; }
             var frame = new Frame { R0 = r0, R1 = r1 };
             frame.Mains[0] = Grammar.ServiceMainline(layout, h0.In, h1.Out);
             frame.Mains[1] = Grammar.ServiceMainline(layout, h1.In, h0.Out);
