@@ -91,10 +91,9 @@ Cities: Skylines II is a trademark of Paradox Interactive. Interchange Architect
 	<Screenshot Value="Properties/Screenshots/08.png" />
 	<Screenshot Value="Properties/Screenshots/09.png" />
 	<Tag Value="Code Mod" />
-	<ModVersion Value="1.1.0" />
+	<ModVersion Value="1.2.0" />
 	<GameVersion Value="1.7.*" />
-	<ChangeLog Value="- Tight city spots: a city-road flyover now fits where highways meet in a small area, and two highways of one-way pairs crossing in about 320 x 320 m get every turn, one crossing the other as a divided city road with a diamond or single-point junction. Where even that has no room, it builds the through roads and the turns that fit, and names the turns it leaves out.
-- Faster planning, and the game stays smooth while a design is planned and while it is on show." />
+	<ChangeLog Value="- New Anarchy switch under Settings, off by default. With it on, the tool builds the closest design even where it breaks the rules or the game objects (too steep, overlapping, too low), makes a drawn area bigger when no design fits in it, and lists the spots to fix by hand. It still never changes a road the design does not join, and Remove last interchange takes it all away." />
 	<!--The forum thread whose replies show as the Discussion on the mod page-->
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/mod-interchange-architect-interchanges-that-fit-your-roads-discussion-feedback.1952803/" />
 	<ExternalLink Type="github" Url="https://github.com/TevBenji/Interchange-Architect" />

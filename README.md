@@ -2,7 +2,7 @@
 
 <img align="right" src="src/InterchangeArchitect/Properties/Thumbnail.png" alt="Interchange Architect" width="260">
 
-<img alt="Version" src="https://img.shields.io/badge/version-1.1.0-1f6feb">
+<img alt="Version" src="https://img.shields.io/badge/version-1.2.0-1f6feb">
 <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-c2410c"></a>
 <img alt="Game version" src="https://img.shields.io/badge/Cities%3A%20Skylines%20II-1.7-0e7490">
 
@@ -86,6 +86,7 @@ Every setting is in the panel and designs again when changed.
 | Priority | Balanced | What to favour when several designs fit: Balanced, Traffic flow, Looks, Compact, Cheapest, Low profile, Quiet, Fits the land, Room to grow or Safety |
 | Size | Middle | From Compact (city-friendly lengths) to Realistic (full real-world ramp and merge lengths) |
 | Shape the ground | On | Cuts and fills so ramps sit on embankments instead of tall bridges; undone on removal |
+| Anarchy | Off | Builds the closest design even where it breaks the rules or the game objects, makes a drawn area bigger when nothing fits, and lists the spots to fix by hand |
 | Lanes | Auto | Set one road end's lanes by hand; the design splits the road where you ask |
 | Design type | Auto | Pick a named design yourself, or one you saved |
 

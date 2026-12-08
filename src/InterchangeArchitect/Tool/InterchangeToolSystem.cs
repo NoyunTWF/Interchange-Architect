@@ -64,6 +64,9 @@ namespace InterchangeArchitect.Tool
         private float pickMargin = PickMargin;
         private bool autoGrown;
 
+        /// <summary>Said first on the plan after anarchy grew a drawn area (AdoptRoom), then dropped.</summary>
+        private string anarchyNote;
+
         // How much more room every turn needs, found on a worker after the plan is on show.
         private Task<(float Metres, string Line)> roomTask;
         private CancellationTokenSource roomCancel;
@@ -183,6 +186,7 @@ namespace InterchangeArchitect.Tool
             if (SiteGeometry.CrossesItself(corners, true)) { Message("The outline crosses itself. Move a corner first."); return; }
             Remember();
             areaClosed = true;
+            autoGrown = false;
             Replan();
         }
 
@@ -497,6 +501,7 @@ namespace InterchangeArchitect.Tool
                 Priority = settings?.Priority ?? Priority.Balanced,
                 Size = math.saturate(settings?.Size ?? 0.5f),
                 ShapeGround = settings?.ShapeGround ?? true,
+                Anarchy = settings?.Anarchy ?? false,
                 LaneChoices = Choices(snapshot.Ends),
             };
             ApplyPick(request);
@@ -560,6 +565,7 @@ namespace InterchangeArchitect.Tool
             State.Summary = plan.SummaryLine;
             // The planner's own lines on movements it chose not to serve go with its messages, in plain words; the detail is logged.
             State.Messages = Core.Plain.Lines(plan.Messages.Concat(plan.LeftOut)).ToArray();
+            if (anarchyNote != null) { State.Messages = new[] { anarchyNote }.Concat(State.Messages).ToArray(); anarchyNote = null; }
             if (State.Stage != ToolStage.Building) State.Stage = plan.Buildable ? ToolStage.Planned : ToolStage.Drawing;
             if (!IsActive && State.Stage != ToolStage.Building) State.Stage = ToolStage.Closed;
             ShowDesign();

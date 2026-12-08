@@ -27,6 +27,8 @@ export interface Settings {
     /** 0 Compact … 1 Realistic. */
     size: number;
     shapeGround: boolean;
+    /** Builds the closest design even where it breaks the rules or the game objects (off by default). */
+    anarchy: boolean;
 }
 
 export interface PanelPlace { x: number; y: number; }
@@ -214,6 +216,7 @@ export function readState(raw: unknown): ToolState {
             priority: PRIORITIES.some(entry => entry.id === settings.priority) ? settings.priority as Priority : "Balanced",
             size: number(settings.size, 0.5, 0, 1),
             shapeGround: flag(settings.shapeGround, true),
+            anarchy: flag(settings.anarchy, false),
         },
     };
 }

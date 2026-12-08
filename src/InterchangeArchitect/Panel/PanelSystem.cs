@@ -64,6 +64,7 @@ namespace InterchangeArchitect.Panel
                     SavePlanSetting(settings => settings.Size = (float)Math.Max(0, Math.Min(1, Math.Round(value * 10) / 10)));
                 });
                 Trigger<bool>("setShapeGround", value => SavePlanSetting(settings => settings.ShapeGround = value));
+                Trigger<bool>("setAnarchy", value => SavePlanSetting(settings => settings.Anarchy = value));
                 AddBinding(new TriggerBinding<double, double>(Group, "setPanelPlace", (x, y) => Safe("setPanelPlace", () => SavePanel(settings =>
                 {
                     if (double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(y) || double.IsInfinity(y)) return;
@@ -153,6 +154,7 @@ namespace InterchangeArchitect.Panel
             json.Append(",\"priority\":"); String(json, settings.Priority.ToString());
             json.Append(",\"size\":").Append(Number(settings.Size));
             json.Append(",\"shapeGround\":").Append(settings.ShapeGround ? "true" : "false");
+            json.Append(",\"anarchy\":").Append(settings.Anarchy ? "true" : "false");
             return json.Append('}').ToString();
         }
 

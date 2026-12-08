@@ -350,6 +350,13 @@ namespace InterchangeArchitect.Tool
                     run.Report.Add(run.Order.FellBack.Count == 0 ? $"Ramps made in the style of the Road Builder highway '{run.RoadBuilderStyle}'."
                         : "Road Builder's ramps weren't ready in time, so the ramps are the game's own highways.");
                 if (roads.Allowed.Count > 0) run.Report.Add($"{BuildChecks.Words(roads.Allowed.Count, "harmless mark")} of the game's let through (the log lists them).");
+                // Anarchy: what the game objected to and where, so the player can fix it by hand.
+                if (roads.Forced.Count > 0 || roads.UnnamedForced > 0)
+                {
+                    var places = ErrorGate.Lines(roads.Forced, Middle(run.Boundary));
+                    if (roads.UnnamedForced > 0) places.Add($"{BuildChecks.Words(roads.UnnamedForced, "piece")} the game marked without saying why");
+                    run.Report.Add("Anarchy: built though the game objected. Check these spots and fix them by hand: " + string.Join("; ", places) + ".");
+                }
                 foreach (var line in checks.Lines) Log("check: " + line);
                 FinishBuild(true, summary);
             }

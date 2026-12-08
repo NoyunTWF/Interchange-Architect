@@ -228,10 +228,13 @@ namespace InterchangeArchitect.Tool
             if (metres <= 0f) return;
             Log(Invariant($"room: {line}"));
             State.RoomMetres = metres;
-            // Picking leaves the area to the tool: it takes the room the design needs, once per set of picked ends.
-            if (State.Picking && !autoGrown && State.Stage != ToolStage.Building)
+            // Picking leaves the area to the tool: it takes the room the design needs, once per set of picked ends. Anarchy does
+            // the same once for a drawn area no design fits in, and the next plan says so (Ctrl+Z takes it back).
+            bool anarchy = !State.Picking && Mod.Settings?.Anarchy == true && Plan?.Buildable != true;
+            if ((State.Picking || anarchy) && !autoGrown && State.Stage != ToolStage.Building)
             {
                 autoGrown = true;
+                if (anarchy) anarchyNote = Invariant($"Anarchy: no design fitted the area you drew, so it was made {metres:0} m bigger on every side. Ctrl+Z takes it back.");
                 GrowArea();
                 return;
             }

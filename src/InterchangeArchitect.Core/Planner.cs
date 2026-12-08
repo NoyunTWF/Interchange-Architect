@@ -105,6 +105,12 @@ namespace InterchangeArchitect.Core
         /// <summary>Cut and fill so ramps sit on the ground instead of tall bridges where they can (on by default).</summary>
         public bool ShapeGround = true;
 
+        /// <summary>
+        /// The player's anarchy switch (off by default): where no design passes every rule, the one breaking the fewest is built
+        /// anyway, saying what it breaks (Planner.Lawless); the game's own objections at Build are let through and said too.
+        /// </summary>
+        public bool Anarchy;
+
         /// <summary>Breaks exact ties between designs; the same request and seed always give the same plan.</summary>
         public uint Seed;
 
@@ -145,6 +151,9 @@ namespace InterchangeArchitect.Core
 
         /// <summary>The last resort on four highways meeting (Planner.LeavingOutMore): only designs leaving out three or four turns.</summary>
         internal bool LeaveOutMore;
+
+        /// <summary>The anarchy pass (Planner.Lawless): the search keeps the design breaking the fewest rules when none passes.</summary>
+        internal bool BuildBroken;
 
         /// <summary>One highway read as a city road (Planner.OneAsStreet): a crossroad of one-way pairs is a service site's too.</summary>
         internal bool DividedCrossroad;
@@ -527,6 +536,7 @@ namespace InterchangeArchitect.Core
                 if (!plan.Buildable) plan = AsStreets(request, plan, cancel);
                 if (!plan.Buildable) plan = OneAsStreet(request, plan, cancel);
                 if (!plan.Buildable) plan = LeavingOutMore(request, plan, cancel);
+                if (!plan.Buildable && request.Anarchy) plan = Lawless(request, plan, cancel);
                 return plan;
             }
             return PlanLarge(request, new LargeSiteSearch(cancel));
@@ -556,6 +566,32 @@ namespace InterchangeArchitect.Core
             more.Fits.AddRange(plan.Fits);
             more.Milliseconds = plan.Milliseconds + clock.Elapsed.TotalMilliseconds;
             return more;
+        }
+
+        /// <summary>
+        /// Anarchy (the player's switch): nothing passes every rule, so the tries are made once more (as drawn, rebuilt, then
+        /// tight), each keeping the design that breaks the fewest (Search.Lawless), which says what it breaks. A site where no design
+        /// takes shape at all still says how much room it needs: there is nothing to build.
+        /// </summary>
+        private static InterchangePlan Lawless(PlanRequest request, InterchangePlan plan, CancellationToken cancel)
+        {
+            if (request?.Ends == null || request.Ends.Length == 0 || System.Array.Exists(request.Ends, end => end?.AtJunction == true)) return plan;
+            var clock = Stopwatch.StartNew();
+            var loose = request.At(request.Size, request.Tight);
+            loose.BuildBroken = true;
+            var built = PlanSite(loose, cancel);
+            if (!built.Buildable) return plan;
+            // The anarchy line first, before the tight try's note.
+            var shown = new List<InterchangePlan> { built };
+            shown.AddRange(built.Alternatives);
+            foreach (var each in shown)
+            {
+                int at = each.Messages.FindIndex(message => message.StartsWith(Design.Search.AnarchyLine, System.StringComparison.Ordinal));
+                if (at > 0) { string line = each.Messages[at]; each.Messages.RemoveAt(at); each.Messages.Insert(0, line); }
+            }
+            built.SiteLine = plan.SiteLine;
+            built.Milliseconds = plan.Milliseconds + clock.Elapsed.TotalMilliseconds;
+            return built;
         }
 
         /// <summary>Said first on a plan made with the highways read as city roads.</summary>
