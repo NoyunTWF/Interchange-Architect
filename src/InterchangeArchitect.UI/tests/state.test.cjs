@@ -16,7 +16,7 @@ const CLOSED = {
     reason: "", description: "", design: 0, designs: 0, ramps: 0, bridges: 0, levels: 0, progress: 0, canBuild: false,
     canRemove: false, removeSummary: "", report: [], warning: "", messages: [], discord: false,
     picking: true, picked: 0, roomMetres: 0, roomLine: "", laneEnd: "", laneEndLanes: 0, laneWays: [],
-    settings: { panelX: -1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true },
+    settings: { panelX: -1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true, anarchy: false },
     picker: {
         pick: "", options: [], failed: "", others: [], cramped: "", canSave: false, custom: false, canEdit: false, turns: [], choices: [],
         collectorsShown: false, collectors: false, levels: 0, mostLevels: 6, longestName: 32,
@@ -49,7 +49,7 @@ test("fields of the wrong type fall back, and numbers are clamped and whole wher
     assert.equal(state.summary, "");
     assert.deepEqual(state.messages, ["a", "b"]);
     assert.equal(state.discord, false);
-    assert.deepEqual(state.settings, { panelX: 1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true });
+    assert.deepEqual(state.settings, { panelX: 1, panelY: -1, panelCollapsed: false, priority: "Balanced", size: 0.5, shapeGround: true, anarchy: false });
 });
 
 test("the design, build and removal fields are read, clamped and fall back by type", async () => {
@@ -94,6 +94,8 @@ test("the settings: a known priority is kept, anything else is Balanced; size is
     assert.equal(readState({ settings: { size: "big" } }).settings.size, 0.5);
     assert.equal(readState({ settings: { shapeGround: false } }).settings.shapeGround, false);
     assert.equal(readState({ settings: { shapeGround: "no" } }).settings.shapeGround, true);
+    assert.equal(readState({ settings: { anarchy: true } }).settings.anarchy, true);
+    assert.equal(readState({ settings: { anarchy: "yes" } }).settings.anarchy, false);
     assert.equal(PRIORITIES.length, 10);
 });
 

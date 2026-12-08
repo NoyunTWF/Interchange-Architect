@@ -21,11 +21,12 @@ export const TIPS: Record<string, string> = {
     "Levels": "How many road levels stack up where the design crosses itself. Fewer levels means lower, cheaper bridges.",
     "Design": "Which of the designs that fit this site you are looking at. The first is the best for your priority.",
     "Next design": "Shows the next-best design for this site. After the last one it goes back to the first.",
-    "Build": "Builds the design on the map in one go: the ground first, then every road. Nothing is built if the game would refuse any piece.",
+    "Build": "Builds the design on the map in one go: the ground first, then every road. Nothing is built if the game would refuse any piece, unless Anarchy is on.",
     "Remove last interchange": "Takes away what the last build made, opens the road ends again and puts the ground back.",
     "Priority": "What the design should favour when several fit. Changing it designs the interchange again.",
     "Size": "Compact keeps ramps and merges short for cities. Realistic uses full real-world lengths. Changing it designs the interchange again.",
     "Shape the ground": "Cuts and fills the ground so ramps sit on it instead of on tall bridges where they can. The ground goes back if you remove the interchange.",
+    "Anarchy": "Builds the closest design even where it breaks the rules or the game objects, then tells you which spots to fix by hand.",
     "Report a bug": "Opens a new issue on GitHub. Add a screenshot and your InterchangeArchitect.log.",
     "Discord": "Questions, ideas and news.",
 };
@@ -39,6 +40,7 @@ export const HELP: Record<string, string> = {
     priority: "Every design that fits is scored. The priority decides what counts most in that score, so a different priority can pick a different design.",
     size: "Real interchanges have long ramps and merges. Compact shortens them so the interchange fits a city; Realistic keeps them as engineers would.",
     ground: "With this on, the build raises or lowers the ground under ramps near it, so they sit on banks instead of tall bridges. With it off the ground is left as it is.",
+    anarchy: "Off, the planner only shows designs that pass every rule, and Build stops if the game objects to any piece. On, where no design fits the area you drew it makes the area bigger (Ctrl+Z takes it back), where none passes every rule it shows the one that breaks the fewest, and Build goes ahead even if the game objects (too steep, overlapping, too low). It lists the spots that are off, so you can fix them by hand. It never changes a road the design doesn't join, and Remove last interchange still takes it all away.",
     build: "Build makes the whole interchange in one go and checks it afterwards: every way through, and the clearance at each crossing. Remove last interchange takes all of it away again, leaves your own roads as they were with their ends open, and puts the ground back.",
 };
 /** The row's description from TIPS, or `text` when it depends on the state. */

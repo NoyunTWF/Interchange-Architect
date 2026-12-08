@@ -86,6 +86,7 @@ Every setting is in the panel and designs again when changed.
 | Priority | Balanced | What to favour when several designs fit: Balanced, Traffic flow, Looks, Compact, Cheapest, Low profile, Quiet, Fits the land, Room to grow or Safety |
 | Size | Middle | From Compact (city-friendly lengths) to Realistic (full real-world ramp and merge lengths) |
 | Shape the ground | On | Cuts and fills so ramps sit on embankments instead of tall bridges; undone on removal |
+| Anarchy | Off | Builds the closest design even where it breaks the rules or the game objects, makes a drawn area bigger when nothing fits, and lists the spots to fix by hand |
 | Lanes | Auto | Set one road end's lanes by hand; the design splits the road where you ask |
 | Design type | Auto | Pick a named design yourself, or one you saved |
 

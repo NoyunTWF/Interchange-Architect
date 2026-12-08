@@ -74,6 +74,29 @@ namespace InterchangeArchitect.Core.Design
             return result.Built;
         }
 
+        /// <summary>Shown first on an anarchy plan (Planner.Lawless), before the rules it breaks.</summary>
+        internal const string AnarchyLine = "Anarchy is on: no design passes every rule here, so the closest one is built anyway. Check these spots and fix them by hand:";
+
+        /// <summary>
+        /// The anarchy pass: every solved design was refused by a rule (Choose checked them all), so the one breaking the fewest is
+        /// kept, the better scored of equals, and its plan lists what it breaks.
+        /// </summary>
+        private static InterchangePlan Lawless(Site site, PlanRequest request, InterchangePlan plan, List<Result> solved, CancellationToken cancel)
+        {
+            InterchangePlan best = null;
+            List<string> worst = null;
+            foreach (var result in solved)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var built = Checked(site, request, result, plan.Movements, out var broken);
+                if (best == null || broken.Count < worst.Count) { best = built; worst = broken; }
+            }
+            if (best == null) return null;
+            // ponytail: the first five; the log has the rest (Rules.Check said them all).
+            best.Messages.Insert(0, AnarchyLine + " " + string.Join("; ", worst.Take(5)) + (worst.Count > 5 ? string.Format(CultureInfo.InvariantCulture, "; and {0} more.", worst.Count - 5) : "."));
+            return best;
+        }
+
         private static bool PillarOnRoad(string broken) => broken.Contains("would stand on a road below");
 
         private static bool GroundedDeck(string broken) =>
@@ -126,6 +149,7 @@ namespace InterchangeArchitect.Core.Design
             if (picking) solved = Picker.Picked(request, solved);
             var refused = new List<string>();
             var best = Choose(site, request, plan, solved, refused, cancel);
+            if (best == null && request.BuildBroken) best = Lawless(site, request, plan, solved, cancel);
             // Nothing serves every turn within the rules: on the tight try, the designs again, each allowed to leave out a turn
             // (then two) whose ramp can't fit.
             void LeaveOut(int fewest, int most)

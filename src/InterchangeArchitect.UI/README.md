@@ -52,7 +52,7 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `laneEndLanes` | number | Its lanes in, 0-100 |
 | `laneWays` | object[] | Its ways through, left turns first: `words` (e.g. "Left to the north") and `lanes` the player gave it, 0-100 (0 = the planner's choice); at most 100, empty words dropped |
 | `picker` | object | The design picker, below |
-| `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, -1-1, below 0 for its usual place), `panelCollapsed`; `priority` (one of `Balanced`, `TrafficFlow`, `Looks`, `Compact`, `Cheapest`, `LowProfile`, `Quiet`, `FitsTheLand`, `RoomToGrow`, `Safety`; anything else reads as `Balanced`), `size` (0 Compact to 1 Realistic, 0.5 by default), `shapeGround` (true by default) |
+| `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, -1-1, below 0 for its usual place), `panelCollapsed`; `priority` (one of `Balanced`, `TrafficFlow`, `Looks`, `Compact`, `Cheapest`, `LowProfile`, `Quiet`, `FitsTheLand`, `RoomToGrow`, `Safety`; anything else reads as `Balanced`), `size` (0 Compact to 1 Realistic, 0.5 by default), `shapeGround` (true by default), `anarchy` (false by default) |
 
 | Trigger | Argument | Does |
 |---|---|---|
@@ -70,6 +70,7 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `setPriority` | string | One of the ten priority names; re-plans |
 | `setSize` | number | 0-1 in steps of 0.1, sent once when a drag ends; re-plans |
 | `setShapeGround` | boolean | Shape the ground on or off; re-plans |
+| `setAnarchy` | boolean | Anarchy on or off; re-plans |
 | `setPanelPlace` | number, number | Saves the panel's place; below 0 puts it back |
 | `setPanelCollapsed` | boolean | Folds or unfolds the panel |
 | `openLink` | `bug` or `discord` | Opens that link; any other key does nothing |

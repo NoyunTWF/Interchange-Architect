@@ -71,8 +71,8 @@ namespace InterchangeArchitect.Build
     /// <summary>
     /// The game's refusals, sorted and said in plain words. Every mark the allow list doesn't cover stops the build: forced through
     /// in the test city (29 November 2026, runs 20261129-160727, -162749 and -181450), no kind of refusal came out as a proper
-    /// interchange every time, so none is forced, and an Anarchy-like "Build anyway" was left out. A refusal is fixed in the
-    /// design's geometry, never by forcing it.
+    /// interchange every time, so none is forced by default: a refusal is fixed in the design's geometry. The player's anarchy
+    /// switch (off by default, 8 December 2026) forces them all and says where each was, to fix by hand.
     /// </summary>
     public static class ErrorGate
     {
@@ -128,7 +128,7 @@ namespace InterchangeArchitect.Build
             }
             string text = "The game says " + string.Join("; ", said) + ".";
             if (forced.Count > 0) text += " Built anyway in testing, " + string.Join(", and ", forced) + ".";
-            return text + " Try the next design, another size or a larger area.";
+            return text + " Try the next design, another size or a larger area, or turn on Anarchy to build it anyway and fix it by hand.";
         }
 
         /// <summary>

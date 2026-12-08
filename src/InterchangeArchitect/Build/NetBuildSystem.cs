@@ -88,8 +88,11 @@ namespace InterchangeArchitect.Build
         /// <summary>The marks the allow list let through, each with the entry that allowed it.</summary>
         public readonly List<string> Allowed = new List<string>();
 
-        /// <summary>The marks the test runner's "apply anyway" forced through, on an applied build: for its experiments only.</summary>
+        /// <summary>The marks forced through on an applied build: the player's anarchy switch, or the test runner's "apply anyway".</summary>
         public readonly List<GateError> Forced = new List<GateError>();
+
+        /// <summary>Pieces the game marked without naming why, let through by the anarchy switch.</summary>
+        public int UnnamedForced;
 
         /// <summary>The edges and nodes the build made: what an undo removes.</summary>
         public readonly List<Entity> Edges = new List<Entity>();
@@ -147,6 +150,7 @@ namespace InterchangeArchitect.Build
         private string _refusals = "", _refusalWords = "", _clearReason = "";
         private readonly List<string> _allowed = new List<string>();
         private readonly List<GateError> _forced = new List<GateError>(), _refusedMarks = new List<GateError>();
+        private int _unnamedForced;
 
         public bool Busy { get; private set; }
 
@@ -175,6 +179,7 @@ namespace InterchangeArchitect.Build
             _refusals = _refusalWords = _clearReason = "";
             _allowed.Clear();
             _forced.Clear();
+            _unnamedForced = 0;
             _refusedMarks.Clear();
             _joined.Clear();
             _before.Clear();
@@ -245,20 +250,26 @@ namespace InterchangeArchitect.Build
                     bool? verdict = null;
                     ReviewTemporaries(ref verdict);
                     if (verdict == false) { Clear(frame, "cleared after review"); return; }
-                    // The test runner's "apply anyway" forces every mark, to see what the game builds.
-                    var gate = ErrorGate.Judge(errors, _order.Joints, verdict == true);
+                    // The player's anarchy switch lets every mark through, the build then saying where each was; the test runner's
+                    // "apply anyway" does too, to see what the game builds. Neither lets the game change a road the build doesn't join.
+                    bool anarchy = Mod.Settings?.Anarchy == true;
+                    var gate = ErrorGate.Judge(errors, _order.Joints, verdict == true || anarchy);
                     _allowed.AddRange(gate.Allowed);
                     _forced.AddRange(gate.Forced);
                     foreach (var line in _allowed) Mod.Logger.Info("Interchange Architect roads: " + line);
-                    foreach (var mark in _forced) Mod.Logger.Info("Interchange Architect roads: forced for the test runner: " + mark.Text);
+                    foreach (var mark in _forced) Mod.Logger.Info($"Interchange Architect roads: forced ({(anarchy ? "anarchy" : "test runner")}): {mark.Text}");
                     var refused = gate.Refused.Select(mark => mark.Text).ToList();
                     _refusedMarks.AddRange(gate.Refused);
                     // Temporaries marked with an error but with no icon to name the reason still stop the build.
                     int marked = TemporaryErrors.MarkedCount(EntityManager);
                     if (refused.Count == 0 && marked > 0 && errors.Count == 0 && verdict != true)
                     {
-                        refused.Add($"{marked} pieces marked with an error the game didn't name");
-                        _refusalWords = ErrorGate.UnnamedWords;
+                        if (anarchy) _unnamedForced = marked;
+                        else
+                        {
+                            refused.Add($"{marked} pieces marked with an error the game didn't name");
+                            _refusalWords = ErrorGate.UnnamedWords;
+                        }
                     }
                     _refusedCount = refused.Count;
                     _refusals = string.Join(", ", refused);
@@ -741,7 +752,7 @@ namespace InterchangeArchitect.Build
             bool applied = details == "applied";
             var report = new NetBuildReport { Pieces = _order?.Pieces.Count ?? 0, Refused = applied ? 0 : _refusedCount, Refusals = _refusals, RefusalWords = _refusalWords, Applied = applied };
             report.Allowed.AddRange(_allowed);
-            if (applied) report.Forced.AddRange(_forced);
+            if (applied) { report.Forced.AddRange(_forced); report.UnnamedForced = _unnamedForced; }
             else report.RefusedMarks.AddRange(_refusedMarks);
             try { if (report.Applied) FindBuilt(report); }
             catch (Exception exception) { Mod.Logger.Warn("Interchange Architect roads: finding what was built failed: " + exception.Message); }
