@@ -91,9 +91,9 @@ Cities: Skylines II is a trademark of Paradox Interactive. Interchange Architect
 	<Screenshot Value="Properties/Screenshots/08.png" />
 	<Screenshot Value="Properties/Screenshots/09.png" />
 	<Tag Value="Code Mod" />
-	<ModVersion Value="1.2.0" />
+	<ModVersion Value="1.2.1" />
 	<GameVersion Value="1.7.*" />
-	<ChangeLog Value="- New Anarchy switch under Settings, off by default. With it on, the tool builds the closest design even where it breaks the rules or the game objects (too steep, overlapping, too low), makes a drawn area bigger when no design fits in it, and lists the spots to fix by hand. It still never changes a road the design does not join, and Remove last interchange takes it all away." />
+	<ChangeLog Value="- Anarchy is now on by default, for everyone: where no design passes every rule, the closest one is built anyway and the panel lists the spots to fix by hand, and a drawn area no design fits in is made bigger. Turn it off under Settings for the strict rules." />
 	<!--The forum thread whose replies show as the Discussion on the mod page-->
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/mod-interchange-architect-interchanges-that-fit-your-roads-discussion-feedback.1952803/" />
 	<ExternalLink Type="github" Url="https://github.com/TevBenji/Interchange-Architect" />
