@@ -252,7 +252,7 @@ namespace InterchangeArchitect.Build
                     if (verdict == false) { Clear(frame, "cleared after review"); return; }
                     // The player's anarchy switch lets every mark through, the build then saying where each was; the test runner's
                     // "apply anyway" does too, to see what the game builds. Neither lets the game change a road the build doesn't join.
-                    bool anarchy = Mod.Settings?.Anarchy == true;
+                    bool anarchy = Mod.Settings?.AnarchyOn == true;
                     var gate = ErrorGate.Judge(errors, _order.Joints, verdict == true || anarchy);
                     _allowed.AddRange(gate.Allowed);
                     _forced.AddRange(gate.Forced);

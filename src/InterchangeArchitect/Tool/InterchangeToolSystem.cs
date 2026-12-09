@@ -501,7 +501,7 @@ namespace InterchangeArchitect.Tool
                 Priority = settings?.Priority ?? Priority.Balanced,
                 Size = math.saturate(settings?.Size ?? 0.5f),
                 ShapeGround = settings?.ShapeGround ?? true,
-                Anarchy = settings?.Anarchy ?? false,
+                Anarchy = settings?.AnarchyOn ?? true,
                 LaneChoices = Choices(snapshot.Ends),
             };
             ApplyPick(request);

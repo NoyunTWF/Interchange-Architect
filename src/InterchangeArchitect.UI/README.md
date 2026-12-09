@@ -52,7 +52,7 @@ Group: `InterchangeArchitect`. Value: `state`, a `ValueBinding<string>` carrying
 | `laneEndLanes` | number | Its lanes in, 0-100 |
 | `laneWays` | object[] | Its ways through, left turns first: `words` (e.g. "Left to the north") and `lanes` the player gave it, 0-100 (0 = the planner's choice); at most 100, empty words dropped |
 | `picker` | object | The design picker, below |
-| `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, -1-1, below 0 for its usual place), `panelCollapsed`; `priority` (one of `Balanced`, `TrafficFlow`, `Looks`, `Compact`, `Cheapest`, `LowProfile`, `Quiet`, `FitsTheLand`, `RoomToGrow`, `Safety`; anything else reads as `Balanced`), `size` (0 Compact to 1 Realistic, 0.5 by default), `shapeGround` (true by default), `anarchy` (false by default) |
+| `settings` | object | `panelX` and `panelY` (the panel's top-left corner as a fraction of the screen, -1-1, below 0 for its usual place), `panelCollapsed`; `priority` (one of `Balanced`, `TrafficFlow`, `Looks`, `Compact`, `Cheapest`, `LowProfile`, `Quiet`, `FitsTheLand`, `RoomToGrow`, `Safety`; anything else reads as `Balanced`), `size` (0 Compact to 1 Realistic, 0.5 by default), `shapeGround` (true by default), `anarchy` (true by default) |
 
 | Trigger | Argument | Does |
 |---|---|---|

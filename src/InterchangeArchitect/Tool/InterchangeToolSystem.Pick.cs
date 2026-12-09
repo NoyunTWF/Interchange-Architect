@@ -230,7 +230,7 @@ namespace InterchangeArchitect.Tool
             State.RoomMetres = metres;
             // Picking leaves the area to the tool: it takes the room the design needs, once per set of picked ends. Anarchy does
             // the same once for a drawn area no design fits in, and the next plan says so (Ctrl+Z takes it back).
-            bool anarchy = !State.Picking && Mod.Settings?.Anarchy == true && Plan?.Buildable != true;
+            bool anarchy = !State.Picking && Mod.Settings?.AnarchyOn == true && Plan?.Buildable != true;
             if ((State.Picking || anarchy) && !autoGrown && State.Stage != ToolStage.Building)
             {
                 autoGrown = true;

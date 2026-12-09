@@ -50,11 +50,14 @@ namespace InterchangeArchitect.Settings
 
         [SettingsUIHidden] public bool ShapeGround { get; set; }
 
-        /// <summary>Builds the closest design even where it breaks the rules or the game objects, then says what to fix (off by default).</summary>
-        [SettingsUIHidden] public bool Anarchy { get; set; }
+        /// <summary>
+        /// Builds the closest design even where it breaks the rules or the game objects, then says what to fix (on by default since
+        /// 1.2.1). A new name for 1.2.0's off-by-default "Anarchy", so every saved settings file starts with it on.
+        /// </summary>
+        [SettingsUIHidden] public bool AnarchyOn { get; set; }
 
         /// <summary>The settings a plan depends on, as one string: a plan made under another one is stale.</summary>
-        public string PlanSignature() => Priority + "|" + Size.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + ShapeGround + "|" + Anarchy;
+        public string PlanSignature() => Priority + "|" + Size.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + ShapeGround + "|" + AnarchyOn;
 
         [Exclude]
         [SettingsUIButton]
@@ -76,7 +79,7 @@ namespace InterchangeArchitect.Settings
             Priority = Core.Priority.Balanced;
             Size = 0.5f;
             ShapeGround = true;
-            Anarchy = false;
+            AnarchyOn = true;
         }
 
         /// <summary>
