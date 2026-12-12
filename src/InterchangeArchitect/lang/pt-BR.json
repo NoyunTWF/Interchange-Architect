@@ -171,7 +171,7 @@
     "IA.Design.Turbine.T.road": "Turbina T (estrada)",
     "IA.Design.Half.cloverleaf.road": "meio trevo (estrada)",
     "IA.Design.Directional.Y.road": "Direcional Y (estrada)",
-    "IA.Anarchy": "Anarquia",
+    "IA.Anarchy": "Anarquia (Anarchy)",
     "IA.Tip.Anarchy": "Constrói o projeto mais próximo mesmo que viole regras ou o jogo se oponha, e mostra os pontos para corrigir à mão.",
     "IA.Help.anarchy": "Desativado: o planejador mostra apenas projetos que passam em todas as regras, e Construir para se o jogo se opuser a alguma peça. Ativado: se nenhum projeto couber na área desenhada, ela é aumentada uma vez (Ctrl+Z desfaz); se nenhum passar em todas as regras, mostra o que viola menos; e Construir continua mesmo que o jogo se oponha (muito inclinado, sobreposto, muito baixo). Ele lista os pontos problemáticos para você corrigir à mão. Nunca altera uma estrada que o projeto não conecta, e Remover o último trevo continua removendo tudo.",
 }

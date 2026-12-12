@@ -102,6 +102,7 @@ The mod copies `lang/**` into the build output; to publish, `tools/publish-mod.p
   `DesignPicker.tsx`) and is passed as the fallback.
 - Tooltip bodies are looked up by the English label through `TIP_IDS`; a renamed label needs its map entry updated.
 - The design-name map is keyed by the planner's English labels; if planner wording changes, update that map with it.
+- Names players know by their English term keep it in parentheses in translations: the Anarchy mod name (无政府（Anarchy）), the design names DDI, SPUI, Parclo, CloverStack and Pretzel.
 
 ## Fallback order
 

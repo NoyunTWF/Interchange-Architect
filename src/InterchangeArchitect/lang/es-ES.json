@@ -171,7 +171,7 @@
     "IA.Design.Turbine.T.road": "Turbina T (carretera)",
     "IA.Design.Half.cloverleaf.road": "Semitrébol (carretera)",
     "IA.Design.Directional.Y.road": "Direccional Y (carretera)",
-    "IA.Anarchy": "Anarquía",
+    "IA.Anarchy": "Anarquía (Anarchy)",
     "IA.Tip.Anarchy": "Construye el diseño más cercano aunque incumpla reglas o el juego se oponga, y te dice qué puntos corregir a mano.",
     "IA.Help.anarchy": "Desactivado: el planificador solo muestra diseños que cumplen todas las reglas, y Construir se detiene si el juego se opone a alguna pieza. Activado: si ningún diseño cabe en el área dibujada, la agranda una vez (Ctrl+Z lo deshace); si ninguno cumple todas las reglas, muestra el que menos incumple; y Construir sigue adelante aunque el juego se oponga (demasiado empinado, superpuesto, demasiado bajo). Enumera los puntos problemáticos para que los corrijas a mano. Nunca cambia una carretera que el diseño no conecta, y Quitar el último enlace sigue retirándolo todo.",
 }
