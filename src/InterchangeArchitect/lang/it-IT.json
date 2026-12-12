@@ -171,4 +171,7 @@
     "IA.Design.Turbine.T.road": "Turbina T (strada)",
     "IA.Design.Half.cloverleaf.road": "Mezzo quadrifoglio (strada)",
     "IA.Design.Directional.Y.road": "Direzionale Y (strada)",
+    "IA.Anarchy": "Anarchia",
+    "IA.Tip.Anarchy": "Costruisce il progetto più vicino anche se viola le regole o il gioco si oppone, poi indica i punti da correggere a mano.",
+    "IA.Help.anarchy": "Disattivato: il pianificatore mostra solo progetti che rispettano tutte le regole e Costruisci si ferma se il gioco si oppone a un pezzo. Attivato: se nessun progetto entra nell'area disegnata, la ingrandisce una volta (Ctrl+Z annulla); se nessuno rispetta tutte le regole, mostra quello che ne viola meno; e Costruisci procede anche se il gioco si oppone (troppo ripido, sovrapposto, troppo basso). Elenca i punti problematici così puoi correggerli a mano. Non modifica mai una strada che il progetto non collega, e Rimuovi l'ultimo svincolo rimuove sempre tutto.",
 }

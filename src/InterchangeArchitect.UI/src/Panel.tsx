@@ -362,7 +362,7 @@ function InterchangePanel() {
                             <SizeRow value={state.settings.size} disabled={building} />
                             <ToggleRow label="IA.Shape.the.ground" tip="Shape the ground" help="ground" value={state.settings.shapeGround} disabled={building}
                                 onChange={value => act("setShapeGround", value)} />
-                            <ToggleRow label="Anarchy" help="anarchy" value={state.settings.anarchy} disabled={building}
+                            <ToggleRow label="IA.Anarchy" tip="Anarchy" help="anarchy" value={state.settings.anarchy} disabled={building}
                                 onChange={value => act("setAnarchy", value)} />
                         </Section> : null}
 

@@ -171,4 +171,7 @@
     "IA.Design.Turbine.T.road": "Turbina T (droga)",
     "IA.Design.Half.cloverleaf.road": "Półkoniczyna (droga)",
     "IA.Design.Directional.Y.road": "kierunkowe Y (droga)",
+    "IA.Anarchy": "Anarchia",
+    "IA.Tip.Anarchy": "Buduje najbliższy projekt, nawet gdy łamie zasady lub gra się sprzeciwia, i wskazuje miejsca do ręcznej poprawy.",
+    "IA.Help.anarchy": "Wyłączone: planer pokazuje tylko projekty spełniające wszystkie zasady, a Buduj zatrzymuje się, gdy gra sprzeciwi się jakiemukolwiek elementowi. Włączone: gdy żaden projekt nie mieści się w narysowanym obszarze, obszar zostaje raz powiększony (Ctrl+Z cofa); gdy żaden nie spełnia wszystkich zasad, pokazywany jest ten z najmniejszą liczbą naruszeń; a Buduj idzie dalej, nawet gdy gra się sprzeciwia (zbyt stromo, nakładanie, zbyt nisko). Lista problematycznych miejsc pozwala poprawić je ręcznie. Drogi, których projekt nie łączy, nigdy nie są zmieniane, a Usuń ostatni węzeł nadal usuwa wszystko.",
 }

@@ -60,6 +60,7 @@ const TIP_IDS: Record<string, string> = {
     "Design": "IA.Tip.Design",
     "Next design": "IA.Tip.Next.design",
     "Build": "IA.Tip.Build",
+    "Anarchy": "IA.Tip.Anarchy",
     "Remove last interchange": "IA.Tip.Remove.last.interchange",
     "Priority": "IA.Tip.Priority",
     "Size": "IA.Tip.Size",

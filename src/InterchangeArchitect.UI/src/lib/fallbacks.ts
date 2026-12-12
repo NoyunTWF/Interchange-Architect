@@ -187,4 +187,7 @@ export const FALLBACKS: Record<string, string> = {
     "IA.Dir.south": "south",
     "IA.Dir.south-east": "south-east",
     "IA.Tip.PlansHere": "Plans a {0} here.",
+    "IA.Anarchy": "Anarchy",
+    "IA.Tip.Anarchy": "Builds the closest design even where it breaks the rules or the game objects, then tells you which spots to fix by hand.",
+    "IA.Help.anarchy": "Off, the planner only shows designs that pass every rule, and Build stops if the game objects to any piece. On, where no design fits the area you drew it makes the area bigger (Ctrl+Z takes it back), where none passes every rule it shows the one that breaks the fewest, and Build goes ahead even if the game objects (too steep, overlapping, too low). It lists the spots that are off, so you can fix them by hand. It never changes a road the design doesn't join, and Remove last interchange still takes it all away.",
 };

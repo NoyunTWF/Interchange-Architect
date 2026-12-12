@@ -171,4 +171,7 @@
     "IA.Design.Turbine.T.road": "Turbine T (route)",
     "IA.Design.Half.cloverleaf.road": "Demi-feuille de trèfle (route)",
     "IA.Design.Directional.Y.road": "Directionnel Y (route)",
+    "IA.Anarchy": "Anarchie",
+    "IA.Tip.Anarchy": "Construit le projet le plus proche même s'il enfreint les règles ou le jeu s'y oppose, puis indique les endroits à corriger à la main.",
+    "IA.Help.anarchy": "Désactivé : le planificateur n'affiche que les projets qui respectent toutes les règles, et Construire s'arrête si le jeu s'oppose à une pièce. Activé : si aucun projet ne tient dans la zone dessinée, elle est agrandie une fois (Ctrl+Z pour revenir) ; si aucun ne respecte toutes les règles, celui qui en enfreint le moins est affiché ; et Construire continue même si le jeu s'y oppose (trop raide, chevauchement, trop bas). Les endroits problématiques sont listés pour que vous les corrigiez à la main. Il ne modifie jamais une route que le projet ne relie pas, et Supprimer le dernier échangeur retire toujours tout.",
 }

@@ -171,4 +171,7 @@
     "IA.Design.Turbine.T.road": "Turbine T (Straße)",
     "IA.Design.Half.cloverleaf.road": "Halbes Kleeblatt (Straße)",
     "IA.Design.Directional.Y.road": "gerichtetes Y (Straße)",
+    "IA.Anarchy": "Anarchie",
+    "IA.Tip.Anarchy": "Baut den nächstbesten Entwurf, auch wenn er Regeln oder das Spiel verletzt, und sagt dir, welche Stellen du von Hand korrigieren musst.",
+    "IA.Help.anarchy": "Aus: Der Planer zeigt nur Entwürfe, die alle Regeln erfüllen, und Bauen stoppt, wenn das Spiel gegen ein Teil Einspruch erhebt. An: Passt kein Entwurf in die gezeichnete Fläche, wird sie einmal größer (Strg+Z nimmt das zurück); erfüllt kein Entwurf alle Regeln, wird der mit den wenigsten Verstößen gezeigt; und Bauen läuft weiter, auch wenn das Spiel Einspruch erhebt (zu steil, überlappend, zu niedrig). Die betroffenen Stellen werden aufgelistet, damit du sie von Hand korrigieren kannst. Straßen, die der Entwurf nicht verbindet, werden nie verändert, und Letztes Autobahnkreuz entfernen nimmt weiterhin alles zurück.",
 }
